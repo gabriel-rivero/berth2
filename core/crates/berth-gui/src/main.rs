@@ -607,12 +607,13 @@ enum UserEvent {
         title: String,
         body: String,
     },
-    /// A choice from the system menu bar, encoded as an item tag. `window` is
-    /// the native handle the menu belonged to on Windows, and 0 on macOS where
-    /// the bar is application-wide.
+    /// A choice from the system menu bar, encoded as an item tag.
     #[cfg(any(target_os = "macos", windows))]
     Menu {
         tag: isize,
+        /// The native handle the menu belonged to. Windows only: the macOS bar
+        /// is application-wide, so there is nothing to disambiguate.
+        #[cfg(windows)]
         window: isize,
     },
     /// A tray icon command on Windows.

@@ -42,7 +42,7 @@ define_class!(
             let tag = sender.tag();
             PROXY.with(|proxy| {
                 if let Some(proxy) = &*proxy.borrow() {
-                    let _ = proxy.send_event(UserEvent::Menu { tag, window: 0 });
+                    let _ = proxy.send_event(UserEvent::Menu { tag });
                 }
             });
         }
