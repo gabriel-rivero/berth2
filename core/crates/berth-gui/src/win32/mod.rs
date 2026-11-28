@@ -33,14 +33,31 @@ pub fn restore_and_focus(window: &Window) {
     let Some(hwnd) = hwnd(window) else {
         return;
     };
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SW_RESTORE,
+        SetForegroundWindow, ShowWindow,
     };
     unsafe {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
+        if SetForegroundWindow(hwnd).as_bool() {
+            return;
+        }
+        // The shell refuses a foreground change from a process that does not own
+        // the foreground. A second launch run from a shell is exactly that case,
+        // so borrow the foreground thread's input queue for the call.
+        let foreground = GetForegroundWindow();
+        let owner = GetWindowThreadProcessId(foreground, None);
+        let current = GetCurrentThreadId();
+        if owner == 0 || owner == current {
+            return;
+        }
+        let _ = AttachThreadInput(owner, current, true);
+        let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
+        let _ = AttachThreadInput(owner, current, false);
     }
 }
 

@@ -30,6 +30,11 @@
     instead of the last one the pointer reported.
 - **The bell is a system call.** `MessageBeep` replaces a PowerShell process
   per bell.
+- **A second launch raises the running window.** It finds the running instance by
+  the class of its hidden tray window and posts an activate message, which the
+  owner turns into the same Show command the tray menu runs. Raising a window from
+  a process that does not own the foreground needs the foreground thread's input
+  queue, so the first instance attaches to it for the call.
 - **A Windows MSI installer** (`packaging/windows/berth.wxs`, built by CI on
   every Windows run and attached to tagged releases): per-user, no elevation,
   installs to `%LOCALAPPDATA%\Programs\Berth` with a Start Menu entry, an

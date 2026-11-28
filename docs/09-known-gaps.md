@@ -198,8 +198,11 @@ app itself has the gaps listed in
   the same snapshot is appended to `journal.ndjson` (five kept). A crash inside
   the debounce loses the last interaction; a corrupt newest entry falls back to
   the older snapshots, not a replay of structural events.
-- **No single-instance handoff.** A second launch detects the live endpoint and
-  exits instead of rebinding it, but it cannot bring the first window forward.
+- **Single-instance handoff raises the window on Windows only.** A second launch
+  detects the live endpoint and refuses to rebind it. On Windows it also finds the
+  running instance's hidden window and posts an activate message, so the window comes
+  forward instead of the launch failing; on Linux and macOS it still exits with
+  `endpoint busy` and points at `--socket`.
 
 ### Platform and distribution
 

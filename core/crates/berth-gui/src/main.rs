@@ -429,6 +429,13 @@ fn main() {
             }
             Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
                 log::line(&format!("endpoint busy: {error}"));
+                // A second launch is how a Windows user asks for the window they
+                // already have. Raise that instance instead of failing.
+                #[cfg(windows)]
+                if win32::notify::activate_existing() {
+                    println!("berth-gui: raised the running instance");
+                    std::process::exit(0);
+                }
                 eprintln!("berth-gui: {error}");
                 eprintln!("berth-gui: close the other instance, or pass --socket with a new path");
                 std::process::exit(1);

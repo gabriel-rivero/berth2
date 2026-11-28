@@ -78,7 +78,7 @@ is portable-only, and every macOS gap is UI-only.
 | **Session** | layout, tabs, cwd restore | ● | ● | ● | ● |
 | | agent resume | ● | ● | ● | — |
 | | live processes survive quit/update | ○ | ○ | ◐ (tmux/zellij) | WezTerm mux |
-| | single-instance handoff | ○ | ○ | ● | ● |
+| | single-instance handoff | ◐ (Windows raises it) | ○ | ● | ● |
 | | window geometry persisted | ● | ● | ● | ● |
 | **Platform** | macOS / Linux / Windows | ● | ● (macOS) | ○ | — |
 | | installers | ◐ (.deb, PKGBUILD, Windows MSI) | ◐ (ad-hoc) | ● | ● |

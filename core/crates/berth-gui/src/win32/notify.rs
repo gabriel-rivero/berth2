@@ -20,12 +20,13 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetCursorPos, GetSystemMetrics, HICON, HMENU, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED,
-    LoadImageW, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassW, RegisterWindowMessageW,
-    SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_APP, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
+    DefWindowProcW, DestroyMenu, DestroyWindow, FindWindowW, GetCursorPos, GetSystemMetrics, HICON,
+    HMENU, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, LoadImageW, MF_SEPARATOR, MF_STRING,
+    PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
+    SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_COMMAND,
+    WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 use winit::event_loop::EventLoopProxy;
@@ -36,6 +37,8 @@ use crate::UserEvent;
 const TRAY_ID: u32 = 1;
 /// The window message the shell sends for a click on the icon.
 const WM_TRAY: u32 = WM_APP + 1;
+/// The class of the hidden window, which a second launch looks for.
+const WINDOW_CLASS: windows::core::PCWSTR = w!("BerthNotifyWindow");
 /// Menu ids for the tray's context menu.
 const MENU_FOCUS: usize = 1;
 const MENU_QUICK: usize = 2;
@@ -61,6 +64,8 @@ static PROXY: Mutex<Option<EventLoopProxy<UserEvent>>> = Mutex::new(None);
 static WINDOW: Mutex<isize> = Mutex::new(0);
 /// `TaskbarCreated`, sent when Explorer restarts and the icon must be re-added.
 static TASKBAR_CREATED: Mutex<u32> = Mutex::new(0);
+/// The registered message a second launch posts to raise this window.
+static ACTIVATE_MESSAGE: Mutex<u32> = Mutex::new(0);
 
 /// Create the tray icon. Safe to call more than once; later calls replace the
 /// proxy and re-add the icon instead of creating a second window.
@@ -210,7 +215,7 @@ fn create_hidden_window() -> Option<HWND> {
     unsafe {
         let module = GetModuleHandleW(None).ok()?;
         let instance = HINSTANCE::from(module);
-        let class = w!("BerthNotifyWindow");
+        let class = WINDOW_CLASS;
         let wndclass = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance,
@@ -222,6 +227,9 @@ fn create_hidden_window() -> Option<HWND> {
         RegisterClassW(&wndclass);
         if let Ok(mut slot) = TASKBAR_CREATED.lock() {
             *slot = RegisterWindowMessageW(w!("TaskbarCreated"));
+        }
+        if let Ok(mut slot) = ACTIVATE_MESSAGE.lock() {
+            *slot = RegisterWindowMessageW(w!("BerthActivate"));
         }
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -242,6 +250,34 @@ fn create_hidden_window() -> Option<HWND> {
     }
 }
 
+/// Ask the instance that already owns the endpoint to come forward.
+///
+/// A second launch has no window of its own to show: it would only take the
+/// socket that is in use. Instead it finds the running instance's hidden window
+/// by class and posts the activate message, which the first instance turns into
+/// the same command the tray's Show item runs.
+///
+/// Returns false when nothing is listening, so the caller can fall back to its
+/// own error.
+pub fn activate_existing() -> bool {
+    let message = unsafe { RegisterWindowMessageW(w!("BerthActivate")) };
+    if message == 0 {
+        return false;
+    }
+    let Ok(hwnd) = (unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }) else {
+        return false;
+    };
+    if hwnd.0.is_null() {
+        return false;
+    }
+    unsafe {
+        // This process was started by the user, so it holds the foreground
+        // right the other instance needs to raise itself.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        PostMessageW(hwnd, message, WPARAM(0), LPARAM(0)).is_ok()
+    }
+}
+
 unsafe extern "system" fn wndproc(
     hwnd: HWND,
     message: u32,
@@ -252,6 +288,12 @@ unsafe extern "system" fn wndproc(
     if created != 0 && message == created {
         // Explorer restarted: the shell dropped every icon it owned.
         add_icon();
+        return LRESULT(0);
+    }
+    let activate = ACTIVATE_MESSAGE.lock().map(|slot| *slot).unwrap_or(0);
+    if activate != 0 && message == activate {
+        // A second launch asked for this window.
+        send(TrayCommand::Focus);
         return LRESULT(0);
     }
     match message {

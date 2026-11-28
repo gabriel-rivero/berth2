@@ -361,8 +361,10 @@ both shells.
    profiles/commands and layout pickers, output rules, session logging, scrollback
    restore, file drops, an OS-wide quick hotkey, tab tear-off and overflow exist only in
    the portable window; the Swift shell's find bar is Ghostty's, focused-surface only.
-5. **A second launch does not raise the first window.** `berth-gui` exits with
-   `endpoint busy` and points at `--socket`; there is no handoff.
+5. **A second launch raises the first window on Windows only.** The running
+   instance is found by its hidden window class and asked to come forward; on
+   Linux and macOS the second launch still exits with `endpoint busy` and points
+   at `--socket`.
 
 Done since the scaffold: key routing, IME and dead keys, mouse (wheel
 scrollback, drag selection, terminal mouse reporting, right/middle buttons),
