@@ -45,6 +45,9 @@
 - **A notification body can no longer split a surrogate pair.** The fixed
   256-unit field truncated by UTF-16 unit, so an emoji on the boundary became a
   replacement glyph; truncation now stops at a whole character.
+- **The attention list acknowledges everything at once.** `Ctrl+A` in the panel
+  acknowledges every unacknowledged notification, which also clears the taskbar
+  badge; before, a burst of ten agent notifications took ten `Enter` presses.
 
 ## 0.21.4 — 2026-11-26
 

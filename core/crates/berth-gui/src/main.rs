@@ -5596,6 +5596,24 @@ impl Gui {
 
     /// Unacknowledged notifications, newest first, with the workspace they came
     /// from so the panel can jump there.
+    /// Acknowledge every unacknowledged notification, leaving the list open so
+    /// the user can see it empty.
+    fn ack_all_notifications(&mut self) {
+        let ids: Vec<String> = lock(&self.state)
+            .notifications
+            .iter()
+            .filter(|notification| !notification.acked)
+            .map(|notification| notification.id.clone())
+            .collect();
+        for id in ids {
+            let params = serde_json::json!({"notification_id": id});
+            if let Err(error) = self.dispatch("notification.ack", params) {
+                log::line(&format!("notification.ack: {error}"));
+            }
+        }
+        self.request_redraw();
+    }
+
     fn attention_entries(&self) -> Vec<(String, Option<String>, Option<String>, panel::PanelRow)> {
         let state = lock(&self.state);
         state
@@ -5727,6 +5745,11 @@ impl Gui {
             Overlay::Attention { .. } => match &event.logical_key {
                 Key::Named(NamedKey::Escape) => close = true,
                 Key::Named(NamedKey::Enter) => activate = true,
+                Key::Character(text)
+                    if text.eq_ignore_ascii_case("a") && self.modifiers.control_key() =>
+                {
+                    self.ack_all_notifications();
+                }
                 Key::Named(NamedKey::ArrowDown) => {
                     next_selected = Some(panel::move_selection(
                         current,
@@ -6944,7 +6967,8 @@ impl Gui {
                     .map(|(_, _, _, row)| row)
                     .collect(),
                 selected: *selected,
-                hint: "↑↓ move · enter jump and acknowledge · esc close".to_string(),
+                hint: "↑↓ move · enter jump and acknowledge · ctrl+a acknowledge all · esc close"
+                    .to_string(),
             }),
             Overlay::Search {
                 panes,

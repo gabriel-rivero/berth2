@@ -328,14 +328,14 @@ not an oversight.
 | Window geometry, single-instance handoff, sidebar filter and pickers, per-agent rows | 0.16 |
 | Agent inbox, cost meter, provider coverage and detection, mute row | 0.18 |
 | Harness skills/plugins (installed instructions for windows, panes, broadcast, run) | 0.18 |
-| Notification filters, bulk ack, badge, sound, menu-bar item | 0.18 |
+| Notification filters, sound | 0.18 |
 | Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18 |
 | Accessibility beyond the pane, high contrast | 0.18 |
 | Live process durability (detached PTY host or tmux attach) | 0.18 |
 | Notarization, Sparkle, Homebrew, AppImage or Flatpak, AUR, Windows package, autostart | 1.0 |
 | AppKit parity (search, rename/reorder/overflow, groups, geometric focus, a11y, socket, config keys) | 1.0 |
 | Protocol freeze, typed clients, socket lock, client identity and audit, rate limit, negotiation | 1.0 |
-| Taskbar progress and jump lists, Windows 11 default-terminal handoff, elevated instance | 1.0 |
+| Windows 11 default-terminal handoff, elevated instance | 1.0, design in [12-windows-default-terminal.md](12-windows-default-terminal.md) |
 | Mixed-DPI hotplug and Windows/macOS window CI | 1.0 |
 | Session search, editor shim, remote clients, kitty graphics depth, automatic profiles | After 1.0 |
 | Browser pane, SSH, remote tmux, webview, iOS, cloud, teams, plugins, TUI | Deferred by design |

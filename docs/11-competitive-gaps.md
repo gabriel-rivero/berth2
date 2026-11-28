@@ -158,7 +158,9 @@ What is worth taking, in order:
    shells.
 2. **Default-terminal handoff on Windows 11.** ConEmu had this from 2012. Without it the
    portable window is an app you remember to open, not the thing `cmd` and `pwsh` open
-   into. It is the largest Windows adoption feature on the list.
+   into. It is the largest Windows adoption feature on the list, and it needs a surface
+   kind that adopts a console rather than spawning one: see
+   [docs/12-windows-default-terminal.md](12-windows-default-terminal.md).
 3. **Quake dropdown**, already scheduled for 0.17, and **taskbar progress plus jump
    lists**, which is how a Windows user finds a running build again.
 4. **Output highlight rules and session logging.** Both are cheap, both exist in iTerm2

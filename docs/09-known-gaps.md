@@ -171,8 +171,8 @@ app itself has the gaps listed in
   foreground process name and argv; an agent whose CLI name changed, or one
   running through a wrapper script, is not detected.
 - **Notifications are only in the attention list.** `⌘I` lists unacknowledged
-  notifications (Enter jumps and acknowledges); there is no filter, grouping or
-  bulk acknowledge, and the list is not reachable from the sidebar.
+  notifications (Enter jumps and acknowledges, `Ctrl+A` acknowledges all); there is
+  no filter or grouping, and the list is not reachable from the sidebar.
 - **Banners, a badge and a jump list are per platform.** Every notification the core
   emits reaches the desktop through `SurfaceOps::notify_os`, so an agent that needs
   input banners on macOS, Linux and Windows. Windows uses a tray balloon
@@ -222,6 +222,11 @@ app itself has the gaps listed in
   (red for an error, amber for a wait), and a flash until the window is focused. The
   jump list carries New Window and Quick Terminal. The badge count is per window, and a
   notification with no workspace is attributed to the active window.
+- **Windows 11 default-terminal handoff is designed, not built.** A console that
+  `cmd` or `pwsh` starts cannot be adopted by the current surface model, which
+  spawns every pane's process itself. The contract, the adopted-surface design and
+  its acceptance criteria are in
+  [docs/12-windows-default-terminal.md](12-windows-default-terminal.md).
 
 ## 2. `berth-headless` (portable shell)
 
@@ -305,7 +310,6 @@ UniFFI. Known gaps already tracked in the macOS docs:
   `compactSidebar` and `socket` only.
 
 ## 5. Explicit non-goals (intentional, not gaps)
-
 From [docs/01-vision.md](01-vision.md#4-non-goals-for-v1):
 
 - Browser panes, cookie import, agent-driven web automation.
