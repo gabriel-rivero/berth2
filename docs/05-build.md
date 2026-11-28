@@ -253,6 +253,39 @@ what `berth run`, `hooks install` and the socket scripts call.
 - **Local check:** `packaging/debian/build-deb.sh VERSION` after building both
   Linux binaries, or `makepkg -si` from `packaging/arch` on Arch.
 
+## Packaging Windows
+
+`core` builds `berth-gui.exe` and `berth.exe` with no dependency beyond the MSVC
+runtime. Two artifacts exist:
+
+- **Portable ZIP** (`berth-gui-<version>-windows-x86_64.zip`): both executables,
+  run from anywhere. This is the copy that works without an admin account or a
+  UAC prompt.
+- **MSI** (`berth-<version>-windows-x86_64.msi`): built from
+  `packaging/windows/berth.wxs` with WiX 3.14, which the `windows-latest` runner
+  image installs. It is per user (`InstallScope="perUser"`), so it needs no
+  elevation: the binaries go to `%LOCALAPPDATA%\Programs\Berth`, a Start Menu
+  entry points at the window, and the install adds that folder to the user
+  `PATH` so `berth` works from any shell. The icon is read from
+  `berth-gui.exe` so the installer and the executable cannot disagree.
+
+Build it locally (from the repo root, after
+`cargo build --release -p berth-gui -p berth-cli`):
+
+```powershell
+$wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+& "$wix\candle.exe" -nologo -arch x64 -ext WixUIExtension `
+  "-dVersion=0.22.0" "-dSourceDir=core\target\release" `
+  -o dist\berth.wixobj packaging\windows\berth.wxs
+& "$wix\light.exe" -nologo -ext WixUIExtension -cultures:en-us `
+  -o dist\berth-0.22.0-windows-x86_64.msi dist\berth.wixobj
+```
+
+The MSI is **not signed**. Windows SmartScreen warns on first run, and there is
+no auto-update: both need an Authenticode certificate, which is the one Windows
+item still open. The declaration of who installs Berth is in
+[docs/09-known-gaps.md](09-known-gaps.md).
+
 ## Signing and notarizing the macOS app
 
 `make gui-app` produces an ad-hoc signed bundle, which is enough locally but

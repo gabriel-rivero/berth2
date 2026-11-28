@@ -82,10 +82,11 @@ app itself has the gaps listed in
   OS-wide chord is silently unavailable (the backend is X11-only) and the menu or
   `quickTerminal` chord is the only way in.
 - **File drops are portable-only.** Dropping a file on a pane types its quoted path, with
-  the quoting chosen per shell; the AppKit shell does not accept a dropped file yet. The
-  target pane comes from the last pointer position, which winit does not update during a
-  native drag, so releasing over a second pane can type into the first. Tab, workspace and divider drags are internal; a file or folder
-  dropped on a pane does nothing.
+  the quoting chosen per shell; the AppKit shell does not accept a dropped file yet.
+  The target pane is the one under the release point: winit sends no pointer movement
+  during a native drag, so Windows reads the system cursor when the drop event arrives
+  and the other platforms use the last reported position. Tab, workspace and divider
+  drags are internal; a file or folder dropped on a pane does nothing.
 - **Right-to-left text is shaped in terminal panes only.** Sidebar rows, tab
   labels and panel text still draw one character at a time, so an RTL workspace
   name or OSC title is not reordered there.
@@ -128,11 +129,11 @@ app itself has the gaps listed in
   row per agent; there is no free-form colour or icon picker.
 - **Tab overflow lands as a scrollable strip.** The strip scrolls with the wheel and a
   `»` button opens the hidden tabs. Rename and drag-reorder are in.
-- **Menus are native only on macOS.** `berth-gui` puts real `NSMenu`s in the macOS system
-  menu bar with the chords drawn beside each label; Linux and Windows keep the painted
-  in-window bar because winit exposes no menu API there. The AppKit shell uses the native
-  menu bar, and its right-click menu offers only Copy, Paste and Select All (no tab/pane
-  actions).
+- **Menus are native on macOS and Windows.** `berth-gui` puts real `NSMenu`s in the
+  macOS system menu bar and a real `HMENU` on each Windows window, both with the chords
+  drawn beside each label; Linux keeps the painted in-window bar because winit exposes no
+  menu API and GTK is deliberately absent. The AppKit shell uses the native menu bar, and
+  its right-click menu offers only Copy, Paste and Select All (no tab/pane actions).
 - **One icon, three formats.** `packaging/berth.svg` is the master; `make icon` turns it
   into `packaging/Berth.icns` for the macOS bundles, and `packaging/berth-icon.png` and
   `packaging/berth.ico` are generated from it for Windows and Linux. The portable window
@@ -172,9 +173,14 @@ app itself has the gaps listed in
 - **Notifications are only in the attention list.** `⌘I` lists unacknowledged
   notifications (Enter jumps and acknowledges); there is no filter, grouping or
   bulk acknowledge, and the list is not reachable from the sidebar.
-- **No dock/taskbar badge, sound or menu-bar item.** Desktop banners exist on macOS and
-  Linux; the Windows path is a stub that returns without notifying, so the attention list
-  is the only surface there. `notify_os` in the headless shell prints to stderr.
+- **Banners and the taskbar cue are per platform.** Every notification the core emits
+  reaches the desktop through `SurfaceOps::notify_os`, so an agent that needs input
+  banners on macOS, Linux and Windows. Windows uses a tray balloon (`Shell_NotifyIcon`
+  with `NIF_INFO`), which Windows 10 and later render as a toast, plus a taskbar flash
+  while the window is behind another. Linux shells out to `notify-send` and macOS to
+  `osascript`. There is no dock badge, no overlay icon, no jump list and no sound cue
+  beyond the bell. A tray icon on Windows carries Show, Quick Terminal, New Window and
+  Quit; `notify_os` in the headless shell still prints to stderr.
 - **Mute is config-only.** `muteProviders` silences desktop notifications at
   launch; there is no Settings row. Usage needs a client to report it: `agent.usage`
   exists and the sidebar shows it, but the bundled hooks do not report tokens or cost
@@ -200,12 +206,17 @@ app itself has the gaps listed in
   headless Weston session); Windows and macOS remain compile and test coverage
   with manual punch-through. Mixed-DPI hotplug is still manual; the automatic
   scale rule and the font rebuild on `ScaleFactorChanged` are covered.
-- **Only two packages.** Releases attach a Debian `.deb` and ship an Arch
-  `PKGBUILD` in the tree, both installing the window and the CLI with a desktop
-  entry; there is no AppImage, Flatpak, rpm, Windows installer, signing or
-  auto-update. The AUR submission is manual.
+- **Only three packages.** Releases attach a Debian `.deb`, ship an Arch
+  `PKGBUILD` in the tree, and attach a per-user Windows MSI built from
+  `packaging/windows/berth.wxs`; there is no AppImage, Flatpak or rpm. The MSI is
+  unsigned and there is no auto-update, so SmartScreen warns on first run: both
+  need an Authenticode certificate. The AUR submission is manual.
 - **HiDPI and multi-monitor** are exercised through winit's scale factor and the
   font rebuild on scale change; mixed-DPI hotplug is untested.
+- **The Windows taskbar mirrors OSC 9;4.** The window's button shows the highest
+  progress among its panes, and a notification flashes the button until the window
+  is focused. There is no overlay badge (an attention count on the icon) and no jump
+  list; both need more shell COM than progress does.
 
 ## 2. `berth-headless` (portable shell)
 

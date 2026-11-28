@@ -73,15 +73,15 @@ is portable-only, and every macOS gap is UI-only.
 | | multi-agent rows in the sidebar | ◐ (count) | ◐ (count) | ● | — |
 | | per-agent inbox / timeline | ○ | ○ | ● | — |
 | | token and cost meter | ◐ (per row) | ◐ (per row) | ○ | Warp |
-| | OS notifications | ● / ○ Windows | ● | ● | ● |
-| | dock badge, sounds, menu bar item | ○ | ○ | ● | iTerm2 |
+| | OS notifications | ● | ● | ● | ● |
+| | dock badge, sounds, menu bar item | ◐ (tray icon, taskbar flash) | ◐ | ● | iTerm2 |
 | **Session** | layout, tabs, cwd restore | ● | ● | ● | ● |
 | | agent resume | ● | ● | ● | — |
 | | live processes survive quit/update | ○ | ○ | ◐ (tmux/zellij) | WezTerm mux |
 | | single-instance handoff | ○ | ○ | ● | ● |
 | | window geometry persisted | ● | ● | ● | ● |
 | **Platform** | macOS / Linux / Windows | ● | ● (macOS) | ○ | — |
-| | installers | ◐ (.deb, PKGBUILD) | ◐ (ad-hoc) | ● | ● |
+| | installers | ◐ (.deb, PKGBUILD, Windows MSI) | ◐ (ad-hoc) | ● | ● |
 | | auto-update | ○ | ○ | ● (Sparkle) | iTerm2, Warp |
 | | terminal accessibility | ◐ (focused pane) | ○ | ◐ | Terminal.app |
 | **Protocol** | event stream with replay | ● | ● | ○ | Berth only |
@@ -137,15 +137,15 @@ not run there; the portable window is the only terminal of this shape that does.
 | Unicode, 256/true colour, mouse reporting, clipboard, paste guard | ● |
 | Progress in tab/sidebar (OSC 9;4) | ● |
 | Search in the buffer | ● portable (regex, whole-word, all panes); ○ AppKit |
-| Tab rename / restart / duplicate | ◐ rename only |
+| Tab rename / restart / duplicate | ● portable, rename in AppKit |
 | Hotkey rebinding | ● |
 | **Automation API** (`GuiMacro`, `ConEmuC -GuiMacro`) | ● superseded by socket, CLI and events |
 | Link and file-path detection | ● |
 | **Output highlight rules** (regex → line style) | ● portable, 0.17 |
 | **Log console output to a file** | ● portable, 0.17 (`sessionLog`) |
-| **Window transparency / background** | ○ |
-| **Status bar and toolbar** | ○ |
-| **Taskbar progress and jump lists** | ○ |
+| **Window transparency / background** | ◐ (wallpaper; opaque pixels) |
+| **Status bar and toolbar** | ● status bar, ○ toolbar |
+| **Taskbar progress and jump lists** | ◐ progress; no jump list |
 | Named configurations, portable XML settings | ◐ one `config.json` |
 | Attach/detach a running console | ○ planned as 0.18 durability |
 | Far Manager child GUI, DOSBox | N/A; ConPTY makes the hook layer obsolete |

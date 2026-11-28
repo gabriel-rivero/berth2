@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **The portable window is a Windows application, not a window that happens to
+  run there.** Five system surfaces that winit does not expose are wired
+  directly to Win32:
+  - A **native menu bar** (`SetMenu` on the window, Alt-accelerators, chords in
+    the accelerator column) replaces the painted one on Windows. The menu is
+    built from the same table macOS uses, and a window subclass turns
+    `WM_COMMAND` back into the entry, so both bars run the same commands.
+  - **Desktop notifications** through a tray icon. `Shell_NotifyIcon` with
+    `NIF_INFO` is the one path an unpackaged app can use; Windows 10 and later
+    render it as a toast and keep it in the Action Center. Every banner now
+    comes from the core's `SurfaceOps::notify_os`, so an agent that needs input
+    reaches the desktop on all three platforms, not only on macOS and Linux.
+  - A **tray icon** with Show, Quick Terminal, New Window and Quit, which also
+    survives an Explorer restart.
+  - **Taskbar progress** from OSC 9;4, taking the highest pane in the window,
+    and a **taskbar flash** when a notification arrives while the window is
+    behind another.
+  - The **drop point** is read from the system cursor when the drop event
+    arrives, so a file released over a second pane is typed into that pane
+    instead of the last one the pointer reported.
+- **The bell is a system call.** `MessageBeep` replaces a PowerShell process
+  per bell.
+- **A Windows MSI installer** (`packaging/windows/berth.wxs`, built by CI on
+  every Windows run and attached to tagged releases): per-user, no elevation,
+  installs to `%LOCALAPPDATA%\Programs\Berth` with a Start Menu entry, an
+  Add/Remove Programs listing, the MIT license and `berth` on the user PATH.
+
+### Fixes
+
+- **A notification body can no longer split a surrogate pair.** The fixed
+  256-unit field truncated by UTF-16 unit, so an emoji on the boundary became a
+  replacement glyph; truncation now stops at a whole character.
+
 ## 0.21.4 — 2026-11-26
 
 ### Tests

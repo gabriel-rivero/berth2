@@ -1,0 +1,65 @@
+//! Windows-only window services that winit does not expose.
+//!
+//! winit creates the window and pumps its messages, but it has no tray icon, no
+//! native menu bar, no taskbar progress and no way to read the pointer while the
+//! shell owns a drag. Each of those needs the raw `HWND`, so the code is split
+//! per surface and compiled only for Windows.
+//!
+//! Everything here runs on the event-loop thread. The window procedure can send
+//! a `UserEvent` back through [`crate::UserEvent`], which is how a tray click
+//! reaches the same command table a chord does.
+
+pub mod menu;
+pub mod notify;
+pub mod taskbar;
+
+use windows::Win32::Foundation::HWND;
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::Window;
+
+/// The handle winit created, or `None` when the backend is not Win32.
+pub fn hwnd(window: &Window) -> Option<HWND> {
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return None;
+    };
+    Some(HWND(win32.hwnd.get() as *mut core::ffi::c_void))
+}
+
+/// Restore a window from the taskbar and bring it to the front. winit has no
+/// restore call, so a minimised window stays minimised without this.
+pub fn restore_and_focus(window: &Window) {
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// The pointer in client coordinates, in physical pixels.
+///
+/// winit does not report pointer movement while the shell owns a file drag, so
+/// the position at the moment of the drop is the only reliable answer to "which
+/// pane did this land on". `DroppedFile` arrives after the cursor reached the
+/// release point, so the system cursor still names it.
+pub fn cursor_in_window(window: &Window) -> Option<(f64, f64)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let hwnd = hwnd(window)?;
+    let mut point = POINT::default();
+    unsafe {
+        GetCursorPos(&mut point).ok()?;
+        if !ScreenToClient(hwnd, &mut point).as_bool() {
+            return None;
+        }
+    }
+    Some((f64::from(point.x), f64::from(point.y)))
+}

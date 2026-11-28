@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer: a per-user MSI with a Start Menu entry, an
+  Add/Remove Programs listing and the CLI on PATH.
+
+  Per-user on purpose. It means no elevation prompt, no machine-wide state and
+  no admin rights, which is what a terminal people install to try fits. The
+  binaries land in %LOCALAPPDATA%\Programs\Berth, the place Windows itself puts
+  apps that install without a package identity.
+
+  Build (from the repo root, Windows):
+    candle -arch x64 -dVersion=0.22.0 -dSourceDir=core\target\release \
+      -ext WixUIExtension -o dist\berth.wixobj packaging\windows\berth.wxs
+    light -ext WixUIExtension -cultures:en-us -o dist\berth-0.22.0-windows-x86_64.msi \
+      dist\berth.wixobj
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="Berth"
+    Language="1033"
+    Version="$(var.Version)"
+    Manufacturer="Gabriel Rivero"
+    UpgradeCode="317089D8-161F-4203-85CC-F7BA9E0B37FC">
+
+    <Package
+      InstallerVersion="500"
+      Compressed="yes"
+      InstallScope="perUser"
+      InstallPrivileges="limited"
+      Description="Berth terminal workspace"
+      Comments="A native terminal workspace for running coding agents side by side." />
+
+    <!-- An upgrade replaces the older copy instead of sitting beside it. -->
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of Berth is already installed." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="ARPPRODUCTICON" Value="BerthIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/gabriel-rivero/berth2" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/gabriel-rivero/berth2" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="packaging\windows\license.rtf" />
+
+    <!-- The executable already carries the icon; the installer reads it from
+         there so the two can never disagree. -->
+    <Icon Id="BerthIcon" SourceFile="$(var.SourceDir)\berth-gui.exe" />
+
+    <UIRef Id="WixUI_InstallDir" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="Berth" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="BerthMenuFolder" Name="Berth" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="MainExecutables" Guid="3B9A4EFC-B354-47DB-BBFC-8DC9E212BDC1">
+        <File Id="GuiExe" Name="berth-gui.exe" Source="$(var.SourceDir)\berth-gui.exe">
+          <Shortcut
+            Id="StartMenuShortcut"
+            Directory="BerthMenuFolder"
+            Name="Berth"
+            Description="Berth terminal workspace"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="BerthIcon"
+            IconIndex="0" />
+        </File>
+        <File Id="CliExe" Name="berth.exe" Source="$(var.SourceDir)\berth.exe" />
+        <!-- The CLI is the point of installing to a fixed path: `berth notify`
+             has to work from any shell. Per-user, so no machine-wide PATH edit
+             and no elevation. -->
+        <Environment
+          Id="PathEntry"
+          Name="PATH"
+          Value="[INSTALLFOLDER]"
+          Permanent="no"
+          Part="last"
+          Action="set"
+          System="no" />
+        <RemoveFolder Id="RemoveBerthMenuFolder" Directory="BerthMenuFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <!-- `Programs` is shared with other per-user installers, so it is only
+             removed when it is empty, which is what RemoveFolder does. -->
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Berth" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainFeature" Title="Berth" Level="1" Display="expand">
+      <ComponentRef Id="MainExecutables" />
+    </Feature>
+  </Product>
+</Wix>

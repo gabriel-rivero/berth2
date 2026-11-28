@@ -126,12 +126,37 @@ jobs:
               "berth-gui-${version}-${{ matrix.target }}.app.zip"
           fi
           ls -la berth-gui-* dist/berth_*.deb 2>/dev/null || true
+      # The MSI is the install path a Windows user expects. It is built on every
+      # Windows run so a broken WiX source fails the branch, not a release; only
+      # a tag keeps it as an artifact.
+      - name: installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $version = '0.0.0'
+          }
+          $wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+          if (-not (Test-Path "$wix\candle.exe")) {
+            choco install wixtoolset --version=3.14.1 -y --no-progress
+          }
+          & "$wix\candle.exe" -nologo -arch x64 -ext WixUIExtension `
+            "-dVersion=$version" "-dSourceDir=core\target\release" `
+            -o "dist\berth.wixobj" packaging\windows\berth.wxs
+          if ($LASTEXITCODE -ne 0) { throw "candle failed" }
+          & "$wix\light.exe" -nologo -ext WixUIExtension -cultures:en-us `
+            -o "berth-$version-windows-x86_64.msi" dist\berth.wixobj
+          if ($LASTEXITCODE -ne 0) { throw "light failed" }
+          Get-Item "berth-$version-windows-x86_64.msi" | Format-List Name,Length
       - uses: actions/upload-artifact@v4
         with:
           name: portable-${{ matrix.target }}
           path: |
             berth-gui-*
             berth_*.deb
+            berth-*.msi
           retention-days: 7
 
   # One publish step, only after the app and every portable archive built. A
@@ -163,6 +188,11 @@ jobs:
             echo
             echo "The portable window is in \`berth-gui-*\` (Linux/Windows/macOS,"
             echo "unsigned, one binary, run it from a terminal)."
+            echo
+            echo "On Windows, \`berth-*-windows-x86_64.msi\` installs per user to"
+            echo "%LOCALAPPDATA%\\Programs\\Berth with a Start Menu entry and the"
+            echo "\`berth\` CLI on PATH. The MSI is unsigned: SmartScreen may warn,"
+            echo "and the portable ZIP is the way to avoid the prompt."
             echo
           } > release-notes.md
           awk -v ver="$version" '

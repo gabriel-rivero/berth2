@@ -26,10 +26,10 @@ pub fn notify(title: &str, body: &str) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        // No bundled toast dependency: the attention panel is the Windows
-        // surface for now.
-        let _ = (title, body);
-        Ok(())
+        // A shell balloon through the tray icon: the one notification path an
+        // unpackaged Windows app can use without a package identity. Windows 10
+        // and later show it as a toast and keep it in the Action Center.
+        crate::win32::notify::show(title, body)
     }
 }
 
@@ -57,10 +57,13 @@ pub fn ring() -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "[console]::beep(880,120)"])
-            .spawn()
-            .map(|_| ())
+        // `MessageBeep` is a system call: no PowerShell process per bell.
+        use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+        use windows::Win32::UI::WindowsAndMessaging::MB_OK;
+        unsafe {
+            let _ = MessageBeep(MB_OK);
+        }
+        Ok(())
     }
 }
 

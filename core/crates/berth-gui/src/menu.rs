@@ -117,15 +117,15 @@ pub fn entries(menu: usize) -> &'static [Entry] {
     }
 }
 
-/// Encode a menu row as an `NSMenuItem` tag: the menu index and row in one
-/// number. Called from the macOS menu builder.
-#[cfg(target_os = "macos")]
+/// Encode a menu row as a menu item tag: the menu index and row in one number.
+/// Both native menu bars use it, so a choice always resolves the same way.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub fn tag(menu: usize, row: usize) -> isize {
     (menu * 100 + row) as isize
 }
 
 /// The entry a tag refers to, or `None` for a tag this window never created.
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub fn entry_for_tag(tag: isize) -> Option<Entry> {
     let tag = usize::try_from(tag).ok()?;
     entries(tag / 100).get(tag % 100).copied()
@@ -249,7 +249,6 @@ mod tests {
         assert!(!Entry::Separator.selectable());
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn given_a_menu_row_then_its_tag_resolves_back_to_the_entry() {
         for menu in 0..TITLES.len() {

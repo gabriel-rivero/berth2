@@ -22,6 +22,9 @@ vendor/ghostty/zig-cache/
 # Rust
 core/target/
 
+# Release staging (archives, MSIs, wixobj)
+dist/
+
 # Editors
 .idea/
 .vscode/

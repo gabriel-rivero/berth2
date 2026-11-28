@@ -21,7 +21,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use berth_core::model::Orientation;
-use berth_core::{AppState, CoreError, ReadScope, Request, Response, SurfaceOps, paths};
+use berth_core::{
+    AppState, CoreError, Notification, PidInfo, ReadScope, Readback, Request, Response,
+    SpawnRequest, Spawned, SurfaceOps, paths,
+};
 use berth_headless::keys::{KeyAction, KeyInput};
 use berth_headless::prompt;
 use berth_headless::{
@@ -66,6 +69,8 @@ mod sync_output;
 mod theme;
 mod ui;
 mod wallpaper;
+#[cfg(windows)]
+mod win32;
 mod window;
 
 use config::Config;
@@ -359,6 +364,13 @@ fn main() {
 
     let state = Arc::new(Mutex::new(AppState::default()));
     lock(&state).set_muted_providers(config.mute_providers.clone());
+    // The core asks `SurfaceOps` to deliver a banner, and the request may arrive
+    // on the server thread. The proxy puts the work back on the event loop,
+    // where the window, the tray icon and the taskbar live.
+    let ops = Arc::new(GuiOps {
+        host: Arc::clone(&host),
+        proxy: proxy.clone(),
+    });
     lock(&state).launches = config.launches.clone();
     if !args.no_restore {
         match restore_session_with(
@@ -394,7 +406,7 @@ fn main() {
             Some(token) => server_config.token(token.clone()),
             None => server_config,
         };
-        match Server::new(server_config, Arc::clone(&state), host.clone())
+        match Server::new(server_config, Arc::clone(&state), ops.clone())
             .on_session_save(Arc::new(move || {
                 if let Err(error) = save_session(&save_state) {
                     eprintln!("berth-gui: session.save: {error}");
@@ -442,6 +454,7 @@ fn main() {
     let mut app = Gui {
         state,
         host,
+        ops,
         server,
         theme: config.theme(),
         wallpaper,
@@ -582,15 +595,34 @@ enum UserEvent {
     /// manager's own thread, so the work hops to the event loop like a wake.
     QuickTerminal,
     Quit,
-    /// A choice from the macOS system menu bar, encoded as an item tag.
-    #[cfg(target_os = "macos")]
-    Menu(isize),
+    /// A banner the core asked the window to show, queued onto this thread.
+    Notify {
+        title: String,
+        body: String,
+    },
+    /// A choice from the system menu bar, encoded as an item tag. `window` is
+    /// the native handle the menu belonged to on Windows, and 0 on macOS where
+    /// the bar is application-wide.
+    #[cfg(any(target_os = "macos", windows))]
+    Menu {
+        tag: isize,
+        window: isize,
+    },
+    /// A tray icon command on Windows.
+    #[cfg(windows)]
+    Tray(win32::notify::TrayCommand),
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
     fn from(event: accesskit_winit::Event) -> Self {
         Self::A11y(event)
     }
+}
+
+/// Whether the platform draws the application menu itself, in which case the
+/// window paints no bar and reserves no row for one.
+fn native_menus() -> bool {
+    cfg!(any(target_os = "macos", windows))
 }
 
 #[derive(Clone, Debug)]
@@ -909,6 +941,9 @@ struct AppliedMeta {
 struct Gui {
     state: Arc<Mutex<AppState>>,
     host: Arc<PtyHost>,
+    /// The `SurfaceOps` the core sees: the host, plus the window's own delivery
+    /// for a notification.
+    ops: Arc<GuiOps>,
     server: Option<ServerHandle>,
     theme: Theme,
     /// The picture drawn behind the terminal, decoded once per source. Held
@@ -1084,12 +1119,89 @@ struct WinStash {
     recent: Vec<String>,
 }
 
+/// The core's view of the window: the PTY host for everything terminal, and a
+/// queued event for a notification, so the banner is shown on the event-loop
+/// thread even when the request arrived on the socket's thread.
+///
+/// It deliberately holds no state handle: the core calls `notify_os` while it
+/// owns the `AppState` lock (inside `dispatch`), so re-locking here would
+/// deadlock the caller that produced the notification.
+struct GuiOps {
+    host: Arc<PtyHost>,
+    proxy: EventLoopProxy<UserEvent>,
+}
+
+impl SurfaceOps for GuiOps {
+    fn spawn(&self, req: SpawnRequest) -> Result<Spawned, CoreError> {
+        self.host.spawn(req)
+    }
+
+    fn send_text(&self, surface_id: &str, text: &str) -> Result<(), CoreError> {
+        self.host.send_text(surface_id, text)
+    }
+
+    fn send_key(&self, surface_id: &str, key: &str, mods: &[String]) -> Result<(), CoreError> {
+        self.host.send_key(surface_id, key, mods)
+    }
+
+    fn read_text(
+        &self,
+        surface_id: &str,
+        scope: ReadScope,
+        max_bytes: usize,
+    ) -> Result<Readback, CoreError> {
+        self.host.read_text(surface_id, scope, max_bytes)
+    }
+
+    fn close(&self, surface_id: &str) -> Result<(), CoreError> {
+        self.host.close(surface_id)
+    }
+
+    fn focus(&self, surface_id: &str) -> Result<(), CoreError> {
+        self.host.focus(surface_id)
+    }
+
+    fn resize(&self, surface_id: &str, cols: u16, rows: u16) -> Result<(), CoreError> {
+        self.host.resize(surface_id, cols, rows)
+    }
+
+    fn resize_pixels(
+        &self,
+        surface_id: &str,
+        cols: u16,
+        rows: u16,
+        pixels: Option<(u32, u32)>,
+    ) -> Result<(), CoreError> {
+        self.host.resize_pixels(surface_id, cols, rows, pixels)
+    }
+
+    fn pid_info(&self, surface_id: &str) -> Result<PidInfo, CoreError> {
+        self.host.pid_info(surface_id)
+    }
+
+    fn notify_os(&self, notification: &Notification) -> Result<(), CoreError> {
+        // `muteProviders` is the user's own switch for banners, and the core
+        // already applied it before calling here; the row and the attention ring
+        // stay either way.
+        let _ = self.proxy.send_event(UserEvent::Notify {
+            title: notification.title.clone(),
+            body: notification.body.clone(),
+        });
+        Ok(())
+    }
+}
+
 impl ApplicationHandler<UserEvent> for Gui {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // macOS draws the menus in the system bar; other platforms paint them
         // into the frame below. Installing is idempotent across resumes.
         #[cfg(target_os = "macos")]
         macos_menu::install(&self.proxy, &self.config.shortcuts);
+        // Windows has no application-wide menu: each native window gets one
+        // when it is created. The tray icon is process-wide and survives the
+        // window swap, so it is installed once here.
+        #[cfg(windows)]
+        win32::notify::install(self.proxy.clone());
         if self.window.is_some() || !self.stash.is_empty() {
             return;
         }
@@ -1103,7 +1215,7 @@ impl ApplicationHandler<UserEvent> for Gui {
                     method: "window.create".to_string(),
                     params: serde_json::json!({"name": "main"}),
                 };
-                let _ = berth_core::dispatch(&mut state, self.host.as_ref(), &request);
+                let _ = berth_core::dispatch(&mut state, self.ops.as_ref(), &request);
             }
             (state.windows.clone(), state.selected_window.clone())
         };
@@ -1178,6 +1290,14 @@ impl ApplicationHandler<UserEvent> for Gui {
             }
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                #[cfg(windows)]
+                if focused
+                    && let Some(window) = &self.window
+                    && let Some(hwnd) = win32::hwnd(window)
+                {
+                    // The user is looking at the window; stop the taskbar cue.
+                    win32::taskbar::stop_flash(hwnd);
+                }
                 if !focused {
                     self.menu_open = None;
                 }
@@ -1280,6 +1400,10 @@ impl ApplicationHandler<UserEvent> for Gui {
             // A drop types the paths into the pane under the pointer, the way
             // a user would: there is no way to hand a file to the program.
             WindowEvent::HoveredFile(_) => {
+                // winit sends no pointer movement during a shell drag, so the
+                // system cursor is consulted once here to light the right pane.
+                #[cfg(windows)]
+                self.pointer_at_cursor();
                 self.drag = Drag::FileDrop;
                 self.request_redraw();
             }
@@ -1290,6 +1414,8 @@ impl ApplicationHandler<UserEvent> for Gui {
                 self.request_redraw();
             }
             WindowEvent::DroppedFile(path) => {
+                #[cfg(windows)]
+                self.pointer_at_cursor();
                 self.drag = Drag::None;
                 self.queue_drop(path);
             }
@@ -1308,16 +1434,30 @@ impl ApplicationHandler<UserEvent> for Gui {
                 self.request_redraw();
             }
             UserEvent::QuickTerminal => self.show_quick_terminal(),
+            UserEvent::Notify { title, body } => self.show_notification(&title, &body),
             UserEvent::Quit => {
                 self.save_and_close();
                 event_loop.exit();
             }
             #[cfg(target_os = "macos")]
-            UserEvent::Menu(tag) => {
+            UserEvent::Menu { tag, .. } => {
                 if let Some(entry) = menu::entry_for_tag(tag) {
                     self.menu_activate(entry);
                 }
             }
+            #[cfg(windows)]
+            UserEvent::Menu { tag, window } => {
+                // The click may have landed on a window that is not the loaded
+                // one; the menu acts on the window the user chose it from.
+                if let Some(id) = self.window_by_handle(window) {
+                    self.switch_window(id);
+                }
+                if let Some(entry) = menu::entry_for_tag(tag) {
+                    self.menu_activate(entry);
+                }
+            }
+            #[cfg(windows)]
+            UserEvent::Tray(command) => self.tray_command(command),
             UserEvent::A11y(event) => match event.window_event {
                 accesskit_winit::WindowEvent::InitialTreeRequested => {
                     self.a11y_active = true;
@@ -1396,6 +1536,8 @@ impl ApplicationHandler<UserEvent> for Gui {
             self.request_redraw();
         }
         self.expire_flashes();
+        #[cfg(windows)]
+        self.sync_taskbar();
         // The agent poll always schedules a deadline, so `Wait` is only a
         // fallback for a build with the poll compiled out.
         event_loop.set_control_flow(match self.next_deadline(Instant::now()) {
@@ -1416,6 +1558,39 @@ fn blinks_needing_timer(window_focused: bool, cursor_blinks: bool, cell_blinks: 
 }
 
 impl Gui {
+    /// The highest OSC 9;4 progress across the window's workspaces. One build
+    /// at 40% and another at 90% means 90% done, not two bars.
+    #[cfg(windows)]
+    fn window_progress(&self) -> Option<f32> {
+        let window_id = self.current_core_window()?;
+        let state = lock(&self.state);
+        let workspaces: HashSet<&str> = state
+            .workspaces
+            .iter()
+            .filter(|workspace| workspace.window_id.as_deref() == Some(window_id.as_str()))
+            .map(|workspace| workspace.id.as_str())
+            .collect();
+        state
+            .surfaces
+            .values()
+            .filter(|surface| workspaces.contains(surface.workspace_id.as_str()))
+            .filter_map(|surface| surface.progress)
+            .reduce(f32::max)
+    }
+
+    /// Mirror the progress onto the taskbar button so a background window still
+    /// shows that a build is running.
+    #[cfg(windows)]
+    fn sync_taskbar(&self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let Some(hwnd) = win32::hwnd(window) else {
+            return;
+        };
+        win32::taskbar::set_progress(hwnd, self.window_progress());
+    }
+
     /// Cursor blink phase: `true` draws the cursor. The loop wakes on the phase
     /// change, not on a frame timer.
     fn blink_on(&self) -> bool {
@@ -1580,7 +1755,7 @@ impl Gui {
             let now = berth_core::time::now_ms();
             let changed = {
                 let mut state = lock(&self.state);
-                state.sweep_stale(now, 180_000, self.host.as_ref())
+                state.sweep_stale(now, 180_000, self.ops.as_ref())
             };
             if !changed.is_empty() {
                 self.flush_events();
@@ -1741,6 +1916,41 @@ impl Gui {
             .and_then(|id| self.core_of.get(&id).cloned())
     }
 
+    /// The native window whose platform handle is `handle`. A menu command
+    /// names the window it came from so the action lands there.
+    #[cfg(windows)]
+    fn window_by_handle(&self, handle: isize) -> Option<WindowId> {
+        let matches =
+            |window: &Window| win32::hwnd(window).map(|hwnd| hwnd.0 as isize) == Some(handle);
+        if let Some(window) = &self.window
+            && matches(window)
+        {
+            return Some(window.id());
+        }
+        self.stash
+            .iter()
+            .find(|(_, stash)| matches(&stash.window))
+            .map(|(id, _)| *id)
+    }
+
+    /// Run a tray icon command as if its chord or menu row had been chosen.
+    #[cfg(windows)]
+    fn tray_command(&mut self, command: win32::notify::TrayCommand) {
+        use win32::notify::TrayCommand;
+        match command {
+            TrayCommand::Focus => {
+                if let Some(window) = self.window.clone() {
+                    window.set_visible(true);
+                    win32::restore_and_focus(&window);
+                }
+            }
+            TrayCommand::NewWindow => self.run_command(Command::NewWindow),
+            TrayCommand::QuickTerminal => self.show_quick_terminal(),
+            TrayCommand::Quit => self.quit = true,
+        }
+        self.request_redraw();
+    }
+
     /// Whether the active native window is the quick dropdown. `window.quick`
     /// deliberately leaves the core's selected window alone, so the
     /// follow-the-selection rule in `about_to_wait` must not drag focus back
@@ -1831,6 +2041,13 @@ impl Gui {
             .map_err(|error| format!("softbuffer surface: {error}"))?;
         window.set_ime_allowed(true);
         set_window_icon(&window);
+        // winit exposes no menu API on Windows, so the bar is built directly on
+        // the new handle. A failure leaves the painted bar as the fallback. The
+        // quick dropdown is borderless by design, so it gets no bar.
+        #[cfg(windows)]
+        if !is_quick && !win32::menu::install(&window, &self.proxy, &self.config.shortcuts) {
+            log::line("menu: could not install the native Windows menu bar");
+        }
         self.a11y = Some(accesskit_winit::Adapter::with_event_loop_proxy(
             &window,
             self.proxy.clone(),
@@ -2003,7 +2220,7 @@ impl Gui {
                 method: method.to_string(),
                 params,
             };
-            berth_core::dispatch(&mut state, self.host.as_ref(), &request)
+            berth_core::dispatch(&mut state, self.ops.as_ref(), &request)
         };
         self.flush_events();
         match response {
@@ -2032,6 +2249,22 @@ impl Gui {
         }
     }
 
+    /// One desktop banner, on the event-loop thread.
+    fn show_notification(&mut self, title: &str, body: &str) {
+        if let Err(error) = desktop::notify(title, body) {
+            log::line(&format!("desktop notification failed: {error}"));
+        }
+        // A window behind another one cannot be seen, so the taskbar button
+        // flashes until the user comes back.
+        #[cfg(windows)]
+        if !self.window_focused
+            && let Some(window) = &self.window
+            && let Some(hwnd) = win32::hwnd(window)
+        {
+            win32::taskbar::flash(hwnd);
+        }
+    }
+
     fn sidebar_pixels(&self) -> usize {
         if !self.sidebar_visible {
             return 0;
@@ -2052,8 +2285,9 @@ impl Gui {
     }
 
     fn menu_bar_height(&self) -> usize {
-        // The macOS window uses the system menu bar, so it reserves no row.
-        if cfg!(target_os = "macos") {
+        // macOS and Windows draw the menu in the system bar, so the window
+        // reserves no row for it.
+        if native_menus() {
             0
         } else {
             (24.0 * self.scale) as usize
@@ -2517,9 +2751,6 @@ impl Gui {
                 if let Err(error) = self.dispatch("notification.create", params) {
                     eprintln!("berth-gui: notification.create: {error}");
                 }
-                if let Err(error) = desktop::notify("Berth", &body) {
-                    log::line(&format!("desktop notification failed: {error}"));
-                }
             }
         }
     }
@@ -2731,7 +2962,7 @@ impl Gui {
             let chrome_cell = self.chrome_font().cell();
             painter.fill(menu_rect, theme.tab_bar_bg);
             // macOS puts these menus in the system bar instead.
-            if !cfg!(target_os = "macos") {
+            if !native_menus() {
                 for (rect, index) in &menu_bar.titles {
                     let active = self.menu_open == Some(*index);
                     if active {
@@ -2994,7 +3225,7 @@ impl Gui {
                 }
             }
 
-            if !cfg!(target_os = "macos")
+            if !native_menus()
                 && let Some(open) = &menu_bar.open
             {
                 painter.fill(open.panel, theme.panel_bg);
@@ -3525,8 +3756,8 @@ impl Gui {
             return;
         }
         // The painted menu bar and its dropdown take the click before any pane
-        // does; macOS has no painted bar, the system handles its menus.
-        if !cfg!(target_os = "macos") && button == MouseButton::Left && self.menu_click(point) {
+        // does; macOS and Windows have a native bar instead.
+        if !native_menus() && button == MouseButton::Left && self.menu_click(point) {
             self.request_redraw();
             return;
         }
@@ -4054,6 +4285,17 @@ impl Gui {
                     .clamp(config::MIN_SIDEBAR_WIDTH, config::MAX_SIDEBAR_WIDTH);
                 self.request_redraw();
             }
+        }
+    }
+
+    /// Ask the system where the cursor is, so a file drop lands on the pane
+    /// under the release point instead of the last reported pointer position.
+    #[cfg(windows)]
+    fn pointer_at_cursor(&mut self) {
+        if let Some(window) = &self.window
+            && let Some(point) = win32::cursor_in_window(window)
+        {
+            self.pointer = point;
         }
     }
 
@@ -5818,6 +6060,13 @@ impl Gui {
             // Panes already running keep their program; the next one uses it.
             self.host.set_default_shell(self.config.shell.clone());
         }
+        // A rebind changes the chord drawn beside each native menu row.
+        #[cfg(windows)]
+        if change == settings::Change::View
+            && let Some(window) = &self.window
+        {
+            win32::menu::install(window, &self.proxy, &self.config.shortcuts);
+        }
         if let Err(error) = settings::save(&self.config) {
             log::line(&format!("settings save failed: {error}"));
             eprintln!("berth-gui: settings: {error}");
@@ -7106,6 +7355,16 @@ impl Gui {
         if let Err(error) = berth_headless::clear_journal() {
             log::line(&format!("journal clear failed: {error}"));
         }
+        // Leave no ghost icon in the tray after the process is gone.
+        #[cfg(windows)]
+        {
+            if let Some(window) = &self.window
+                && let Some(hwnd) = win32::hwnd(window)
+            {
+                win32::taskbar::clear(hwnd);
+            }
+            win32::notify::shutdown();
+        }
     }
 
     /// Input-method events. Commits are sent as text; composition is drawn at
@@ -7201,7 +7460,7 @@ impl Gui {
             self.overlay_key(&event);
             return;
         }
-        if !cfg!(target_os = "macos") && self.menu_open.is_some() && self.menu_key(&event) {
+        if !native_menus() && self.menu_open.is_some() && self.menu_key(&event) {
             self.request_redraw();
             return;
         }

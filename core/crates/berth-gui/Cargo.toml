@@ -37,6 +37,21 @@ global-hotkey = "0.10.0"
 # Embeds packaging/berth.ico as the executable's icon resource on Windows.
 winresource = "0.1"
 
+[target.'cfg(windows)'.dependencies]
+# Raw Win32 for the surfaces winit does not expose: the tray icon and its
+# notifications, the native menu bar, taskbar progress and the drop point.
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
