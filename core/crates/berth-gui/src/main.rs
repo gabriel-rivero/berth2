@@ -625,6 +625,51 @@ fn native_menus() -> bool {
     cfg!(any(target_os = "macos", windows))
 }
 
+/// The highest OSC 9;4 progress across one window's workspaces. One build at
+/// 40% and another at 90% means 90% done, not two bars.
+#[cfg(windows)]
+fn window_progress_in(state: &AppState, window_id: &str) -> Option<f32> {
+    let workspaces: HashSet<&str> = state
+        .workspaces
+        .iter()
+        .filter(|workspace| ui::in_window(workspace, Some(window_id)))
+        .map(|workspace| workspace.id.as_str())
+        .collect();
+    state
+        .surfaces
+        .values()
+        .filter(|surface| workspaces.contains(surface.workspace_id.as_str()))
+        .filter_map(|surface| surface.progress)
+        .reduce(f32::max)
+}
+
+/// The unacknowledged notifications that belong to one window, and whether any
+/// of them is an error. A notification with no workspace is shown on the active
+/// window, which is where the program that raised it ran.
+#[cfg(windows)]
+fn window_attention(state: &AppState, window_id: &str, is_active: bool) -> (u32, bool) {
+    let mut count = 0;
+    let mut is_error = false;
+    for notification in state.notifications.iter().filter(|item| !item.acked) {
+        let belongs = match notification
+            .workspace_id
+            .as_deref()
+            .and_then(|id| state.workspace(id))
+        {
+            Some(workspace) => ui::in_window(workspace, Some(window_id)),
+            None => is_active,
+        };
+        if !belongs {
+            continue;
+        }
+        count += 1;
+        if notification.level == berth_core::model::NotifLevel::Error {
+            is_error = true;
+        }
+    }
+    (count, is_error)
+}
+
 #[derive(Clone, Debug)]
 struct SearchHighlight {
     surface_id: String,
@@ -1201,7 +1246,10 @@ impl ApplicationHandler<UserEvent> for Gui {
         // when it is created. The tray icon is process-wide and survives the
         // window swap, so it is installed once here.
         #[cfg(windows)]
-        win32::notify::install(self.proxy.clone());
+        {
+            win32::notify::install(self.proxy.clone());
+            win32::jumplist::install();
+        }
         if self.window.is_some() || !self.stash.is_empty() {
             return;
         }
@@ -1558,37 +1606,33 @@ fn blinks_needing_timer(window_focused: bool, cursor_blinks: bool, cell_blinks: 
 }
 
 impl Gui {
-    /// The highest OSC 9;4 progress across the window's workspaces. One build
-    /// at 40% and another at 90% means 90% done, not two bars.
-    #[cfg(windows)]
-    fn window_progress(&self) -> Option<f32> {
-        let window_id = self.current_core_window()?;
-        let state = lock(&self.state);
-        let workspaces: HashSet<&str> = state
-            .workspaces
-            .iter()
-            .filter(|workspace| workspace.window_id.as_deref() == Some(window_id.as_str()))
-            .map(|workspace| workspace.id.as_str())
-            .collect();
-        state
-            .surfaces
-            .values()
-            .filter(|surface| workspaces.contains(surface.workspace_id.as_str()))
-            .filter_map(|surface| surface.progress)
-            .reduce(f32::max)
-    }
-
-    /// Mirror the progress onto the taskbar button so a background window still
-    /// shows that a build is running.
+    /// Mirror progress and the attention count onto every window's taskbar
+    /// button, so a window the user is not looking at still shows both.
     #[cfg(windows)]
     fn sync_taskbar(&self) {
-        let Some(window) = &self.window else {
-            return;
-        };
-        let Some(hwnd) = win32::hwnd(window) else {
-            return;
-        };
-        win32::taskbar::set_progress(hwnd, self.window_progress());
+        let state = lock(&self.state);
+        let active = self.current_core_window();
+        for (id, window) in self.native_windows() {
+            let Some(core_id) = self.core_of.get(&id) else {
+                continue;
+            };
+            let Some(hwnd) = win32::hwnd(window) else {
+                continue;
+            };
+            win32::taskbar::set_progress(hwnd, window_progress_in(&state, core_id));
+            let is_active = active.as_deref() == Some(core_id.as_str());
+            let (count, is_error) = window_attention(&state, core_id, is_active);
+            if count == 0 {
+                win32::taskbar::set_badge(hwnd, 0, 0);
+            } else {
+                let rgb = if is_error {
+                    self.theme.attention_error
+                } else {
+                    self.theme.attention_input
+                };
+                win32::taskbar::set_badge(hwnd, count, rgb);
+            }
+        }
     }
 
     /// Cursor blink phase: `true` draws the cursor. The loop wakes on the phase
@@ -1966,6 +2010,19 @@ impl Gui {
 
     fn window_count(&self) -> usize {
         self.stash.len() + usize::from(self.window.is_some())
+    }
+
+    /// Every native window, active one first, with its id for the core mapping.
+    #[cfg(windows)]
+    fn native_windows(&self) -> Vec<(WindowId, &Window)> {
+        let mut windows = Vec::with_capacity(self.window_count());
+        if let Some(window) = &self.window {
+            windows.push((window.id(), window.as_ref()));
+        }
+        for (id, stash) in &self.stash {
+            windows.push((*id, &stash.window));
+        }
+        windows
     }
 
     /// Build the presentation state for one core window and leave it active.

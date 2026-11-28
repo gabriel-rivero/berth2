@@ -173,14 +173,15 @@ app itself has the gaps listed in
 - **Notifications are only in the attention list.** `⌘I` lists unacknowledged
   notifications (Enter jumps and acknowledges); there is no filter, grouping or
   bulk acknowledge, and the list is not reachable from the sidebar.
-- **Banners and the taskbar cue are per platform.** Every notification the core emits
-  reaches the desktop through `SurfaceOps::notify_os`, so an agent that needs input
-  banners on macOS, Linux and Windows. Windows uses a tray balloon (`Shell_NotifyIcon`
-  with `NIF_INFO`), which Windows 10 and later render as a toast, plus a taskbar flash
-  while the window is behind another. Linux shells out to `notify-send` and macOS to
-  `osascript`. There is no dock badge, no overlay icon, no jump list and no sound cue
-  beyond the bell. A tray icon on Windows carries Show, Quick Terminal, New Window and
-  Quit; `notify_os` in the headless shell still prints to stderr.
+- **Banners, a badge and a jump list are per platform.** Every notification the core
+  emits reaches the desktop through `SurfaceOps::notify_os`, so an agent that needs
+  input banners on macOS, Linux and Windows. Windows uses a tray balloon
+  (`Shell_NotifyIcon` with `NIF_INFO`), which Windows 10 and later render as a toast,
+  a taskbar badge with the unacknowledged count, a flash while the window is behind
+  another, and a jump list with New Window and Quick Terminal. Linux shells out to
+  `notify-send` and macOS to `osascript`. There is no dock badge on macOS, no sound
+  cue beyond the bell, and a tray icon on Windows carries Show, Quick Terminal, New
+  Window and Quit; `notify_os` in the headless shell still prints to stderr.
 - **Mute is config-only.** `muteProviders` silences desktop notifications at
   launch; there is no Settings row. Usage needs a client to report it: `agent.usage`
   exists and the sidebar shows it, but the bundled hooks do not report tokens or cost
@@ -213,10 +214,11 @@ app itself has the gaps listed in
   need an Authenticode certificate. The AUR submission is manual.
 - **HiDPI and multi-monitor** are exercised through winit's scale factor and the
   font rebuild on scale change; mixed-DPI hotplug is untested.
-- **The Windows taskbar mirrors OSC 9;4.** The window's button shows the highest
-  progress among its panes, and a notification flashes the button until the window
-  is focused. There is no overlay badge (an attention count on the icon) and no jump
-  list; both need more shell COM than progress does.
+- **The Windows taskbar mirrors the session.** The window's button shows the highest
+  OSC 9;4 progress among its panes, a badge with the unacknowledged-notification count
+  (red for an error, amber for a wait), and a flash until the window is focused. The
+  jump list carries New Window and Quick Terminal. The badge count is per window, and a
+  notification with no workspace is attributed to the active window.
 
 ## 2. `berth-headless` (portable shell)
 

@@ -9,6 +9,7 @@
 //! a `UserEvent` back through [`crate::UserEvent`], which is how a tray click
 //! reaches the same command table a chord does.
 
+pub mod jumplist;
 pub mod menu;
 pub mod notify;
 pub mod taskbar;

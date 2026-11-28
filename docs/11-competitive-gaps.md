@@ -74,7 +74,7 @@ is portable-only, and every macOS gap is UI-only.
 | | per-agent inbox / timeline | ○ | ○ | ● | — |
 | | token and cost meter | ◐ (per row) | ◐ (per row) | ○ | Warp |
 | | OS notifications | ● | ● | ● | ● |
-| | dock badge, sounds, menu bar item | ◐ (tray icon, taskbar flash) | ◐ | ● | iTerm2 |
+| | dock badge, sounds, menu bar item | ◐ (tray icon, taskbar badge) | ◐ | ● | iTerm2 |
 | **Session** | layout, tabs, cwd restore | ● | ● | ● | ● |
 | | agent resume | ● | ● | ● | — |
 | | live processes survive quit/update | ○ | ○ | ◐ (tmux/zellij) | WezTerm mux |
@@ -145,7 +145,7 @@ not run there; the portable window is the only terminal of this shape that does.
 | **Log console output to a file** | ● portable, 0.17 (`sessionLog`) |
 | **Window transparency / background** | ◐ (wallpaper; opaque pixels) |
 | **Status bar and toolbar** | ● status bar, ○ toolbar |
-| **Taskbar progress and jump lists** | ◐ progress; no jump list |
+| **Taskbar progress and jump lists** | ● progress, badge and jump list |
 | Named configurations, portable XML settings | ◐ one `config.json` |
 | Attach/detach a running console | ○ planned as 0.18 durability |
 | Far Manager child GUI, DOSBox | N/A; ConPTY makes the hook layer obsolete |

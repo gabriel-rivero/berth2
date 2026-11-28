@@ -32,7 +32,7 @@ make run          # macOS: bundle + launch
 
 The Rust half - `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui` and the `berth` CLI - builds and tests on Linux, macOS and Windows, all at 0.21.3. `berth-headless` is the portable PTY/protocol shell; `berth-gui` is the visible window (winit + softbuffer + cosmic-text, no GPU): a config-selectable VT engine (`terminalBackend`: `vt100` builtin or Alacritty), real system fonts with Unicode and emoji, scrollback, selection, clipboard, OSC title/cwd/bell/progress, draggable dividers, per-pane tabs and a workspace sidebar with groups, agent rows and progress, plus
 mouse reporting, links, the command palette, attention list and settings panel.
-On Windows it is a Windows application: a real `HMENU` menu bar with the chords in the accelerator column, an `NSMenu`-equivalent tray icon with Quick Terminal and Quit, desktop notifications through the tray, taskbar progress from OSC 9;4 and a taskbar flash for attention.
+On Windows it is a Windows application: a real `HMENU` menu bar with the chords in the accelerator column, an `NSMenu`-equivalent tray icon with Quick Terminal and Quit, desktop notifications through the tray, taskbar progress from OSC 9;4 with an attention badge and a jump list, and a taskbar flash when a notification arrives behind another window.
 See [docs/07-headless-shell.md](docs/07-headless-shell.md) and [docs/08-minimal-window.md](docs/08-minimal-window.md). Feature parity with the Swift/AppKit shell is tracked in [docs/09-known-gaps.md](docs/09-known-gaps.md); the Swift shell remains the macOS default, and both shells speak the same protocol.
 
 

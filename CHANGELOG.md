@@ -18,9 +18,13 @@
     reaches the desktop on all three platforms, not only on macOS and Linux.
   - A **tray icon** with Show, Quick Terminal, New Window and Quit, which also
     survives an Explorer restart.
-  - **Taskbar progress** from OSC 9;4, taking the highest pane in the window,
-    and a **taskbar flash** when a notification arrives while the window is
-    behind another.
+  - **Taskbar progress and an attention badge** from OSC 9;4 and the
+    unacknowledged-notification count, plus a **taskbar flash** when one arrives
+    while the window is behind another. The badge is a generated circle (red for
+    an error, amber for a wait) with the count capped at `9+`.
+  - A **jump list** on the taskbar button: New Window and Quick Terminal, each
+    running the CLI so the request reaches the instance that is already running
+    instead of starting a second one that would exit on the busy endpoint.
   - The **drop point** is read from the system cursor when the drop event
     arrives, so a file released over a second pane is typed into that pane
     instead of the last one the pointer reported.
