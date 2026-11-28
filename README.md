@@ -2,7 +2,10 @@
 
 A native macOS terminal workspace for running coding agents side by side — built on Ghostty's renderer, with a typed agent lifecycle and a push-based protocol.
 
-Status: 0.21.3. 0.17–0.21 finish the portable window as a daily terminal: OSC 133/633
+Status: 0.22.0. On Windows the portable window is now an installed application: a native
+`HMENU` menu bar, a tray icon with desktop notifications, taskbar progress with an
+attention badge and a jump list, a second launch that raises the running window, and a
+per-user MSI with the CLI on PATH. 0.17-0.21 finish the portable window as a daily terminal: OSC 133/633
 prompt marks with a gutter, jump-to-prompt and measured command timing; search across every
 pane with regex and whole-word toggles; vi-style copy mode; a paste-history picker; an
 OS-wide quick terminal; launch profiles, custom commands, named layouts and per-window
@@ -30,7 +33,7 @@ make fetch-engine # macOS, Command Line Tools only: download the CI-built Ghostt
 make run          # macOS: bundle + launch
 ```
 
-The Rust half - `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui` and the `berth` CLI - builds and tests on Linux, macOS and Windows, all at 0.21.3. `berth-headless` is the portable PTY/protocol shell; `berth-gui` is the visible window (winit + softbuffer + cosmic-text, no GPU): a config-selectable VT engine (`terminalBackend`: `vt100` builtin or Alacritty), real system fonts with Unicode and emoji, scrollback, selection, clipboard, OSC title/cwd/bell/progress, draggable dividers, per-pane tabs and a workspace sidebar with groups, agent rows and progress, plus
+The Rust half - `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui` and the `berth` CLI - builds and tests on Linux, macOS and Windows, all at 0.22.0. `berth-headless` is the portable PTY/protocol shell; `berth-gui` is the visible window (winit + softbuffer + cosmic-text, no GPU): a config-selectable VT engine (`terminalBackend`: `vt100` builtin or Alacritty), real system fonts with Unicode and emoji, scrollback, selection, clipboard, OSC title/cwd/bell/progress, draggable dividers, per-pane tabs and a workspace sidebar with groups, agent rows and progress, plus
 mouse reporting, links, the command palette, attention list and settings panel.
 On Windows it is a Windows application: a real `HMENU` menu bar with the chords in the accelerator column, an `NSMenu`-equivalent tray icon with Quick Terminal and Quit, desktop notifications through the tray, taskbar progress from OSC 9;4 with an attention badge and a jump list, and a taskbar flash when a notification arrives behind another window.
 See [docs/07-headless-shell.md](docs/07-headless-shell.md) and [docs/08-minimal-window.md](docs/08-minimal-window.md). Feature parity with the Swift/AppKit shell is tracked in [docs/09-known-gaps.md](docs/09-known-gaps.md); the Swift shell remains the macOS default, and both shells speak the same protocol.

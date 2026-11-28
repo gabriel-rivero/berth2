@@ -1,10 +1,13 @@
 # Portable window (Linux, Windows, macOS)
 
-Status: through 0.21.3. One window per core window (several can be open), with real text,
+Status: through 0.22.0. One window per core window (several can be open), with real text,
 tabs, dividers, a sidebar with groups and agent rows, selection, clipboard, scrollback,
 shell integration, copy mode, paste history, a quick terminal, wallpaper and native menus
-on macOS. It is the shell the portable half of the project is built on, and the place where
-feature parity with the macOS app is tracked.
+on macOS and Windows. On Windows it is also an installed application: a per-user MSI, a
+tray icon with desktop notifications, taskbar progress with an attention badge and a jump
+list, and a second launch that raises the running window. It is the shell the portable
+half of the project is built on, and the place where feature parity with the macOS app is
+tracked.
 
 ```
 berth-core  ──  AppState + dispatch (panes, tabs, workspaces, agents)
@@ -183,7 +186,8 @@ correctly.
   close. `Ctrl+Shift+P` outside macOS.
 - `⌘I` opens the attention list: unacknowledged notifications newest first, with
   the level colour, body and workspace. Enter acknowledges the notification,
-  selects its workspace and focuses the surface that raised it.
+  selects its workspace and focuses the surface that raised it; `Ctrl+A`
+  acknowledges all of them.
 - `⌘,` opens settings: terminal font, window font, font size, display scale,
   theme, window opacity, wallpaper source and strength, bell, shell, VT engine,
   compact sidebar, close on exit, restore launch flags, Claude bypass, copy on
@@ -197,10 +201,12 @@ correctly.
   application menu winit installs, and each row carries its chord as an AppKit
   key equivalent so the system draws the shortcut beside the label. The app
   menu's Quit is routed through Berth so it saves the session before exiting, and
-  the window reserves no row for a painted bar. On Linux and Windows the bar is
-  painted into the frame because winit exposes no menu API there: click a title,
-  hover or arrow to move, click or Enter to run, Escape to close, with each row
-  showing its chord.
+  the window reserves no row for a painted bar. On Windows each window carries a
+  native `HMENU` built from the same table, with the chords in the accelerator
+  column, Alt mnemonics and a subclass that turns `WM_COMMAND` back into the
+  shared entry. Linux keeps the painted bar because winit exposes no menu API
+  there and GTK is deliberately absent: click a title, hover or arrow to move,
+  click or Enter to run, Escape to close, with each row showing its chord.
 - Long panels scroll to follow the selection. Clicking outside a panel or
   focusing another window closes it.
 
@@ -279,19 +285,25 @@ full audited inventory.
   vi-style modal selection (`h`/`j`/`k`/`l`, `w`/`b`/`e`, `0`/`$`, `g`/`G`, `Ctrl+D`/`U`,
   counts, `v`, `y`), and `Cmd+Shift+V` picks from the last twelve copies, held in memory
   for the session only. There are no command blocks.
-- **No installers on macOS or Windows.** Linux has a `.deb` and a `PKGBUILD`; there is no
-  AppImage, Flatpak, Windows installer or auto-update.
-- **Detection is process-name only**, and a Windows notification is not raised.
+- **No installers on macOS.** Windows ships a per-user MSI
+  (`packaging/windows/berth.wxs`) that installs to `%LOCALAPPDATA%\Programs\Berth`
+  with a Start Menu entry and `berth` on the user PATH; Linux has a `.deb` and a
+  `PKGBUILD`. There is no AppImage, Flatpak, rpm or macOS installer, and no
+  auto-update: the MSI is unsigned, so SmartScreen warns on first run.
+- **Detection is process-name only.**
 - **Linux/X11 is the only scripted path.** Windows and Wayland are compile coverage
   (Wayland now has a smoke); macOS runs the same code path and is the development host.
-- **Single-instance handoff is absent.** A second launch finds the live endpoint, logs
-  `endpoint busy` and exits with advice to close the other instance or pass `--socket`;
-  it does not raise the running window.
+- **Single-instance handoff raises the window on Windows only.** A second launch finds
+  the live endpoint and asks the running instance to come forward there; on Linux and
+  macOS it logs `endpoint busy` and exits with advice to close the other instance or
+  pass `--socket`.
 - **Window geometry is persisted** as a protocol `Window.bounds` value and restored on
   launch.
 
 ## Next
 
 Owned by [docs/04-roadmap.md](04-roadmap.md): 0.15 was the protocol floor, 0.16 the
-window model, 0.17 shell integration and recall, and 0.18 durability and agent depth.
-Platform packaging moved to 1.0.
+window model, 0.17 shell integration and recall, 0.18 durability and agent depth, and
+0.22 the Windows shell surfaces. The Windows 11 default-terminal handoff has a design
+in [docs/12-windows-default-terminal.md](12-windows-default-terminal.md); signing,
+auto-update and the handoff are 1.0 or later.

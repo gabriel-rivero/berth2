@@ -195,6 +195,20 @@ build_windows() {
   fi
   rm -rf "$stage"
   echo "ok: $zip"
+  # The MSI, when WiX is installed locally. The CI runner image has it, so a
+  # release made without it still attaches the MSI to the tag.
+  local wix="${WIX_BIN:-/c/Program Files (x86)/WiX Toolset v3.14/bin}"
+  if [ -f "$wix/candle.exe" ]; then
+    "$wix/candle.exe" -nologo -arch x64 -ext WixUIExtension \
+      "-dVersion=$VERSION" '-dSourceDir=core\target\release' \
+      -o "$DOWNLOADS/berth.wixobj" packaging/windows/berth.wxs >/dev/null
+    "$wix/light.exe" -nologo -ext WixUIExtension -cultures:en-us \
+      -o "$DOWNLOADS/berth-$VERSION-windows-x86_64.msi" "$DOWNLOADS/berth.wixobj" >/dev/null
+    rm -f "$DOWNLOADS/berth.wixobj"
+    echo "ok: $DOWNLOADS/berth-$VERSION-windows-x86_64.msi"
+  else
+    echo "release: WiX not found locally; CI builds the MSI from the tag"
+  fi
 }
 
 if [ "$BUILD_ONLY" -eq 1 ] && [ "$DO_BUILD" -ne 1 ]; then

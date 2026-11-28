@@ -1,7 +1,7 @@
 # Competitive gap analysis
 
-Audited 2026-11-26 at 0.21.3, with the Windows surfaces re-checked on 2026-11-28;
-earlier items are marked as they land. Berth's column is read
+Audited 2026-11-26 at 0.21.3, with the Windows surfaces re-checked on 2026-11-28
+for 0.22.0; earlier items are marked as they land. Berth's column is read
 from source in this tree; the competitor columns come from vendor docs and release notes of
 the same month, not from memory. The purpose is to separate three things that get
 confused: **already shipped**, **missing and worth building**, and **deliberately not
