@@ -25,6 +25,9 @@ core/target/
 # Release staging (archives, MSIs, wixobj)
 dist/
 
+# Local scratch (renders, audio, exports) that must not reach the tree
+output/
+
 # Editors
 .idea/
 .vscode/
