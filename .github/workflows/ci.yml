@@ -183,7 +183,7 @@ jobs:
           {
             echo "Berth ${GITHUB_REF_NAME} — macOS 14+, Apple Silicon."
             echo
-            echo "Download \`Berth-*.zip\`, unzip, and right-click → Open the first"
+            echo "Download \`Berth-*.zip\`, unzip, then right-click and Open the first"
             echo "time (the app is ad-hoc signed, not notarized)."
             echo
             echo "The portable window is in \`berth-gui-*\` (Linux/Windows/macOS,"
