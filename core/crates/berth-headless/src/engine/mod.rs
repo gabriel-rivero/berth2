@@ -64,6 +64,15 @@ pub trait TerminalEngine: Send {
     /// A visible cell, or `None` past the grid.
     fn cell(&self, row: u16, col: u16) -> Option<EngineCell>;
 
+    /// A cheap structural fingerprint of one cell, `None` past the grid.
+    ///
+    /// This exists for change detection in the reader's style overlay, which
+    /// diffs the whole grid around a flush. [`TerminalEngine::cell`] allocates a
+    /// `String` per cell, so a full-grid snapshot through it cost tens of
+    /// thousands of allocations on every SGR-dense read. A fingerprint hashes
+    /// the same fields without copying the text.
+    fn fingerprint(&self, row: u16, col: u16) -> Option<u64>;
+
     /// Plain text between two visible cells (selection readback).
     fn contents_between(
         &self,

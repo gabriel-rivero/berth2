@@ -82,6 +82,11 @@ use theme::Theme;
 use ui::{Cell, PaneView, Selection};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+/// The shortest gap between two frames a pty wake may trigger. A fast TUI can
+/// deliver many reads per frame; painting each one copies the whole grid and
+/// contends with the reader for the screen lock, which makes updates land
+/// later than one coalesced frame would. 8 ms is just above a 120 Hz frame.
+const MIN_FRAME_GAP: Duration = Duration::from_millis(8);
 const FLASH_DURATION: Duration = Duration::from_millis(1200);
 /// How long a command's timing stays in the status line after a prompt jump.
 const PROMPT_TIMING_DURATION: Duration = Duration::from_secs(4);
@@ -515,6 +520,8 @@ fn main() {
         has_blinking_content: false,
         ime_cursor: None,
         autoscroll: false,
+        last_paint: None,
+        repaint_deferred: false,
         cursor_icon: CursorIcon::Default,
         last_detect: Instant::now(),
         last_sweep: Instant::now(),
@@ -1076,6 +1083,14 @@ struct Gui {
     /// Set by `tick_selection_autoscroll` while a drag sits past a pane edge,
     /// so the loop keeps a frame cadence only while scrolling.
     autoscroll: bool,
+    /// When the last frame was presented. A pty wake that lands within
+    /// [`MIN_FRAME_GAP`] of it is deferred instead of painted, so a burst of
+    /// reads from a fast TUI cannot repaint faster than the display needs and
+    /// starve the reader's own thread.
+    last_paint: Option<Instant>,
+    /// A pty wake arrived too soon after the last frame; `about_to_wait`
+    /// schedules one repaint when the gap has elapsed.
+    repaint_deferred: bool,
     cursor_icon: CursorIcon,
     save_due: Option<Instant>,
     save_seq: u64,
@@ -1487,7 +1502,17 @@ impl ApplicationHandler<UserEvent> for Gui {
         match event {
             UserEvent::Redraw => {
                 self.wake.clear();
-                self.request_redraw();
+                // Coalesce a burst of pty wakes into one frame. Painting every
+                // read copies the whole grid and holds the screen lock the
+                // reader needs; deferring a too-soon wake makes the pane update
+                // sooner, not later, under continuous TUI output.
+                if let Some(last) = self.last_paint
+                    && last.elapsed() < MIN_FRAME_GAP
+                {
+                    self.repaint_deferred = true;
+                } else {
+                    self.request_redraw();
+                }
             }
             UserEvent::QuickTerminal => self.show_quick_terminal(),
             UserEvent::Notify { title, body } => self.show_notification(&title, &body),
@@ -1594,6 +1619,16 @@ impl ApplicationHandler<UserEvent> for Gui {
         self.expire_flashes();
         #[cfg(windows)]
         self.sync_taskbar();
+        // A deferred pty wake paints once the gap since the last frame has
+        // elapsed. Clearing the flag here means `next_deadline` stops waking for
+        // it; the redraw sets `last_paint` again.
+        if self.repaint_deferred
+            && self
+                .last_paint
+                .is_none_or(|last| last.elapsed() >= MIN_FRAME_GAP)
+        {
+            self.request_redraw();
+        }
         // The agent poll always schedules a deadline, so `Wait` is only a
         // fallback for a build with the poll compiled out.
         event_loop.set_control_flow(match self.next_deadline(Instant::now()) {
@@ -1730,6 +1765,17 @@ impl Gui {
         }
         if self.autoscroll {
             consider(now + FRAME_INTERVAL);
+        }
+        if self.repaint_deferred {
+            // A pty wake was deferred to coalesce it; paint as soon as the
+            // gap allows. `last_paint` is always set once a deferred wake
+            // exists, so the fallback is unreachable but harmless.
+            let at = self.last_paint.map_or(now, |last| last + MIN_FRAME_GAP);
+            consider(if at > now {
+                at
+            } else {
+                now + Duration::from_millis(1)
+            });
         }
         if let Some(at) = self.frames.deadline() {
             // A wake can land a hair before the deadline; retry shortly rather
@@ -3159,20 +3205,26 @@ impl Gui {
                 let (search_hits, search_current) = self.search_marks_for(surface_id);
                 // Rule tints are computed from the visible rows' text, which
                 // the view already carries, so a rule applies to scrollback as
-                // well as to new output without a second copy of the line.
-                let rule_rows: Vec<String> = (0..usize::from(screen.rows))
-                    .map(|row| {
-                        let start = row * usize::from(screen.cols);
-                        screen
-                            .cells
-                            .iter()
-                            .skip(start)
-                            .take(usize::from(screen.cols))
-                            .map(|cell| cell.contents.as_str())
-                            .collect::<String>()
-                    })
-                    .collect();
-                let rule_tints = self.output_rules.row_tints(&rule_rows);
+                // well as to new output without a second copy of the line. With
+                // no rules configured the row strings are pointless, so skip
+                // building them.
+                let rule_tints = if self.output_rules.is_empty() {
+                    Vec::new()
+                } else {
+                    let rule_rows: Vec<String> = (0..usize::from(screen.rows))
+                        .map(|row| {
+                            let start = row * usize::from(screen.cols);
+                            screen
+                                .cells
+                                .iter()
+                                .skip(start)
+                                .take(usize::from(screen.cols))
+                                .map(|cell| cell.contents.as_str())
+                                .collect::<String>()
+                        })
+                        .collect();
+                    self.output_rules.row_tints(&rule_rows)
+                };
                 let pointer = (
                     self.pointer.0.max(0.0) as usize,
                     self.pointer.1.max(0.0) as usize,
@@ -3387,6 +3439,8 @@ impl Gui {
         buffer
             .present()
             .map_err(|error| format!("softbuffer present: {error}"))?;
+        self.last_paint = Some(Instant::now());
+        self.repaint_deferred = false;
         if std::env::var_os("BERTH_TRACE").is_some() {
             eprintln!(
                 "berth-gui: paint {} ms",

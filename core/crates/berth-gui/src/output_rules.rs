@@ -68,6 +68,12 @@ impl Rules {
         Self::default()
     }
 
+    /// Whether any rule is configured. A paint skips building the per-row text
+    /// when this is false.
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+
     /// Compile from `config.json` shapes.
     pub fn from_specs(specs: &[crate::config::OutputRule]) -> Self {
         let mut rules = Self::new();
@@ -112,11 +118,6 @@ impl Rules {
     }
 
     /// Only used by the tests, which assert which rules survived compiling.
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
-    }
-
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.rules.len()

@@ -31,6 +31,41 @@ impl BuiltinEngine {
     }
 }
 
+fn fingerprint_cell(cell: &vt100::Cell) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut hash = OFFSET;
+    for byte in cell.contents().as_bytes() {
+        mix(&mut hash, u64::from(*byte));
+    }
+    let mut flags = 0u64;
+    flags |= u64::from(cell.bold());
+    flags |= u64::from(cell.dim()) << 1;
+    flags |= u64::from(cell.italic()) << 2;
+    flags |= u64::from(cell.underline()) << 3;
+    flags |= u64::from(cell.inverse()) << 4;
+    flags |= u64::from(cell.is_wide()) << 5;
+    flags |= u64::from(cell.is_wide_continuation()) << 6;
+    mix(&mut hash, flags);
+    mix(&mut hash, color_code(cell.fgcolor()));
+    mix(&mut hash, color_code(cell.bgcolor()));
+    hash
+}
+
+fn mix(hash: &mut u64, value: u64) {
+    *hash ^= value;
+    *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+}
+
+fn color_code(color: vt100::Color) -> u64 {
+    match color {
+        vt100::Color::Default => 0,
+        vt100::Color::Idx(index) => 1 | (u64::from(index) << 8),
+        vt100::Color::Rgb(red, green, blue) => {
+            2 | (u64::from(red) << 8) | (u64::from(green) << 16) | (u64::from(blue) << 24)
+        }
+    }
+}
+
 impl TerminalEngine for BuiltinEngine {
     fn process(&mut self, bytes: &[u8]) {
         self.parser.process(bytes);
@@ -114,6 +149,10 @@ impl TerminalEngine for BuiltinEngine {
             wide: cell.is_wide(),
             wide_continuation: cell.is_wide_continuation(),
         })
+    }
+
+    fn fingerprint(&self, row: u16, col: u16) -> Option<u64> {
+        self.screen().cell(row, col).map(fingerprint_cell)
     }
 
     fn contents_between(

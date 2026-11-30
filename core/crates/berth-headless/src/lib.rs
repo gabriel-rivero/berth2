@@ -2661,7 +2661,13 @@ fn flush_normal(share: &ReaderShare, normal: &mut Vec<u8>, record_styles: bool, 
         let style = lock(&share.style);
         !style.current().is_default() || !style.is_empty()
     };
+    // A recording flush diffs the grid around this write. It reuses the frame
+    // the previous recording flush left behind, so it snapshots the grid once
+    // instead of twice; the styles themselves are carried by `record`.
     let before = needs_record.then(|| {
+        // Screen before style, matching `screen_view`, so a repaint that holds
+        // one cannot deadlock the reader holding the other in the opposite
+        // order.
         let engine = lock(&share.screen);
         let (rows, cols) = engine.size();
         let text_start = TextStart {
@@ -2670,7 +2676,8 @@ fn flush_normal(share: &ReaderShare, normal: &mut Vec<u8>, record_styles: bool, 
             cols,
             scrollback: engine.scrollback_len(),
         };
-        (GridSnapshot::from_engine(engine.as_ref()), text_start)
+        let mut style = lock(&share.style);
+        (style.begin(engine.as_ref()), text_start)
     });
     if let Some(output) = &share.output {
         // Only the bytes the engine is about to consume, so the log is the
@@ -2685,13 +2692,14 @@ fn flush_normal(share: &ReaderShare, normal: &mut Vec<u8>, record_styles: bool, 
         }
     }
     lock(&share.screen).process(normal);
-    if let Some((before, text_start)) = before {
+    if needs_record {
         let after = {
             let engine = lock(&share.screen);
             GridSnapshot::from_engine(engine.as_ref())
         };
         let mut style = lock(&share.style);
-        style.record(&before, &after, share.scrollback);
+        let (before, text_start) = before.expect("a recording flush took a before-frame");
+        style.record(&before, after, share.scrollback);
         if mark_text {
             style.record_text(
                 text_start.cursor,
@@ -2701,6 +2709,11 @@ fn flush_normal(share: &ReaderShare, normal: &mut Vec<u8>, record_styles: bool, 
                 normal,
             );
         }
+    } else {
+        // This flush changed the grid without recording a style, so the carried
+        // frame no longer matches it. Drop it rather than diff the next
+        // recording flush across a write it never saw.
+        lock(&share.style).clear_frame();
     }
     normal.clear();
 }

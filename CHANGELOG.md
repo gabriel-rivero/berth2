@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- **A styled TUI updates without the reader stalling behind full-grid snapshots.**
+  The PTY reader's extended-style overlay diffed the whole grid around a flush,
+  and `GridSnapshot::from_engine` went through `cell()`, which allocates a
+  `String` for every cell — roughly ten thousand allocations per snapshot on a
+  200×50 pane. SGR-dense output (Textual, most full-screen TUIs) flushes at every
+  style run, so a busy program paid that twice and held the screen lock the paint
+  pass needs. Each engine now has an allocation-free `fingerprint`, and a
+  recording flush reuses the previous flush's snapshot as its "before" instead of
+  taking two. Input and output in a TUI like `pr-reviewer ui` land sooner.
+- **A burst of PTY reads paints one coalesced frame.** Every read woke the window
+  and requested a repaint, so continuous output repainted at paint-throughput
+  rate, and each repaint copied the grid again. A wake that arrives within 8 ms
+  of the last presented frame is now deferred to the next frame edge, so
+  repaints stay bounded by the display cadence and no longer compete with the
+  reader for the grid lock.
+- **A paint with no output rules no longer builds a `String` per row.** The
+  per-row text used to be assembled for the rule matcher regardless of whether
+  any rule was configured; it is skipped when the rule set is empty.
+
 ## 0.22.0 — 2026-11-28
 
 ### Features

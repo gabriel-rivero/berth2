@@ -53,6 +53,12 @@ pub struct StyleState {
     main: HashMap<(usize, u16), ExtendedStyle>,
     alternate: HashMap<(usize, u16), ExtendedStyle>,
     pruned_at: usize,
+    /// The grid fingerprint left by the previous recording flush. The next one
+    /// reuses it as its "before", so a recording flush snapshots the grid once
+    /// instead of twice. Cleared whenever the grid can change without a
+    /// recording flush (a resize, or a flush that skips style recording), so a
+    /// diff never spans a write it did not see.
+    last: Option<GridSnapshot>,
 }
 
 impl StyleState {
@@ -69,6 +75,25 @@ impl StyleState {
         self.main.clear();
         self.alternate.clear();
         self.pruned_at = 0;
+        self.last = None;
+    }
+
+    /// The grid fingerprint to diff this flush against. Reuses the snapshot the
+    /// previous recording flush left behind, so only the "after" has to be
+    /// taken. A cached snapshot whose shape no longer matches the grid is
+    /// dropped rather than trusted.
+    pub fn begin(&mut self, engine: &dyn crate::engine::TerminalEngine) -> GridSnapshot {
+        let (rows, cols) = engine.size();
+        match self.last.take() {
+            Some(snapshot) if snapshot.rows == rows && snapshot.cols == cols => snapshot,
+            _ => GridSnapshot::from_engine(engine),
+        }
+    }
+
+    /// Forget the carried snapshot without touching styles, for a flush that
+    /// changed the grid but did not record any style.
+    pub fn clear_frame(&mut self) {
+        self.last = None;
     }
 
     /// The style recorded for one absolute line and column.
@@ -150,7 +175,9 @@ impl StyleState {
     }
 
     /// Record the current style on every cell that changed between snapshots.
-    pub fn record(&mut self, before: &GridSnapshot, after: &GridSnapshot, scrollback: usize) {
+    /// Takes `after` by value: the caller already built it, and the state keeps
+    /// it as the next flush's "before" instead of the caller holding a copy.
+    pub fn record(&mut self, before: &GridSnapshot, after: GridSnapshot, scrollback: usize) {
         if self.columns != after.cols {
             self.clear();
             self.columns = after.cols;
@@ -190,6 +217,7 @@ impl StyleState {
             self.map_mut().retain(|(line, _), _| *line >= oldest);
             self.pruned_at = after.scrollback_len;
         }
+        self.last = Some(after);
     }
 
     fn map(&self) -> &HashMap<(usize, u16), ExtendedStyle> {
@@ -390,18 +418,15 @@ impl GridSnapshot {
     }
 
     /// The same fingerprint over any engine, so the extended-style overlay
-    /// works whichever parser the surface selected.
+    /// works whichever parser the surface selected. Uses the engine's own
+    /// allocation-free fingerprint rather than `cell`, whose `String` per cell
+    /// made a full-grid snapshot cost tens of thousands of allocations.
     pub fn from_engine(engine: &dyn crate::engine::TerminalEngine) -> Self {
         let (rows, cols) = engine.size();
         let mut cells = Vec::with_capacity(usize::from(rows) * usize::from(cols));
         for row in 0..rows {
             for column in 0..cols {
-                cells.push(
-                    engine
-                        .cell(row, column)
-                        .map(|cell| fingerprint_view(&cell))
-                        .unwrap_or(0),
-                );
+                cells.push(engine.fingerprint(row, column).unwrap_or(0));
             }
         }
         Self {
@@ -409,35 +434,6 @@ impl GridSnapshot {
             rows,
             scrollback_len: engine.scrollback_len(),
             cells,
-        }
-    }
-}
-
-fn fingerprint_view(cell: &crate::engine::EngineCell) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut hash = OFFSET;
-    for byte in cell.contents.as_bytes() {
-        mix(&mut hash, u64::from(*byte));
-    }
-    let mut flags = 0u64;
-    flags |= u64::from(cell.bold);
-    flags |= u64::from(cell.dim) << 1;
-    flags |= u64::from(cell.italic) << 2;
-    flags |= u64::from(cell.underline) << 3;
-    flags |= u64::from(cell.inverse) << 4;
-    flags |= u64::from(cell.wide) << 5;
-    flags |= u64::from(cell.wide_continuation) << 6;
-    mix(&mut hash, flags);
-    mix(&mut hash, rgb_code(cell.fg));
-    mix(&mut hash, rgb_code(cell.bg));
-    hash
-}
-
-fn rgb_code(color: Option<[u8; 3]>) -> u64 {
-    match color {
-        None => 0,
-        Some([red, green, blue]) => {
-            2 | (u64::from(red) << 8) | (u64::from(green) << 16) | (u64::from(blue) << 24)
         }
     }
 }
@@ -690,7 +686,7 @@ mod tests {
         let before = GridSnapshot::take(parser.screen());
         parser.process(b"ab");
         let after = GridSnapshot::take(parser.screen());
-        state.record(&before, &after, 10);
+        state.record(&before, after, 10);
         let recorded = state.get(0, 0).expect("styled cell");
         assert_eq!(recorded.underline, UnderlineStyle::Curly);
         assert_eq!(recorded.underline_color, Some(indexed_rgb(196)));
@@ -705,14 +701,14 @@ mod tests {
         let before = GridSnapshot::take(parser.screen());
         parser.process(b"a");
         let after = GridSnapshot::take(parser.screen());
-        state.record(&before, &after, 10);
+        state.record(&before, after, 10);
         assert!(state.get(0, 0).is_some());
 
         state.apply_sgr(b"0");
         let before = GridSnapshot::take(parser.screen());
         parser.process(b"\x1b[1;1Hb");
         let after = GridSnapshot::take(parser.screen());
-        state.record(&before, &after, 10);
+        state.record(&before, after, 10);
         assert!(state.get(0, 0).is_none());
     }
 
@@ -724,14 +720,14 @@ mod tests {
         let before = GridSnapshot::take(parser.screen());
         parser.process(b"ab");
         let after = GridSnapshot::take(parser.screen());
-        state.record(&before, &after, 10);
+        state.record(&before, after, 10);
         assert!(state.get(0, 0).is_some_and(|style| style.strikethrough));
 
         state.apply_sgr(b"0");
         let before = GridSnapshot::take(parser.screen());
         parser.process(b"\rab");
         let after = GridSnapshot::take(parser.screen());
-        state.record(&before, &after, 10);
+        state.record(&before, after, 10);
         state.record_text((0, 2), 2, 4, 0, b"\rab");
         assert!(state.get(0, 0).is_none());
     }
@@ -745,7 +741,7 @@ mod tests {
             let before = GridSnapshot::take(parser.screen());
             parser.process(bytes);
             let after = GridSnapshot::take(parser.screen());
-            state.record(&before, &after, 10);
+            state.record(&before, after, 10);
         }
         assert_eq!(
             state.get(0, 0).map(|style| style.underline),
@@ -769,7 +765,7 @@ mod tests {
         let before = GridSnapshot::take(parser.screen());
         parser.process(b"a");
         let after = GridSnapshot::take(parser.screen());
-        state.record(&before, &after, 10);
+        state.record(&before, after, 10);
         assert_eq!(
             state.get(0, 0).map(|style| style.underline),
             Some(UnderlineStyle::Single)
@@ -780,7 +776,7 @@ mod tests {
         let before = GridSnapshot::take(parser.screen());
         parser.process(b"\x1b[1;1Hb");
         let after = GridSnapshot::take(parser.screen());
-        state.record(&before, &after, 10);
+        state.record(&before, after, 10);
         assert_eq!(
             state.get(0, 0).map(|style| style.underline),
             Some(UnderlineStyle::Curly)
@@ -791,5 +787,46 @@ mod tests {
             state.get(0, 0).map(|style| style.underline),
             Some(UnderlineStyle::Single)
         );
+    }
+
+    #[test]
+    fn given_a_recorded_frame_then_the_next_begin_reuses_it() {
+        let mut state = StyleState::default();
+        state.apply_sgr(b"4:1");
+        let mut engine = engine();
+        let before = GridSnapshot::from_engine(engine.as_ref());
+        engine.process(b"x");
+        state.record(&before, GridSnapshot::from_engine(engine.as_ref()), 10);
+        // The carried frame is what `begin` hands back, so a recording flush
+        // skips the second snapshot. Its shape must match the grid.
+        let carried = state.begin(engine.as_ref());
+        assert_eq!((carried.rows, carried.cols), (2, 4));
+    }
+
+    #[test]
+    fn given_a_cleared_frame_then_begin_snapshots_the_current_grid() {
+        let mut state = StyleState::default();
+        state.apply_sgr(b"4:1");
+        let mut engine = engine();
+        let before = GridSnapshot::from_engine(engine.as_ref());
+        engine.process(b"x");
+        state.record(&before, GridSnapshot::from_engine(engine.as_ref()), 10);
+        state.clear_frame();
+        let fresh = state.begin(engine.as_ref());
+        assert_eq!((fresh.rows, fresh.cols), (2, 4));
+    }
+
+    fn engine() -> Box<dyn crate::engine::TerminalEngine> {
+        let meta = std::sync::Arc::new(std::sync::Mutex::new(crate::ScreenMeta::default()));
+        let images = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        crate::engine::create(
+            crate::engine::Backend::Builtin,
+            2,
+            4,
+            10,
+            true,
+            meta,
+            images,
+        )
     }
 }

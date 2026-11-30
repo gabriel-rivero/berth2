@@ -230,6 +230,42 @@ impl TerminalEngine for AlacrittyEngine {
         })
     }
 
+    fn fingerprint(&self, row: u16, col: u16) -> Option<u64> {
+        let cell = self.cell_at(row, col)?;
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut mix = |value: u64| {
+            hash ^= value;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        let mut character = [0u8; 4];
+        for byte in cell.c.encode_utf8(&mut character).as_bytes() {
+            mix(u64::from(*byte));
+        }
+        if let Some(extra) = cell.zerowidth() {
+            for character in extra {
+                let mut buffer = [0u8; 4];
+                for byte in character.encode_utf8(&mut buffer).as_bytes() {
+                    mix(u64::from(*byte));
+                }
+            }
+        }
+        let mut flags = 0u64;
+        flags |= u64::from(cell.flags.contains(Flags::BOLD));
+        flags |= u64::from(cell.flags.contains(Flags::DIM)) << 1;
+        flags |= u64::from(cell.flags.contains(Flags::ITALIC)) << 2;
+        flags |= u64::from(cell.flags.intersects(Flags::ALL_UNDERLINES)) << 3;
+        flags |= u64::from(cell.flags.contains(Flags::INVERSE)) << 4;
+        flags |= u64::from(cell.flags.contains(Flags::WIDE_CHAR)) << 5;
+        flags |= u64::from(
+            cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+                || cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER),
+        ) << 6;
+        mix(flags);
+        mix(rgb_code(alacritty_color(cell.fg)));
+        mix(rgb_code(alacritty_color(cell.bg)));
+        Some(hash)
+    }
+
     fn contents_between(
         &self,
         start_row: u16,
@@ -286,6 +322,15 @@ fn alacritty_color(color: Color) -> Option<[u8; 3]> {
         Color::Spec(rgb) => Some([rgb.r, rgb.g, rgb.b]),
         Color::Indexed(index) => Some(crate::style::indexed_rgb(index)),
         Color::Named(named) => named_color(named),
+    }
+}
+
+fn rgb_code(color: Option<[u8; 3]>) -> u64 {
+    match color {
+        None => 0,
+        Some([red, green, blue]) => {
+            2 | (u64::from(red) << 8) | (u64::from(green) << 16) | (u64::from(blue) << 24)
+        }
     }
 }
 
