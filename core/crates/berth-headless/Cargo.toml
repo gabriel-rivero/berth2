@@ -13,6 +13,8 @@ serde_json = { workspace = true }
 portable-pty = { workspace = true }
 vt100 = { workspace = true }
 alacritty_terminal = { workspace = true, optional = true }
+wezterm-term = { workspace = true, optional = true }
+wezterm-surface = { workspace = true, optional = true }
 unicode-width.workspace = true
 libc = { workspace = true }
 png = "0.17"
@@ -20,10 +22,10 @@ png = "0.17"
 [features]
 default = ["alacritty-backend"]
 # The config-selectable engines. Builtin is always compiled; the others are
-# opt-in so a build can drop the dependency. WezTerm and Ghostty are accepted
-# by config but not implemented yet.
+# opt-in so a build can drop the dependency. Ghostty is accepted by config but
+# not implemented yet.
 alacritty-backend = ["dep:alacritty_terminal"]
-wezterm-backend = []
+wezterm-backend = ["dep:wezterm-term", "dep:wezterm-surface"]
 ghostty-backend = []
 
 [dev-dependencies]

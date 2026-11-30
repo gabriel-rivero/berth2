@@ -28,6 +28,13 @@ portable-pty = "0.9"
 vt100 = "0.18"
 # Embeddable terminal grid/parser for the selectable engine backend.
 alacritty_terminal = { version = "0.26", default-features = false }
+# WezTerm's terminal model for the selectable engine backend. Upstream is not
+# published to crates.io, so it is pinned by revision; `wezterm-term` is the
+# only crate this needs, and it builds with default features off.
+wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "2658f629", default-features = false }
+# `wezterm-term` does not re-export `CursorVisibility`, so name it directly from
+# the crate that defines it (same pinned revision).
+wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "2658f629", default-features = false, features = ["std"] }
 unicode-width = "0.2"
 libc = "0.2"
 # Minimal Linux/Windows window: no GTK headers, no GPU required.

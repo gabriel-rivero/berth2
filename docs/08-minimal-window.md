@@ -31,9 +31,10 @@ berth-server  ── the same socket/named pipe the CLI and hooks use
   a few hundred rasterised bitmaps.
 - **arboard 3** for the system clipboard.
 - **A selectable terminal engine.** `terminalBackend` chooses `builtin`
-  (`vt100`, the default) or `alacritty` (`alacritty_terminal`, with native
-  reflow). The GUI only reads `ScreenView`, so the engine is a `berth-headless`
-  concern; `wezterm` and `ghostty` are accepted by config but not built yet. See
+  (`vt100`, the default), `alacritty` (`alacritty_terminal`, with native
+  reflow) or `wezterm` (`wezterm-term`). The GUI only reads `ScreenView`, so the
+  engine is a `berth-headless` concern; `ghostty` is accepted by config but not
+  built yet. See
   [docs/config.md](config.md#terminal-engine).
 
 Chrome (sidebar, tab labels, menus, status) uses the same renderer at a smaller

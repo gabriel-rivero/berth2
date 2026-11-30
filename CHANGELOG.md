@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **`terminalBackend: "wezterm"` is a real engine.** The portable window's
+  selectable VT engine gained WezTerm's terminal model (`wezterm-term`),
+  alongside the existing `builtin` and `alacritty` backends. It brings WezTerm's
+  own grid, scrollback and reflow, and answers the child's queries (`CSI 6n`
+  cursor reports, device attributes, window-size requests) through the PTY the
+  same way the Alacritty adapter routes its events. The adapter reads cells
+  through `Screen::with_phys_lines`, so a full-grid snapshot stays
+  allocation-free, and it maps a column inside a wide glyph to the glyph and its
+  trailing half the way the renderer expects. `ghostty` is still config-only.
+  The dependency is WezTerm pinned by revision, since upstream is not published
+  to crates.io.
+
 ## 0.22.1 — 2026-11-30
 
 ### Performance

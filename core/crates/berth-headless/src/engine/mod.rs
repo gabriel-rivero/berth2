@@ -13,10 +13,16 @@ mod builtin;
 #[cfg(feature = "alacritty-backend")]
 mod alacritty;
 
+#[cfg(feature = "wezterm-backend")]
+mod wezterm;
+
 pub use builtin::BuiltinEngine;
 
 #[cfg(feature = "alacritty-backend")]
 pub use alacritty::AlacrittyEngine;
+
+#[cfg(feature = "wezterm-backend")]
+pub use wezterm::WeztermEngine;
 
 use std::sync::{Arc, Mutex};
 
@@ -134,7 +140,8 @@ impl Backend {
         match self {
             Self::Builtin => true,
             Self::Alacritty => cfg!(feature = "alacritty-backend"),
-            Self::Wezterm | Self::Ghostty => false,
+            Self::Wezterm => cfg!(feature = "wezterm-backend"),
+            Self::Ghostty => false,
         }
     }
 }
@@ -153,6 +160,10 @@ pub fn create(
     match backend {
         #[cfg(feature = "alacritty-backend")]
         Backend::Alacritty => Box::new(AlacrittyEngine::new(
+            rows, cols, scrollback, graphics, meta, images,
+        )),
+        #[cfg(feature = "wezterm-backend")]
+        Backend::Wezterm => Box::new(WeztermEngine::new(
             rows, cols, scrollback, graphics, meta, images,
         )),
         _ => {
@@ -217,5 +228,78 @@ mod tests {
         let (_, cols) = engine.size();
         assert_eq!(cols, 12);
         assert!(engine.screen_text().contains("seven"));
+    }
+
+    #[cfg(feature = "wezterm-backend")]
+    fn wezterm() -> Box<dyn TerminalEngine> {
+        let meta = Arc::new(Mutex::new(ScreenMeta::default()));
+        let images = Arc::new(Mutex::new(Vec::new()));
+        create(Backend::Wezterm, 24, 80, 100, true, meta, images)
+    }
+
+    #[cfg(feature = "wezterm-backend")]
+    #[test]
+    fn builtin_and_wezterm_agree_on_text_cursor_and_attributes() {
+        let bytes = b"hello\r\n\x1b[1;4;9mstyled\x1b[0m";
+        let mut builtin = engine(Backend::Builtin);
+        let mut wezterm = wezterm();
+        builtin.process(bytes);
+        wezterm.process(bytes);
+
+        assert_eq!(builtin.size(), wezterm.size());
+        assert_eq!(
+            builtin.screen_text().trim_end(),
+            wezterm.screen_text().trim_end()
+        );
+        assert_eq!(builtin.cursor(), wezterm.cursor());
+
+        let start = builtin.cell(1, 0).expect("builtin cell");
+        let other = wezterm.cell(1, 0).expect("wezterm cell");
+        assert!(start.bold && other.bold, "{start:?} vs {other:?}");
+        assert!(start.underline && other.underline);
+        assert_eq!(start.contents, other.contents);
+    }
+
+    #[cfg(feature = "wezterm-backend")]
+    #[test]
+    fn wezterm_reports_a_wide_glyph_and_its_trailing_half() {
+        let mut wezterm = wezterm();
+        wezterm.process("日本".as_bytes());
+        let head = wezterm.cell(0, 0).expect("head");
+        assert!(head.wide, "{head:?}");
+        assert_eq!(head.contents, "日");
+        let tail = wezterm.cell(0, 1).expect("tail");
+        assert!(tail.wide_continuation, "{tail:?}");
+    }
+
+    #[cfg(feature = "wezterm-backend")]
+    #[test]
+    fn wezterm_answers_a_cursor_position_query_on_the_pty() {
+        let meta = Arc::new(Mutex::new(ScreenMeta::default()));
+        let images = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = create(
+            Backend::Wezterm,
+            24,
+            80,
+            100,
+            true,
+            Arc::clone(&meta),
+            images,
+        );
+        engine.process(b"abc\x1b[6n");
+        // WezTerm answers through a writer thread, so the reply lands a moment
+        // after the bytes are consumed. Poll rather than assume it is immediate.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let responses = meta.lock().expect("meta").responses.clone();
+            if responses.iter().any(|reply| reply.contains('R')) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no cursor-position reply: {responses:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }

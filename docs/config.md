@@ -405,7 +405,7 @@ launch; a change applies to surfaces created afterwards.
 | --- | --- |
 | `builtin` (default) | the `vt100` grid, with Berth's capture-and-replay reflow |
 | `alacritty` | `alacritty_terminal`'s grid with native reflow, scrollback and selection |
-| `wezterm` | accepted, not built in yet — falls back to `builtin` |
+| `wezterm` | WezTerm's terminal model (`wezterm-term`): reflow, scrollback and its answerbacks |
 | `ghostty` | accepted, not built in yet — needs a `libghostty-vt` build |
 
 An unknown value, or a backend this build does not include, falls back to

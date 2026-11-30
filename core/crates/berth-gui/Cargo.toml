@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 berth-core = { path = "../berth-core" }
-berth-headless = { path = "../berth-headless" }
+berth-headless = { path = "../berth-headless", features = ["wezterm-backend"] }
 berth-server = { path = "../berth-server" }
 serde = { workspace = true }
 serde_json.workspace = true
