@@ -14,8 +14,8 @@ use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateMenu, CreatePopupMenu, DrawMenuBar, HMENU, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, SetMenu, WM_COMMAND,
+    AppendMenuW, CreateMenu, CreatePopupMenu, DestroyMenu, DrawMenuBar, GetMenu, HMENU, MF_GRAYED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, SetMenu, WM_COMMAND,
 };
 use windows::core::PCWSTR;
 use winit::event_loop::EventLoopProxy;
@@ -24,6 +24,7 @@ use winit::window::Window;
 use crate::UserEvent;
 use crate::config::Shortcuts;
 use crate::menu;
+use crate::sessions::PastSession;
 use crate::win32::hwnd;
 
 /// The subclass identifier, constant because a window is subclassed once.
@@ -36,17 +37,28 @@ static PROXY: Mutex<Option<EventLoopProxy<UserEvent>>> = Mutex::new(None);
 
 /// Build the menu and attach it to `window`. Returns false when the platform
 /// handle is missing, which leaves the painted bar as the fallback.
-pub fn install(window: &Window, proxy: &EventLoopProxy<UserEvent>, shortcuts: &Shortcuts) -> bool {
+pub fn install(
+    window: &Window,
+    proxy: &EventLoopProxy<UserEvent>,
+    shortcuts: &Shortcuts,
+    sessions: &[PastSession],
+) -> bool {
     let Some(hwnd) = hwnd(window) else {
         return false;
     };
     if let Ok(mut slot) = PROXY.lock() {
         *slot = Some(proxy.clone());
     }
-    let Some(bar) = build(shortcuts) else {
+    let Some(bar) = build(shortcuts, sessions) else {
         return false;
     };
     unsafe {
+        // A refresh replaces the bar; dropping the old handle keeps a focus
+        // change from leaking one menu per rebuild.
+        let previous = GetMenu(hwnd);
+        if !previous.is_invalid() {
+            let _ = DestroyMenu(previous);
+        }
         if SetMenu(hwnd, bar).is_err() {
             return false;
         }
@@ -61,20 +73,28 @@ fn command_id(menu_index: usize, row: usize) -> usize {
     menu::tag(menu_index, row) as usize + 1
 }
 
-fn build(shortcuts: &Shortcuts) -> Option<HMENU> {
+fn build(shortcuts: &Shortcuts, sessions: &[PastSession]) -> Option<HMENU> {
     let bar = unsafe { CreateMenu().ok()? };
     for (index, title) in menu::TITLES.iter().enumerate() {
         let Ok(popup) = (unsafe { CreatePopupMenu() }) else {
             return None;
         };
-        for (row, entry) in menu::entries(index).iter().enumerate() {
+        for (row, entry) in menu::rows(index, sessions).iter().enumerate() {
             let id = command_id(index, row);
             match entry {
-                menu::Entry::Separator => unsafe {
+                menu::Row::Entry(menu::Entry::Separator) => unsafe {
                     let _ = AppendMenuW(popup, MF_SEPARATOR, 0, PCWSTR::null());
                 },
+                menu::Row::Empty(_) => {
+                    let label = entry.label(sessions);
+                    let text = wide_string(&label);
+                    unsafe {
+                        let _ =
+                            AppendMenuW(popup, MF_STRING | MF_GRAYED, id, PCWSTR(text.as_ptr()));
+                    }
+                }
                 _ => {
-                    let mut label = entry.label().to_string();
+                    let mut label = entry.label(sessions);
                     if let Some(chord) = entry.chord(shortcuts) {
                         // A tab makes Windows right-align the accelerator
                         // column, the same way a resource script writes it.

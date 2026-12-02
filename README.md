@@ -5,7 +5,7 @@ A native macOS terminal workspace for running coding agents side by side — bui
 Status: 0.22.0. On Windows the portable window is now an installed application: a native
 `HMENU` menu bar, a tray icon with desktop notifications, taskbar progress with an
 attention badge and a jump list, a second launch that raises the running window, and a
-per-user MSI with the CLI on PATH. The macOS shell now has a Sessions menu: it lists the
+per-user MSI with the CLI on PATH. Both shells now have a Sessions menu: it lists the
 newest Claude Code, Copilot, opencode and Command Code sessions found on disk and resumes
 one in a new tab in its own directory. 0.17-0.21 finish the portable window as a daily terminal: OSC 133/633
 prompt marks with a gutter, jump-to-prompt and measured command timing; search across every

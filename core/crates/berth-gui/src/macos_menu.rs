@@ -17,7 +17,8 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::UserEvent;
 use crate::config::{Binding, Shortcuts};
-use crate::menu::{self, Entry};
+use crate::menu::{self, Entry, Row};
+use crate::sessions::PastSession;
 
 thread_local! {
     /// The proxy the menu callbacks post through. Menus live on the main
@@ -30,6 +31,11 @@ thread_local! {
 }
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The Sessions submenu, kept so a scan can refill it after install.
+    static SESSIONS_SUBMENU: RefCell<Option<Retained<NSMenu>>> = const { RefCell::new(None) };
+}
 
 define_class!(
     /// Receives every menu choice. The item's tag says which entry it is.
@@ -51,7 +57,7 @@ define_class!(
 
 /// Add Berth's menus to the system menu bar. Safe to call more than once: only
 /// the first call builds anything.
-pub fn install(proxy: &EventLoopProxy<UserEvent>, shortcuts: &Shortcuts) {
+pub fn install(proxy: &EventLoopProxy<UserEvent>, shortcuts: &Shortcuts, sessions: &[PastSession]) {
     if INSTALLED.load(Ordering::SeqCst) {
         return;
     }
@@ -84,18 +90,18 @@ pub fn install(proxy: &EventLoopProxy<UserEvent>, shortcuts: &Shortcuts) {
     let include_quit = app_quit.is_none();
 
     for (index, title) in menu::TITLES.iter().enumerate() {
-        let entries = visible_entries(menu::entries(index), include_quit);
+        let rows = visible_rows(&menu::rows(index, sessions), include_quit);
         let top = NSMenuItem::new(mtm);
         let name = NSString::from_str(title);
         top.setTitle(&name);
         let submenu = NSMenu::new(mtm);
         submenu.setTitle(&name);
-        for (row, entry) in entries {
-            if matches!(entry, Entry::Separator) {
+        for (row, entry) in &rows {
+            if matches!(entry, Row::Entry(Entry::Separator)) {
                 submenu.addItem(&NSMenuItem::separatorItem(mtm));
                 continue;
             }
-            let label = NSString::from_str(entry.label());
+            let label = NSString::from_str(&entry.label(sessions));
             let equivalent = entry.chord(shortcuts).as_deref().and_then(key_equivalent);
             let key = equivalent
                 .as_ref()
@@ -113,8 +119,14 @@ pub fn install(proxy: &EventLoopProxy<UserEvent>, shortcuts: &Shortcuts) {
                 item.setKeyEquivalentModifierMask(mask);
             }
             unsafe { item.setTarget(Some(target_ref)) };
-            item.setTag(menu::tag(index, row));
+            item.setTag(menu::tag(index, *row));
+            if matches!(entry, Row::Empty(_)) {
+                item.setEnabled(false);
+            }
             submenu.addItem(&item);
+        }
+        if index == menu::SESSIONS {
+            SESSIONS_SUBMENU.with(|cell| *cell.borrow_mut() = Some(submenu.clone()));
         }
         top.setSubmenu(Some(&submenu));
         menubar.addItem(&top);
@@ -151,6 +163,45 @@ pub fn install(proxy: &EventLoopProxy<UserEvent>, shortcuts: &Shortcuts) {
     }
 
     TARGET.with(|cell| *cell.borrow_mut() = Some(target));
+}
+
+/// Refill the Sessions submenu after a scan. Called from the window's event
+/// loop, which is the thread the menu belongs to.
+pub fn set_sessions(sessions: &[PastSession]) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    SESSIONS_SUBMENU.with(|cell| {
+        let Some(submenu) = cell.borrow().clone() else {
+            return;
+        };
+        fill_session_rows(&submenu, mtm, sessions);
+    });
+}
+
+fn fill_session_rows(submenu: &NSMenu, mtm: MainThreadMarker, sessions: &[PastSession]) {
+    let Some(target) = TARGET.with(|cell| cell.borrow().clone()) else {
+        return;
+    };
+    let target_ref: &AnyObject = unsafe { &*(Retained::as_ptr(&target) as *const AnyObject) };
+    submenu.removeAllItems();
+    for (row, entry) in menu::rows(menu::SESSIONS, sessions).iter().enumerate() {
+        let label = NSString::from_str(&entry.label(sessions));
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                mtm.alloc(),
+                &label,
+                Some(sel!(berthMenuAction:)),
+                &NSString::from_str(""),
+            )
+        };
+        unsafe { item.setTarget(Some(target_ref)) };
+        item.setTag(menu::tag(menu::SESSIONS, row));
+        if matches!(entry, Row::Empty(_)) {
+            item.setEnabled(false);
+        }
+        submenu.addItem(&item);
+    }
 }
 
 /// Turn a config chord (`cmd+shift+]`) into an AppKit key equivalent and
@@ -207,22 +258,25 @@ fn key_equivalent(chord: &str) -> Option<(String, NSEventModifierFlags)> {
     Some((key, mask))
 }
 
-/// The entries to show, with a trailing separator trimmed and Quit optionally
+/// The rows to show, with a trailing separator trimmed and Quit optionally
 /// removed. The original row index is kept so the tag still resolves.
-fn visible_entries(entries: &[Entry], include_quit: bool) -> Vec<(usize, Entry)> {
-    let visible: Vec<(usize, Entry)> = entries
+fn visible_rows(rows: &[Row], include_quit: bool) -> Vec<(usize, Row)> {
+    fn is_separator(row: &Row) -> bool {
+        matches!(row, Row::Entry(Entry::Separator))
+    }
+    let visible: Vec<(usize, Row)> = rows
         .iter()
         .enumerate()
-        .filter(|(_, entry)| include_quit || !matches!(entry, Entry::Quit))
+        .filter(|(_, row)| include_quit || !matches!(row, Row::Entry(Entry::Quit)))
         .map(|(row, entry)| (row, *entry))
         .collect();
     let start = visible
         .iter()
-        .position(|(_, entry)| !matches!(entry, Entry::Separator))
+        .position(|(_, row)| !is_separator(row))
         .unwrap_or(0);
     let end = visible
         .iter()
-        .rposition(|(_, entry)| !matches!(entry, Entry::Separator))
+        .rposition(|(_, row)| !is_separator(row))
         .map(|index| index + 1)
         .unwrap_or(0);
     visible[start..end].to_vec()
@@ -234,19 +288,22 @@ mod tests {
 
     #[test]
     fn given_the_berth_menu_when_quit_is_in_the_app_menu_then_it_is_dropped_with_the_trailer() {
-        let entries = visible_entries(menu::entries(0), false);
-        assert!(entries.iter().all(|(_, entry)| *entry != Entry::Quit));
+        let rows = visible_rows(&menu::rows(0, &[]), false);
+        assert!(rows.iter().all(|(_, row)| *row != Row::Entry(Entry::Quit)));
         assert_eq!(
-            entries.last().map(|(_, entry)| *entry),
-            Some(Entry::Action(crate::config::Action::Settings))
+            rows.last().map(|(_, row)| *row),
+            Some(Row::Entry(Entry::Action(crate::config::Action::Settings)))
         );
-        assert!(entries.iter().all(|(_, entry)| *entry != Entry::Separator));
+        assert!(
+            rows.iter()
+                .all(|(_, row)| *row != Row::Entry(Entry::Separator))
+        );
     }
 
     #[test]
     fn given_no_app_menu_then_our_menus_keep_quit() {
-        let entries = visible_entries(menu::entries(0), true);
-        assert!(entries.iter().any(|(_, entry)| *entry == Entry::Quit));
+        let rows = visible_rows(&menu::rows(0, &[]), true);
+        assert!(rows.iter().any(|(_, row)| *row == Row::Entry(Entry::Quit)));
     }
 
     #[test]

@@ -63,6 +63,7 @@ mod picker;
 mod quick;
 mod search;
 mod session_log;
+mod sessions;
 mod settings;
 mod shells;
 mod sync_output;
@@ -509,6 +510,8 @@ fn main() {
         overlay: None,
         menu_open: None,
         menu_selected: 0,
+        sessions: Vec::new(),
+        sessions_at: None,
         mouse_down: None,
         preedit: None,
         a11y: None,
@@ -985,8 +988,8 @@ struct MenuBarGeometry {
 /// One open dropdown: its frame and the selectable rows.
 struct MenuGeometry {
     panel: Rect,
-    /// A row per entry, paired with the entry (`None` for a separator).
-    rows: Vec<(Rect, Option<menu::Entry>)>,
+    /// One hit box per visible row, `None` for a separator.
+    rows: Vec<(Rect, Option<menu::Row>)>,
 }
 
 /// The metadata last applied to the core, so a frame only emits changes.
@@ -1059,8 +1062,12 @@ struct Gui {
     overlay: Option<Overlay>,
     /// Index of the open menu dropdown, if any.
     menu_open: Option<usize>,
-    /// Selected entry index inside the open menu.
+    /// Selected row index inside the open menu.
     menu_selected: usize,
+    /// Sessions read from disk for the Sessions menu, refreshed when the menu
+    /// opens and whenever the window regains focus.
+    sessions: Vec<sessions::PastSession>,
+    sessions_at: Option<Instant>,
     last_detect: Instant,
     last_sweep: Instant,
     /// Button currently held, for drag reports and local selection.
@@ -1264,12 +1271,18 @@ impl ApplicationHandler<UserEvent> for Gui {
         // macOS draws the menus in the system bar; other platforms paint them
         // into the frame below. Installing is idempotent across resumes.
         #[cfg(target_os = "macos")]
-        macos_menu::install(&self.proxy, &self.config.shortcuts);
+        {
+            self.refresh_sessions();
+            macos_menu::install(&self.proxy, &self.config.shortcuts, &self.sessions);
+        }
         // Windows has no application-wide menu: each native window gets one
         // when it is created. The tray icon is process-wide and survives the
         // window swap, so it is installed once here.
         #[cfg(windows)]
         {
+            // The first window is built below and takes its rows from this
+            // scan; later focus changes refresh the menu again.
+            self.refresh_sessions();
             win32::notify::install(self.proxy.clone());
             win32::jumplist::install();
         }
@@ -1361,6 +1374,15 @@ impl ApplicationHandler<UserEvent> for Gui {
             }
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                // The session stores change while the window is elsewhere, so
+                // the native menus are rebuilt when the user comes back.
+                if focused
+                    && self
+                        .sessions_at
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+                {
+                    self.refresh_sessions();
+                }
                 #[cfg(windows)]
                 if focused
                     && let Some(window) = &self.window
@@ -1522,8 +1544,10 @@ impl ApplicationHandler<UserEvent> for Gui {
             }
             #[cfg(target_os = "macos")]
             UserEvent::Menu { tag, .. } => {
-                if let Some(entry) = menu::entry_for_tag(tag) {
-                    self.menu_activate(entry);
+                if let Some(index) = menu::session_index(tag) {
+                    self.resume_session(index);
+                } else if let Some(entry) = menu::entry_for_tag(tag) {
+                    self.menu_activate(menu::Row::Entry(entry));
                 }
             }
             #[cfg(windows)]
@@ -1533,8 +1557,10 @@ impl ApplicationHandler<UserEvent> for Gui {
                 if let Some(id) = self.window_by_handle(window) {
                     self.switch_window(id);
                 }
-                if let Some(entry) = menu::entry_for_tag(tag) {
-                    self.menu_activate(entry);
+                if let Some(index) = menu::session_index(tag) {
+                    self.resume_session(index);
+                } else if let Some(entry) = menu::entry_for_tag(tag) {
+                    self.menu_activate(menu::Row::Entry(entry));
                 }
             }
             #[cfg(windows)]
@@ -2156,7 +2182,9 @@ impl Gui {
         // the new handle. A failure leaves the painted bar as the fallback. The
         // quick dropdown is borderless by design, so it gets no bar.
         #[cfg(windows)]
-        if !is_quick && !win32::menu::install(&window, &self.proxy, &self.config.shortcuts) {
+        if !is_quick
+            && !win32::menu::install(&window, &self.proxy, &self.config.shortcuts, &self.sessions)
+        {
             log::line("menu: could not install the native Windows menu bar");
         }
         self.a11y = Some(accesskit_winit::Adapter::with_event_loop_proxy(
@@ -2427,16 +2455,16 @@ impl Gui {
 
     fn menu_geometry(&mut self, menu: usize, titles: &[(Rect, usize)]) -> MenuGeometry {
         let scale = self.scale;
-        let entries = menu::entries(menu);
+        let rows = menu::rows(menu, &self.sessions);
+        // The labels are owned so the font borrow below is the only one alive.
+        let labels: Vec<String> = rows.iter().map(|row| row.label(&self.sessions)).collect();
         let padding = (10.0 * scale) as usize;
         let gap = (24.0 * scale) as usize;
         let row_height = self.chrome_font().cell().height + (10.0 * scale) as usize;
         let mut content = 0;
-        for entry in entries {
-            let mut width = self
-                .chrome_font()
-                .advance(entry.label(), font::TextStyle::NORMAL);
-            if let Some(chord) = entry.chord(&self.config.shortcuts) {
+        for (row, label) in rows.iter().zip(&labels) {
+            let mut width = self.chrome_font().advance(label, font::TextStyle::NORMAL);
+            if let Some(chord) = row.chord(&self.config.shortcuts) {
                 width += gap + self.chrome_font().advance(&chord, font::TextStyle::NORMAL);
             }
             content = content.max(width);
@@ -2450,21 +2478,30 @@ impl Gui {
             anchor.x,
             self.menu_bar_height(),
             content + padding * 2 + gap,
-            entries.len() * row_height + (8.0 * scale) as usize,
+            rows.len() * row_height + (8.0 * scale) as usize,
         );
-        let mut rows = Vec::new();
+        let mut geometry = Vec::new();
         let mut y = panel.y + (4.0 * scale) as usize;
-        for entry in entries {
-            let selectable = entry.selectable().then_some(*entry);
-            rows.push((Rect::new(panel.x, y, panel.w, row_height), selectable));
+        for row in rows {
+            // An empty row still paints its label; only a separator is blank.
+            let hit = (!matches!(row, menu::Row::Entry(menu::Entry::Separator))).then_some(row);
+            geometry.push((Rect::new(panel.x, y, panel.w, row_height), hit));
             y += row_height;
         }
-        MenuGeometry { panel, rows }
+        MenuGeometry {
+            panel,
+            rows: geometry,
+        }
     }
 
     fn open_menu(&mut self, index: usize) {
+        // Reading the sessions is bounded and only happens when the list is
+        // about to be shown, so a session finished seconds ago is in it.
+        if index == menu::SESSIONS {
+            self.refresh_sessions();
+        }
         self.menu_open = Some(index);
-        self.menu_selected = menu::first_selectable(menu::entries(index));
+        self.menu_selected = menu::first_selectable_row(&menu::rows(index, &self.sessions));
         self.request_redraw();
     }
 
@@ -2475,14 +2512,14 @@ impl Gui {
         if let Some(open) = &geometry.open
             && open.panel.contains(point.0, point.1)
         {
-            let entry = open
+            let row = open
                 .rows
                 .iter()
                 .find(|(rect, _)| rect.contains(point.0, point.1))
-                .and_then(|(_, entry)| *entry);
+                .and_then(|(_, row)| *row);
             self.menu_open = None;
-            if let Some(entry) = entry {
-                self.menu_activate(entry);
+            if let Some(row) = row {
+                self.menu_activate(row);
             }
             return true;
         }
@@ -2505,16 +2542,78 @@ impl Gui {
         point.1 < self.menu_bar_height()
     }
 
-    fn menu_activate(&mut self, entry: menu::Entry) {
+    fn menu_activate(&mut self, row: menu::Row) {
         self.menu_open = None;
         self.menu_selected = 0;
-        match entry {
-            menu::Entry::Action(action) => self.run_command(Command::for_action(action)),
-            menu::Entry::Command(command) => self.run_command(command),
-            menu::Entry::Quit => self.quit = true,
-            menu::Entry::Separator => {}
+        match row {
+            menu::Row::Entry(menu::Entry::Action(action)) => {
+                self.run_command(Command::for_action(action))
+            }
+            menu::Row::Entry(menu::Entry::Command(command)) => self.run_command(command),
+            menu::Row::Entry(menu::Entry::Quit) => self.quit = true,
+            menu::Row::Entry(menu::Entry::Separator) | menu::Row::Empty(_) => {}
+            menu::Row::Session(index) => self.resume_session(index),
         }
         self.request_redraw();
+    }
+
+    /// Read the sessions menu's rows from disk. Called when the menu opens and
+    /// when the window regains focus, so the native menus are fresh without a
+    /// timer.
+    fn refresh_sessions(&mut self) {
+        self.sessions = sessions::recent(sessions::DEFAULT_LIMIT);
+        self.sessions_at = Some(Instant::now());
+        #[cfg(target_os = "macos")]
+        macos_menu::set_sessions(&self.sessions);
+        #[cfg(windows)]
+        if let Some(window) = &self.window {
+            win32::menu::install(window, &self.proxy, &self.config.shortcuts, &self.sessions);
+        }
+    }
+
+    /// Open a session from the Sessions menu: a tab in the session's directory
+    /// that runs the CLI's resume command in a normal shell, so PATH and the
+    /// user's aliases apply and the tab survives the agent exiting.
+    fn resume_session(&mut self, index: usize) {
+        let Some(session) = self.sessions.get(index).cloned() else {
+            return;
+        };
+        if !session.has_safe_id() || !std::path::Path::new(&session.directory).is_dir() {
+            return;
+        }
+        let pane_id = {
+            let state = lock(&self.state);
+            ui::active_surface(&state)
+                .and_then(|surface| state.surface(&surface).map(|s| s.pane_id.clone()))
+        };
+        let params = serde_json::json!({
+            "pane_id": pane_id,
+            "cwd": session.directory,
+            "focus": true,
+            "label": session.tab_label(),
+        });
+        let surface_id = match self.dispatch("surface.create", params) {
+            Ok(result) => result
+                .get("surface_id")
+                .and_then(|id| id.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            Err(error) => {
+                eprintln!("berth-gui: resume session: {error}");
+                return;
+            }
+        };
+        if surface_id.is_empty() {
+            return;
+        }
+        // Text and then Enter, the same two steps a person types.
+        if let Err(error) = self.host.send_text(&surface_id, &session.resume_command()) {
+            eprintln!("berth-gui: resume session: {error}");
+            return;
+        }
+        if let Err(error) = self.host.send_key(&surface_id, "enter", &[]) {
+            eprintln!("berth-gui: resume session: {error}");
+        }
     }
 
     /// Keys while a menu is open. Returns false to let the key fall through to
@@ -2523,18 +2622,18 @@ impl Gui {
         let Some(menu) = self.menu_open else {
             return false;
         };
-        let entries = menu::entries(menu);
+        let rows = menu::rows(menu, &self.sessions);
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
                 self.menu_open = None;
                 true
             }
             Key::Named(NamedKey::ArrowDown) => {
-                self.menu_selected = menu::step(entries, self.menu_selected, 1);
+                self.menu_selected = menu::step_rows(&rows, self.menu_selected, 1);
                 true
             }
             Key::Named(NamedKey::ArrowUp) => {
-                self.menu_selected = menu::step(entries, self.menu_selected, -1);
+                self.menu_selected = menu::step_rows(&rows, self.menu_selected, -1);
                 true
             }
             Key::Named(NamedKey::ArrowRight) => {
@@ -2546,8 +2645,9 @@ impl Gui {
                 true
             }
             Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Space) => {
-                if let Some(entry) = entries.get(self.menu_selected) {
-                    self.menu_activate(*entry);
+                let selected = rows.get(self.menu_selected).copied();
+                if let Some(row) = selected {
+                    self.menu_activate(row);
                 }
                 true
             }
@@ -3351,8 +3451,8 @@ impl Gui {
                     self.pointer.0.max(0.0) as usize,
                     self.pointer.1.max(0.0) as usize,
                 );
-                for (index, (rect, entry)) in open.rows.iter().enumerate() {
-                    let Some(entry) = entry else {
+                for (index, (rect, row)) in open.rows.iter().enumerate() {
+                    let Some(row) = row else {
                         let y = rect.y + rect.h / 2;
                         painter.fill(
                             Rect::new(rect.x + 8, y, rect.w.saturating_sub(16), 1),
@@ -3360,11 +3460,12 @@ impl Gui {
                         );
                         continue;
                     };
-                    let hovered = rect.contains(pointer.0, pointer.1);
+                    let hovered = rect.contains(pointer.0, pointer.1) && row.selectable();
                     if hovered || index == self.menu_selected {
                         painter.fill(*rect, theme.sidebar_active);
                     }
-                    let chord = entry.chord(&self.config.shortcuts);
+                    let chord = row.chord(&self.config.shortcuts);
+                    let label = row.label(&self.sessions);
                     let font = self.chrome_font();
                     let y = rect.y + rect.h.saturating_sub(chrome_cell.height) / 2;
                     let chord_width = chord
@@ -3374,7 +3475,7 @@ impl Gui {
                     painter.text_elided(
                         font,
                         (rect.x + 12, y),
-                        entry.label(),
+                        &label,
                         font::TextStyle::NORMAL,
                         theme.text_primary,
                         rect.w.saturating_sub(chord_width + 24),
@@ -6207,7 +6308,7 @@ impl Gui {
         if change == settings::Change::View
             && let Some(window) = &self.window
         {
-            win32::menu::install(window, &self.proxy, &self.config.shortcuts);
+            win32::menu::install(window, &self.proxy, &self.config.shortcuts, &self.sessions);
         }
         if let Err(error) = settings::save(&self.config) {
             log::line(&format!("settings save failed: {error}"));

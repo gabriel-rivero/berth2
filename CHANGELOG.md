@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **The portable window has the Sessions menu too.** `Sessions` sits between
+  Window and Help on every platform: the painted bar on Linux and the native
+  bars on macOS and Windows. It lists the newest Claude Code, Copilot, opencode
+  and Command Code sessions found on disk, newest first, and opens the chosen
+  one in a new tab in its own directory with the harness's resume command typed
+  into the shell. The list is re-read when the menu opens (Linux) or when the
+  window regains focus (native bars). The two database-backed harnesses read
+  their SQLite stores through the `sqlite3` CLI, the same requirement as the
+  `sessions` shell function, and are skipped where it is not installed.
+
 ## 0.23.1 — 2026-12-02
 
 ### Features
