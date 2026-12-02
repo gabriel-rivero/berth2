@@ -9,6 +9,11 @@ consequence of the decision this document is meant to produce.
 
 The scope is `core/crates/berth-gui` only. The Swift AppKit shell is out of scope.
 
+State: the macOS dependency spike is done and passed (§4, §6.1). `wry` renders a page in a
+`winit` window for 75–189 MB of helper-process RSS depending on the page, and adds no
+shipped bytes on macOS. What is not done is the integration inside Berth: focus, overlays,
+tab lifecycle and Windows.
+
 ## 1. What "browser surface" can mean
 
 The request covers four different products. They cost different amounts and one of them is
@@ -58,8 +63,8 @@ Versions checked 2026-12-02.
 | Option | Crate / mechanism | Portable? | In-app RSS, expected | Bundle / install cost | Effort | Verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | **OS browser** | `open` / `xdg-open` / `explorer.exe`, already in `links.rs` | yes | 0 | 0 | ~1 day for a protocol method | **Do first** |
-| **OS webview, macOS** | `wry 0.57.x` (0.58 needs Rust 1.92; repo is 1.89), WKWebView | macOS only | ~80–180 MB, page dependent | 0 (system WebKit) | 1–2 weeks | Viable after a spike |
-| **OS webview, Windows** | `wry` + WebView2 | Windows only | ~120–250 MB | 0 if Evergreen runtime present, else ~150 MB fixed | 1–2 weeks + packaging | Viable after a spike |
+| **OS webview, macOS** | `wry 0.57.x`, WKWebView | macOS only | **75 MB blank, 104 MB site, 189 MB heavy** (measured) | 0 (system WebKit) | 1–2 weeks | **Spike passed**; integration is the work |
+| **OS webview, Windows** | `wry` + WebView2 | Windows only | ~120–250 MB (estimate) | 0 if Evergreen runtime present, else ~150 MB fixed | 1–2 weeks + packaging | Viable after a Windows spike |
 | **OS webview, Linux** | `wry` + WebKitGTK 4.1 | Linux, but needs GTK | ~150–300 MB | `libwebkit2gtk-4.1` (~100 MB+ installed) | 2–4 weeks, loop risk | **Reject for now** |
 | **CEF** | `cef 158.x`, offscreen rendering | yes | ~250–450 MB | ~250–350 MB per platform | 4–8 weeks | **Reject** |
 | **Servo** | `servo` crate, `verso` | nominal | high | high | unbounded | **Reject** (no stable embedding API) |
@@ -74,35 +79,56 @@ macOS/Windows-only build does not inherit them. That makes a "macOS and Windows 
 Linux external" split technically coherent. It is still a platform split in a product
 whose selling point is that the portable shell is the same on all three.
 
+Version pin: `wry 0.57.4`. `wry 0.58` requires Rust 1.92 while the workspace declares
+`rust-version = 1.89`, so 0.58 would raise the crate's MSRV. 0.57.4 is the last release
+that respects the current floor and it works with `winit 0.30` through
+`raw-window-handle 0.6`.
+
 CEF is the only option that gives a consistent engine everywhere and offscreen rendering
 that composes naturally with a CPU buffer. It is also the option that turns a 161 MB
 terminal into a 400 MB application and a small download into a 300 MB one. That is a
 different product.
 
-## 4. Memory: what to expect
+## 4. Memory: measured on macOS
 
-The numbers in the table are order-of-magnitude estimates from the platform process
-models, not measurements on this code base. The spike in §6 measures the macOS case; the
-Windows and Linux columns stay estimates until someone runs the same check there.
+Measured 2026-12-02 with the spike in §6: `wry 0.57.4`, `winit 0.30.13`, release build,
+macOS 27.2, Apple silicon. The number that matters is the whole process group, because
+WebKit renders in XPC helpers and the app itself stays small.
 
-- **WKWebView** spawns `WebContent`, `Networking` and `GPU` XPC services per app. A blank
-  page is cheap (tens of MB); a content-heavy page is not. On the development machine, one
-  `WebContent` process measured 259 MB RSS while idle ones sat at 27–46 MB.
-- **WebView2** runs the same multi-process shape through Edge. Expect a browser, a GPU, a
-  renderer and utility processes.
-- **WebKitGTK** adds the GTK main loop and its own web process.
-- **CEF** adds Chromium's browser, renderer, GPU and utility processes plus a large
-  on-disk framework.
+| Mode | App RSS delta | New WebKit helpers | Total added |
+| --- | --- | --- | --- |
+| Window only, no webview | +13 MB | 0 | +13 MB |
+| Blank HTML page | +21 MB | 54 MB (3 procs) | **+75 MB** |
+| `https://example.com` | +28 MB | 76 MB (3 procs) | **+104 MB** |
+| 20k-node table + CPU loop | +26 MB | 163 MB (3 procs) | **+189 MB** |
+| Two copies of that page | +27 MB | 290 MB (4 procs) | **+317 MB** |
+| Closed after load | +21 MB | 27 MB (GPU only) | **+48 MB** |
+
+Reading of the numbers:
+
+- **Each web process is the cost.** `WebContent` scaled from 27 MB (blank) to 123–133 MB
+  (20k nodes). `GPU` stayed 20–35 MB and `Networking` 7–27 MB, per app, not per tab.
+- **Closing a tab returns almost everything.** `WebContent` and `Networking` exit; one
+  `GPU` helper stays at ~27 MB until the app quits. So per-tab cost is real, but it is not
+  permanently additive in the way CEF's is.
+- **RSS keeps climbing after "load".** The 20k-node page measured 123 MB at the 12 s mark
+  and 414 MB when left running for a minute. The table understates a page that keeps
+  working (animations, polling, video). Any budget should be a range, not a floor.
+- **These are helper processes, not `berth-gui`.** A naive `ps` on the app shows ~100 MB
+  and looks fine. Budgeting must count the process group or it will miss the whole cost.
+
+Reproduce with `spike/wry-browser` (§6). Windows and Linux are still estimates:
+
+- **WebView2** runs the same multi-process shape through Edge and typically lands in the
+  same 100–250 MB band, with its own runtime-presence problem.
+- **WebKitGTK** adds the GTK main loop and its own web process; expect the high end.
+- **CEF** adds browser, renderer, GPU and utility processes plus a 250–350 MB framework.
 - **Headless Chrome** costs the same as a hidden browser while it runs, but nothing when
-  it is not. It is the right cost shape for an agent that uses the web occasionally.
+  it is not. That is the right shape for an agent that uses the web occasionally.
 
-The memory lands in helper processes, not in `berth-gui`'s own RSS. Activity Monitor and
-`ps` will show the app as small and the browser helpers as separate processes, so any
-budget in this project must count the process group, not the binary.
-
-One embedded browser tab would plausibly cost more than the entire current eight-pane
-window. That does not make it wrong; it makes it a per-tab opt-in, not a default, and it
-argues against shipping it in the base archive.
+One heavy page costs more than the entire current 161 MB/eight-pane window. A blank or
+simple page costs about half of it. Either way this is a per-tab opt-in, not a default,
+and it argues against shipping it in the base archive.
 
 ## 5. Design if we embed (macOS and Windows first)
 
@@ -192,42 +218,72 @@ The embedded path adds `berth-core/src/model.rs` (`SurfaceKind`, `url`),
 `berth-gui/src/config.rs` (`browserBackend`, `browserDataStore`), the CLI, and the
 protocol, config, gaps and roadmap docs.
 
-## 6. Spike before any implementation
+## 6. Spike
 
-Two days on macOS, plus one day on Windows or a VM. Build a throwaway binary in the
-existing workspace behind a non-default Cargo feature; do not merge the webview into
-`main` yet.
+### 6.1 Done: S0, the dependency (macOS)
 
-Measure and report:
+`spike/wry-browser` is a throwaway bin crate, outside the workspace. It opens one `winit`
+window, builds one or two `wry` child webviews, prints the process group after 12 s, and
+exits. Run it with `none`, `blank`, `url`, `page`, `two` or `close`.
 
-1. `wry 0.57.4` on `winit 0.30`: child webview creation, bounds, resize, display scale
-   change, window move, and tear-down on close.
-2. Incremental RSS for: no webview, one blank page, one heavy page (20k DOM nodes and a
-   loop), two tabs. Report app process and each web process separately. Compare against
-   the 161 MB/8-pane baseline.
-3. Input: clicking into the page, keyboard focus, Cmd/Ctrl chords, returning focus to the
-   terminal, IME in a form field.
-4. Overlay behaviour: does hiding the webview while the palette opens flicker? Is the tab
-   strip still clickable?
-5. Binary/archive size delta, and whether the Windows runtime is present on a clean image.
-6. Crash/cleanup: kill the web process, close the surface, quit the app. No orphan
-   processes.
-7. `--smoke-png`: confirm the placeholder is captured and the hole is understood.
+Results:
 
-**Go/no-go:** embed only if the incremental idle cost for one tab is under ~120 MB, the
-archive grows by less than ~30 MB, input focus is clean, and the overlay workaround is
-invisible. Otherwise stop at external plus the agent backend.
+| Check | Result |
+| --- | --- |
+| Builds against the workspace toolchain | yes; under 10 s for a clean release build, 179 crates in tree |
+| Stripped binary | 1.0 MB (whole spike binary, including winit) |
+| Renders a real site | yes; `example.com` loaded, title callback fired |
+| Child webview bounds | yes; `build_as_child(&window)` plus `set_bounds` on resize |
+| Two webviews in one window | yes; side by side, independent renderers |
+| Memory | §4; 75 MB blank, 104 MB simple site, 189 MB heavy page |
+| Teardown | clean; `WebContent` and `Networking` exit, one 27 MB `GPU` helper remains |
+| Orphans after exit | none observed once the view is dropped before process exit |
+
+S0 passes. A page inside a `winit` window is cheap to build, small on disk and predictable
+in memory, as long as it is one simple page.
+
+### 6.2 Still open
+
+1. **Windows.** Same binary on Windows: WebView2 presence on a clean image, RSS, and
+   whether `build_as_child` behaves. One day, or the plan stays macOS-only.
+2. **Input and focus inside Berth.** Click to focus the page, keyboard chords, returning
+   focus to the terminal, IME. This cannot be answered by the standalone spike because
+   Berth's own key handling is what competes for focus.
+3. **Overlays.** The palette and settings live in the softbuffer below the native view.
+   Confirm hiding the webview while a panel opens is invisible, and the tab strip stays
+   clickable.
+4. **`--smoke-png`.** Confirm the painted placeholder is captured and the native hole is
+   understood.
+5. **Crash.** Kill the web process while the app runs and confirm the app does not hang.
+
+### 6.3 S1, the integration spike
+
+One day, in a scratch branch: hardcode a child webview at a fixed rect inside
+`berth-gui`, no protocol and no surface model, and answer items 2–5 above.
+
+**Go/no-go:** embed only if one simple page stays under ~120 MB of process-group growth,
+the archive grows by less than ~30 MB, input focus is clean, and the overlay workaround is
+invisible. S0 already clears memory and size for simple pages; heavy pages exceed the
+budget on their own, so the per-tab rule matters.
+
+S0 makes this a defensible feature. What it does not make cheap is the tab strip, focus
+arbitration, overlay hiding, session restore and the Linux gap, which is why §7 prices the
+real integration at weeks rather than days.
 
 ## 7. Recommended order of work
 
 | Phase | Work | Effort | Ships? |
 | --- | --- | --- | --- |
 | **P0** | `browser.open` protocol method, `berth open <url>`, palette action, optional Chromium `--app=` mode. Reuse `links::open`. | 1 day | yes, all platforms |
-| **P1** | The spike in §6. No user-visible change. | 2–3 days | no |
+| **P1a** | S0 dependency spike. **Done** (§6.1). | 0.5 day | no |
+| **P1b** | S1 integration spike in `berth-gui` (focus, overlays, smoke PNG, crash), plus the Windows check. | 2 days | no |
 | **P2** | `SurfaceKind::Browser` + URL + protocol + CLI + placeholder pane with the external backend. This is useful on its own and is the fallback for Linux. | 3–5 days | yes, all platforms |
 | **P3** | Embedded macOS backend behind a feature flag. Toolbar, focus, overlays, persistence, tests. | 1–2 weeks | macOS archives, opt-in |
 | **P4** | Embedded Windows backend, runtime detection, packaging. | 1–2 weeks | Windows archives, opt-in |
 | **P5** | Agent bridge: `browser.read_text`, `browser.snapshot`, click/type via a JS or CDP bridge. Separate from the pane. | 1–2 weeks | optional |
+
+S0 changed the shape of P1: the dependency is proven, so what remains is integration risk,
+not "does this build". The remaining P1b is the honest unknown.
 
 P0 is worth doing regardless of the rest: it is the feature most people mean by "open this
 in a browser", it has no dependency and no memory cost, and an agent can already call it

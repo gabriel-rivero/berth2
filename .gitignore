@@ -21,6 +21,8 @@ vendor/ghostty/zig-cache/
 
 # Rust
 core/target/
+# Throwaway spike crates are built in place; not workspace members.
+spike/*/target/
 
 # Release staging (archives, MSIs, wixobj)
 dist/
