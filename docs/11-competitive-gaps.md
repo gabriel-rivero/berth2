@@ -191,9 +191,11 @@ lose a week.
 Browser panes, cookie import, SSH workspaces, remote tmux mirroring, iOS, cloud VMs,
 teams, plugin marketplaces, a TUI client, telemetry. They are excluded in
 [docs/01-vision.md](01-vision.md#4-non-goals-for-v1) and appear here only so that a
-competitor shipping one is not mistaken for a defect. Live-process durability is the one
-borderline case: it is deferred to 0.18 as an architectural question (own daemon versus
-attach), not as a copy of cmux's tmux fallback.
+competitor shipping one is not mistaken for a defect. Browser panes were spiked in
+2026-12 ([docs/13-browser-surfaces.md](13-browser-surfaces.md)) and the measured cost
+supports leaving them shut. Live-process durability is the one borderline case: it is
+deferred to 0.18 as an architectural question (own daemon versus attach), not as a copy of
+cmux's tmux fallback.
 
 ## 7. Sources
 

@@ -293,7 +293,10 @@ app updates itself, and an editor plugin can be written against a frozen schema.
 4. **Kitty graphics depth** (shared memory, z-index, direct placements) and **automatic
    profile switching** per directory, only if a tool or workflow needs them.
 5. **Browser pane**, **SSH workspaces**, **remote tmux mirror** — only if the above is
-   boring and stable.
+   boring and stable. The browser case is analysed and spiked in
+   [13-browser-surfaces.md](13-browser-surfaces.md): on macOS an embedded page costs
+   75–189 MB of helper-process RSS, so the pane stays parked while the cheaper pieces
+   (`browser.open` to the OS handler, headless Chrome for agents) are unpicked.
 
 ## Explicitly deferred
 
@@ -303,6 +306,10 @@ hibernation under memory pressure (the eight-pane budget is 161 MB); a task mana
 process list (use the shell); Far Manager and DOSBox integration (ConPTY made the hook
 layer obsolete). Auto-update moved into 1.0. Notarized distribution ships with 1.0, when
 there is someone other than me installing it.
+
+The browser pane is deferred with evidence rather than assumption: the macOS dependency
+spike in [13-browser-surfaces.md](13-browser-surfaces.md) measured the real cost and the
+remaining integration risk. Nothing is built, and ADR A6 still stands.
 
 ## Coverage ledger
 
@@ -338,7 +345,7 @@ not an oversight.
 | Windows 11 default-terminal handoff, elevated instance | 1.0, design in [12-windows-default-terminal.md](12-windows-default-terminal.md) |
 | Mixed-DPI hotplug and Windows/macOS window CI | 1.0 |
 | Session search, editor shim, remote clients, kitty graphics depth, automatic profiles | After 1.0 |
-| Browser pane, SSH, remote tmux, webview, iOS, cloud, teams, plugins, TUI | Deferred by design |
+| Browser pane, SSH, remote tmux, webview, iOS, cloud, teams, plugins, TUI | Deferred by design; browser option, spike and memory measured in [13-browser-surfaces.md](13-browser-surfaces.md) |
 | Command blocks, agent hibernation, task manager, Far/DOSBox | Deferred by design |
 
 ## Kill criteria

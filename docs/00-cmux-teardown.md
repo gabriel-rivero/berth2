@@ -153,7 +153,8 @@ Shape:
 
 Non-goals for v1: browser pane, SSH, remote tmux, iOS, cloud, teams orchestration, market
 economy of skills. They are v2/v3, and the protocol is designed so they can land without
-reshaping the core.
+reshaping the core. The browser case is now costed rather than assumed; see
+[docs/13-browser-surfaces.md](13-browser-surfaces.md).
 
 Open decisions are tracked as questions to the owner before this becomes `01-vision.md` /
 `02-architecture.md` / `03-roadmap.md`.

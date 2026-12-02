@@ -1,18 +1,21 @@
 # Browser surfaces (portable window)
 
-Status: exploration and plan, not implemented. This document asks whether the portable
-window should grow a web surface, compares the ways to render one, and gives an order of
-work with go/no-go gates. It supersedes nothing yet: ADR A6 in
-[02-architecture.md](02-architecture.md) still says "no webview anywhere", and browser
-panes are still deferred in [04-roadmap.md](04-roadmap.md). Changing either is a
-consequence of the decision this document is meant to produce.
+**Status: parked.** The decision for now is not to build a browser surface. This document
+exists so the decision is a measured one and so the work can restart without redoing the
+research. The macOS dependency spike is done and passed (§4, §6.1); `wry` renders a page in
+a `winit` window for 75–189 MB of helper-process RSS and adds no shipped bytes on macOS.
+What is unproven is the integration inside Berth: focus, overlays, tab lifecycle and
+Windows.
+
+ADR A6 in [02-architecture.md](02-architecture.md) still says "no webview anywhere", and
+browser panes are still deferred in [04-roadmap.md](04-roadmap.md). Nothing here overrides
+those; it records what reopening them would cost.
 
 The scope is `core/crates/berth-gui` only. The Swift AppKit shell is out of scope.
 
-State: the macOS dependency spike is done and passed (§4, §6.1). `wry` renders a page in a
-`winit` window for 75–189 MB of helper-process RSS depending on the page, and adds no
-shipped bytes on macOS. What is not done is the integration inside Berth: focus, overlays,
-tab lifecycle and Windows.
+**Reopen when** a real workflow needs a page the OS browser cannot serve while the terminal
+keeps focus — for example a dashboard or docs page pinned beside a pane, used daily. Do not
+reopen for "open this link in a browser": that is P0 below, costs a day and no memory.
 
 ## 1. What "browser surface" can mean
 
@@ -270,7 +273,10 @@ S0 makes this a defensible feature. What it does not make cheap is the tab strip
 arbitration, overlay hiding, session restore and the Linux gap, which is why §7 prices the
 real integration at weeks rather than days.
 
-## 7. Recommended order of work
+## 7. Order of work if reopened
+
+None of this is scheduled. It is the sequence to follow if the feature comes back, priced
+from the spike rather than the estimate.
 
 | Phase | Work | Effort | Ships? |
 | --- | --- | --- | --- |
@@ -311,14 +317,17 @@ idle. It can live behind `berth browser ...` or a hook without touching the rend
   input forwarding and latency to a terminal whose selling point is latency. Revisit only
   if a remote-workspace feature exists for other reasons.
 
-## 9. Decisions needed
+## 9. Open questions when reopening
+
+Parked, not answered. These decide the shape if the feature comes back:
 
 1. Which use case is the target: B (page beside the terminal), C (agent web access), or D
-   (cmux-style parity)? The plan above optimises for A + C and treats B as optional.
+   (cmux-style parity)? The plan above optimises for A + C and treats B as optional. The
+   spike only proves B is affordable for one simple page.
 2. Is a Linux split acceptable? Embedded on macOS and Windows, external on Linux. If not,
    embedded is effectively a CEF project and the cost changes by an order of magnitude.
 3. Should the embedded backend be in release archives by default, or opt-in via config and
    a feature flag until it has been used for a few weeks?
 
-Until those are answered, the only safe work is P0 (external open) and the P1 spike. Both
-are reversible and neither changes the product's memory or dependency story.
+Until those are answered, only P0 (external open) is safe work. It is reversible and does
+not change the product's memory or dependency story.

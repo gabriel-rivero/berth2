@@ -61,7 +61,7 @@ Event:
 | `invalid_state` | legal method, illegal in current state |
 | `permission_denied` | token missing/invalid |
 | `payload_too_large` | > 8 MiB |
-| `unsupported` | capability not compiled in (e.g. browser in v1) |
+| `unsupported` | capability not compiled in (e.g. browser panes, parked; see [13-browser-surfaces.md](13-browser-surfaces.md)) |
 | `internal` | bug; `data.detail` carries context |
 
 ## 5. Methods (v1)

@@ -307,4 +307,7 @@ Owned by [docs/04-roadmap.md](04-roadmap.md): 0.15 was the protocol floor, 0.16 
 window model, 0.17 shell integration and recall, 0.18 durability and agent depth, and
 0.22 the Windows shell surfaces. The Windows 11 default-terminal handoff has a design
 in [docs/12-windows-default-terminal.md](12-windows-default-terminal.md); signing,
-auto-update and the handoff are 1.0 or later.
+auto-update and the handoff are 1.0 or later. Browser panes are not on this path: the
+options and the measured memory cost are in
+[docs/13-browser-surfaces.md](13-browser-surfaces.md), and the decision is to stay
+external-only.

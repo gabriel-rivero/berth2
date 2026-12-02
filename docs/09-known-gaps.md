@@ -324,6 +324,11 @@ auto-update. The renderer decision is settled: winit + `vt100` +
 cosmic-text, with a side-channel scanner for graphics, so there is no planned
 move to GTK4 + `libghostty-vt`.
 
+Browser panes are the one deferred item with fresh evidence: the macOS spike in
+[docs/13-browser-surfaces.md](13-browser-surfaces.md) measured the real per-page cost
+(75–189 MB of helper-process RSS) and the integration work that remains. The decision is
+still "no", but it is now a measured decision.
+
 ## 6. Coverage summary
 
 | Surface | Automated | Manual / CI |

@@ -60,7 +60,7 @@ cmux proved the shape (sidebar of workspaces next to a split grid of terminals) 
 | [docs/10-graphics.md](docs/10-graphics.md) | Terminal graphics design: side-channel parser, image store, protocol order |
 | [docs/11-competitive-gaps.md](docs/11-competitive-gaps.md) | Feature matrix against cmux, Ghostty, iTerm2, WezTerm, kitty, Warp, with sources |
 | [docs/12-windows-default-terminal.md](docs/12-windows-default-terminal.md) | Windows 11 default-terminal handoff: contract, design, effort |
-| [docs/13-browser-surfaces.md](docs/13-browser-surfaces.md) | Browser surfaces: options, memory, embed-versus-external, phased plan |
+| [docs/13-browser-surfaces.md](docs/13-browser-surfaces.md) | Browser surfaces: options, measured memory, embed-versus-external, parked decision |
 | [docs/config.md](docs/config.md) | `config.json`, font/display scale, sidebar density, socket and env vars, logs |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes for every version |
 
@@ -71,7 +71,7 @@ app/            Swift 6 + AppKit shell, hosts GhosttyKit (Package.swift + Source
 core/           cargo workspace: berth-core (portable domain) · berth-transport (sockets/pipes) · berth-server (NDJSON server) · berth-headless (PTY/VT shell) · berth-gui (portable window) · berth-cli (`berth`)
 vendor/ghostty  git submodule, pinned to v1.4.0
 scripts/        bootstrap.sh (engine) · fetch-engine.sh (CI-built engine) · bundle.sh (.app)
-docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap · 05 build · 07 headless shell · 08 minimal window · 09 known gaps · 10 graphics · 11 competitive gaps · config
+docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap · 05 build · 07 headless shell · 08 minimal window · 09 known gaps · 10 graphics · 11 competitive gaps · 12 windows default terminal · 13 browser surfaces · config
 ```
 
 
@@ -87,3 +87,5 @@ docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04
 
 Browser panes, SSH, iOS, cloud VMs, teams, plugins, TUI. Windows and Linux builds are no
 longer a non-goal: the portable window is the third shell and ships archives for both.
+Browser panes were spiked in 2026-12 and the decision is unchanged, now with measurements:
+[docs/13-browser-surfaces.md](docs/13-browser-surfaces.md).

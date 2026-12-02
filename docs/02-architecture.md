@@ -243,6 +243,12 @@ berth2/
 | A8 | Provider adapters as data | agent CLIs change monthly; a table is cheaper than code paths |
 | A9 | Restore from explicit resume payloads | deterministic; no evidence-file heuristics |
 
+A6 was re-tested in 2026-12 rather than assumed: the macOS dependency spike in
+[13-browser-surfaces.md](13-browser-surfaces.md) measured a real page inside a `winit`
+window at 75–189 MB of helper-process RSS and 1 MB of binary. That is affordable for one
+simple tab and expensive for a wall of them, so the decision stands and the feature stays
+parked. Reopening A6 needs a use case the OS browser and headless Chrome cannot serve.
+
 ## 8. Rejected alternatives
 
 - **All-Rust UI now (Rune/GPUI/egui).** Requires either an immature embedding story for a Metal terminal view or writing a terminal renderer. Rune is pre-release, takes no PRs, and cannot host a native `NSView`. Revisit for the Linux shell, where libghostty-vt + our own renderer is mandatory anyway.

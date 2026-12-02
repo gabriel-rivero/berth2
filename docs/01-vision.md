@@ -29,7 +29,8 @@ cmux solved the "sidebar next to terminals" shape. It did not solve trust in the
 
 Explicitly out of scope, so they stop being tempting:
 
-- Embedded browser panes, cookie import, agent-driven web automation
+- Embedded browser panes, cookie import, agent-driven web automation. Analysed and
+  spiked, still out of scope: [13-browser-surfaces.md](13-browser-surfaces.md).
 - SSH workspaces, remote tmux mirroring, cloud VMs
 - iOS companion, push notifications, team/multiplayer features
 - Plugin marketplaces, TUI mode, custom command DSLs
