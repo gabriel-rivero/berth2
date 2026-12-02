@@ -254,6 +254,8 @@ fn main() {
         report_at: None,
     };
     event_loop.run_app(&mut app).expect("run app");
-    // Give WebKit a moment to notice the view is gone before the process exits.
+    // A view still alive at exit leaves a WebContent helper orphaned; dropping it first
+    // lets WebKit tear the helpers down.
+    drop(app);
     std::thread::sleep(Duration::from_secs(1));
 }
