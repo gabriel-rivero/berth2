@@ -245,7 +245,7 @@ berth2/
 
 A6 was re-tested in 2026-12 rather than assumed: the macOS dependency spike in
 [13-browser-surfaces.md](13-browser-surfaces.md) measured a real page inside a `winit`
-window at 75–189 MB of helper-process RSS and 1 MB of binary. That is affordable for one
+window at 75–180 MB of helper-process RSS; the spike binary was 1.0 MB stripped. That is affordable for one
 simple tab and expensive for a wall of them, so the decision stands and the feature stays
 parked. Reopening A6 needs a use case the OS browser and headless Chrome cannot serve.
 

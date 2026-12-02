@@ -12,13 +12,20 @@ use winit::window::{Window, WindowId};
 use wry::dpi::{LogicalPosition, LogicalSize as WryLogicalSize};
 use wry::{Rect, WebViewBuilder};
 
-const PAGE_SECONDS: u64 = 12;
+fn page_seconds() -> u64 {
+    std::env::var("SPIKE_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(12)
+}
 
 struct App {
     window: Option<Window>,
     webviews: Vec<wry::WebView>,
     mode: String,
+    started: Instant,
     deadline: Instant,
+    next_sample: Instant,
     baseline: HashMap<u32, (u64, String)>,
     self_before_kb: u64,
     reported: bool,
@@ -141,19 +148,18 @@ impl ApplicationHandler for App {
                 .push(builder.build_as_child(&window).expect("build webview"));
         }
         self.window = Some(window);
-        eprintln!("webviews created: {}, mode={}", self.webviews.len(), self.mode);
+        eprintln!(
+            "webviews created: {}, mode={}",
+            self.webviews.len(),
+            self.mode
+        );
         if self.mode == "close" {
             self.drop_at = Some(Instant::now() + Duration::from_secs(10));
             self.report_at = Some(Instant::now() + Duration::from_secs(22));
         }
     }
 
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        _id: WindowId,
-        event: WindowEvent,
-    ) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -173,6 +179,20 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.reported {
             return;
+        }
+        if !self.webviews.is_empty() && Instant::now() >= self.next_sample {
+            let now = webkit_processes();
+            let helper_kb: u64 = now
+                .iter()
+                .filter(|(pid, _)| !self.baseline.contains_key(pid))
+                .map(|(_, (rss, _))| *rss)
+                .sum();
+            println!(
+                "sample t={:.0}s helper_mb={:.1}",
+                self.started.elapsed().as_secs_f64(),
+                mb(helper_kb)
+            );
+            self.next_sample = Instant::now() + Duration::from_secs(5);
         }
         if self.mode == "close" && !self.dropped {
             if let Some(at) = self.drop_at {
@@ -214,17 +234,21 @@ impl ApplicationHandler for App {
 }
 
 fn main() {
-    let mode = std::env::args().nth(1).unwrap_or_else(|| "page".to_string());
+    let mode = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "page".to_string());
     let event_loop = EventLoop::new().expect("event loop");
     let started = Instant::now();
     let mut app = App {
         window: None,
         webviews: Vec::new(),
         mode,
-        deadline: started + Duration::from_secs(PAGE_SECONDS),
+        deadline: started + Duration::from_secs(page_seconds()),
         baseline: HashMap::new(),
         self_before_kb: 0,
         reported: false,
+        started,
+        next_sample: started + Duration::from_secs(5),
         dropped: false,
         drop_at: None,
         report_at: None,

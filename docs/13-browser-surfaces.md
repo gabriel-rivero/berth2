@@ -3,9 +3,9 @@
 **Status: parked.** The decision for now is not to build a browser surface. This document
 exists so the decision is a measured one and so the work can restart without redoing the
 research. The macOS dependency spike is done and passed (§4, §6.1); `wry` renders a page in
-a `winit` window for 75–189 MB of helper-process RSS and adds no shipped bytes on macOS.
-What is unproven is the integration inside Berth: focus, overlays, tab lifecycle and
-Windows.
+a `winit` window for 75–180 MB of helper-process RSS; the spike binary, wry included, is
+1.0 MB stripped and there is nothing to install on macOS. What is unproven is the integration inside Berth: focus,
+overlays, tab lifecycle and Windows.
 
 ADR A6 in [02-architecture.md](02-architecture.md) still says "no webview anywhere", and
 browser panes are still deferred in [04-roadmap.md](04-roadmap.md). Nothing here overrides
@@ -66,7 +66,7 @@ Versions checked 2026-12-02.
 | Option | Crate / mechanism | Portable? | In-app RSS, expected | Bundle / install cost | Effort | Verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | **OS browser** | `open` / `xdg-open` / `explorer.exe`, already in `links.rs` | yes | 0 | 0 | ~1 day for a protocol method | **Do first** |
-| **OS webview, macOS** | `wry 0.57.x`, WKWebView | macOS only | **75 MB blank, 104 MB site, 189 MB heavy** (measured) | 0 (system WebKit) | 1–2 weeks | **Spike passed**; integration is the work |
+| **OS webview, macOS** | `wry 0.57.x`, WKWebView | macOS only | **75 MB blank, 104 MB site, 180 MB heavy** (measured) | 0 (system WebKit) | 1–2 weeks | **Spike passed**; integration is the work |
 | **OS webview, Windows** | `wry` + WebView2 | Windows only | ~120–250 MB (estimate) | 0 if Evergreen runtime present, else ~150 MB fixed | 1–2 weeks + packaging | Viable after a Windows spike |
 | **OS webview, Linux** | `wry` + WebKitGTK 4.1 | Linux, but needs GTK | ~150–300 MB | `libwebkit2gtk-4.1` (~100 MB+ installed) | 2–4 weeks, loop risk | **Reject for now** |
 | **CEF** | `cef 158.x`, offscreen rendering | yes | ~250–450 MB | ~250–350 MB per platform | 4–8 weeks | **Reject** |
@@ -103,7 +103,7 @@ WebKit renders in XPC helpers and the app itself stays small.
 | Window only, no webview | +13 MB | 0 | +13 MB |
 | Blank HTML page | +21 MB | 54 MB (3 procs) | **+75 MB** |
 | `https://example.com` | +28 MB | 76 MB (3 procs) | **+104 MB** |
-| 20k-node table + CPU loop | +26 MB | 163 MB (3 procs) | **+189 MB** |
+| 20k-node table + CPU loop | +26 MB | 154 MB (3 procs) | **+180 MB** |
 | Two copies of that page | +27 MB | 290 MB (4 procs) | **+317 MB** |
 | Closed after load | +21 MB | 27 MB (GPU only) | **+48 MB** |
 
@@ -114,9 +114,13 @@ Reading of the numbers:
 - **Closing a tab returns almost everything.** `WebContent` and `Networking` exit; one
   `GPU` helper stays at ~27 MB until the app quits. So per-tab cost is real, but it is not
   permanently additive in the way CEF's is.
-- **RSS keeps climbing after "load".** The 20k-node page measured 123 MB at the 12 s mark
-  and 414 MB when left running for a minute. The table understates a page that keeps
-  working (animations, polling, video). Any budget should be a range, not a floor.
+- **A loaded page is stable.** The 20k-node page measured 154 MB of helper RSS at 5 s and
+  154 MB at 60 s. It does not creep while the app is alive and the page is idle.
+- **Shutdown order matters.** Dropping the webview before the process exits returns
+  `WebContent` and `Networking` and leaves one ~27 MB `GPU` helper. Letting the app exit
+  with the view still alive left a `WebContent` orphan (reparented to launchd) that
+  persisted for minutes at 375–414 MB. The GUI must destroy views on quit, not rely on
+  process exit.
 - **These are helper processes, not `berth-gui`.** A naive `ps` on the app shows ~100 MB
   and looks fine. Budgeting must count the process group or it will miss the whole cost.
 
@@ -191,7 +195,7 @@ terminal. Defaults:
   "persistent"` is set.
 - Only `http:` and `https:` can be the top-level document. Block `file:`, `javascript:`,
   `data:` and unknown schemes. The check is narrower than `links::is_supported_target`,
-  which also allows `mailto:` and local paths for the OS handler.
+  which also allows `mailto:`, `ftp:`, `ftps:` and local paths for the OS handler.
 - Deny permission requests (camera, microphone, geolocation, notifications, clipboard
   read) unless a future settings row grants them.
 - DevTools and remote debugging off in release builds. No CDP port on localhost.
@@ -238,9 +242,9 @@ Results:
 | Renders a real site | yes; `example.com` loaded, title callback fired |
 | Child webview bounds | yes; `build_as_child(&window)` plus `set_bounds` on resize |
 | Two webviews in one window | yes; side by side, independent renderers |
-| Memory | §4; 75 MB blank, 104 MB simple site, 189 MB heavy page |
-| Teardown | clean; `WebContent` and `Networking` exit, one 27 MB `GPU` helper remains |
-| Orphans after exit | none observed once the view is dropped before process exit |
+| Memory | §4; 75 MB blank, 104 MB simple site, 180 MB heavy page |
+| Teardown | dropping the view returns `WebContent` and `Networking`; one ~27 MB `GPU` helper stays |
+| Orphans after exit | none if the view is dropped first; exiting with a live view left a 375–414 MB `WebContent` orphan |
 
 S0 passes. A page inside a `winit` window is cheap to build, small on disk and predictable
 in memory, as long as it is one simple page.

@@ -18,8 +18,8 @@ cargo build --release
 ```
 
 Each run prints app RSS before and after, the WebKit helper processes it spawned, and
-their combined RSS. It exits after 12 s (`close` drops the view at 10 s and reports at
-22 s).
+their combined RSS. It exits after 12 s by default; `SPIKE_SECONDS=60` keeps it alive
+longer and prints a sample every 5 s. `close` drops the view at 10 s and reports at 22 s.
 
 ## Result (macOS 27.2, Apple silicon, wry 0.57.4, winit 0.30.13)
 
@@ -28,13 +28,16 @@ their combined RSS. It exits after 12 s (`close` drops the view at 10 s and repo
 | none | +13 MB | 0 | +13 MB |
 | blank | +21 MB | 54 MB | +75 MB |
 | url | +28 MB | 76 MB | +104 MB |
-| page | +26 MB | 163 MB | +189 MB |
+| page | +26 MB | 154 MB | +180 MB |
 | two | +27 MB | 290 MB | +317 MB |
 | close | +21 MB | 27 MB | +48 MB |
 
-`WebContent` is the tab cost: 27 MB blank, 123 MB for the heavy page, and it keeps growing
-if the page keeps working. `GPU` (24–35 MB) and `Networking` (7–27 MB) are per app. Closing
-a tab returns everything except one ~27 MB `GPU` helper.
+`WebContent` is the tab cost: 27 MB blank, 123 MB for the heavy page, stable from 5 s to
+60 s. `GPU` (~24 MB) and `Networking` (7–27 MB) are per app. Closing a tab returns
+everything except one ~24–27 MB `GPU` helper.
+
+Shutdown order matters: drop the webview before the process exits. Exiting with a live view
+left a `WebContent` orphan that persisted for minutes at 375–414 MB.
 
 ## Why 0.57
 

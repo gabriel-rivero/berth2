@@ -295,7 +295,7 @@ app updates itself, and an editor plugin can be written against a frozen schema.
 5. **Browser pane**, **SSH workspaces**, **remote tmux mirror** — only if the above is
    boring and stable. The browser case is analysed and spiked in
    [13-browser-surfaces.md](13-browser-surfaces.md): on macOS an embedded page costs
-   75–189 MB of helper-process RSS, so the pane stays parked while the cheaper pieces
+   75–180 MB of helper-process RSS, so the pane stays parked while the cheaper pieces
    (`browser.open` to the OS handler, headless Chrome for agents) are unpicked.
 
 ## Explicitly deferred
