@@ -441,7 +441,10 @@ fn short_directory(directory: &str, home: Option<&Path>) -> String {
             value = format!("~/{rest}");
         }
     }
-    let parts: Vec<&str> = value.split('/').filter(|part| !part.is_empty()).collect();
+    let parts: Vec<&str> = value
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect();
     if parts.len() > 3 {
         format!("…/{}", parts[parts.len() - 2..].join("/"))
     } else {
@@ -520,6 +523,15 @@ mod tests {
     }
 
     #[test]
+    fn given_a_windows_path_then_the_escaped_backslashes_are_unescaped() {
+        let line = br#"{"cwd":"C:\\Users\\me\\proj"}"#;
+        assert_eq!(
+            first_json_string(line, "cwd").as_deref(),
+            Some(r"C:\Users\me\proj")
+        );
+    }
+
+    #[test]
     fn given_a_stored_row_then_the_four_columns_parse_in_order() {
         let rows = vec![vec![
             "1700000000".to_string(),
@@ -582,6 +594,7 @@ mod tests {
             short_directory("/Users/me", Some(Path::new("/Users/me"))),
             "~"
         );
+        assert_eq!(short_directory(r"C:\Users\me\a\b\c", None), "…/b/c");
     }
 
     #[test]
@@ -594,14 +607,12 @@ mod tests {
             let dir = projects.join(project);
             fs::create_dir_all(&dir).unwrap();
             let file = dir.join(format!("{name}.jsonl"));
-            fs::write(
-                &file,
-                format!(
-                    "{{\"type\":\"summary\",\"cwd\":\"{}\",\"aiTitle\":\"{title}\"}}\n",
-                    root.display()
-                ),
-            )
-            .unwrap();
+            let line = serde_json::json!({
+                "type": "summary",
+                "cwd": root.display().to_string(),
+                "aiTitle": title,
+            });
+            fs::write(&file, format!("{line}\n")).unwrap();
             fs::File::options()
                 .write(true)
                 .open(&file)
@@ -647,21 +658,14 @@ mod tests {
         let projects = root.join("cmd");
         let dir = projects.join("p1");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("sess-1.jsonl"),
-            format!("{{\"cwd\":\"{}\"}}\n", root.display()),
-        )
-        .unwrap();
+        let line = serde_json::json!({"cwd": root.display().to_string()});
+        fs::write(dir.join("sess-1.jsonl"), format!("{line}\n")).unwrap();
         fs::write(
             dir.join("sess-1.meta.json"),
             "{\"title\":\"Command Code work\"}",
         )
         .unwrap();
-        fs::write(
-            dir.join("sess-1.checkpoints.jsonl"),
-            format!("{{\"cwd\":\"{}\"}}\n", root.display()),
-        )
-        .unwrap();
+        fs::write(dir.join("sess-1.checkpoints.jsonl"), format!("{line}\n")).unwrap();
         let sources = Sources {
             command_code_projects: Some(projects),
             ..Sources::default()
