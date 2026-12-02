@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **The macOS shell resumes a past agent session from the menu bar.** A new
+  Sessions menu lists the newest Claude Code, Copilot, opencode and Command Code
+  sessions it finds on disk, newest first, with each session's age, harness,
+  directory and title. Picking one opens a tab in that session's directory and
+  types the harness's own resume command, so PATH and shell aliases apply and
+  the tab stays open after the agent exits. The list is rebuilt every time the
+  menu opens; sessions whose directory no longer exists are skipped. This is the
+  app's half of the `sessions` shell function, and it reads the same stores
+  (JSONL transcripts and the two SQLite databases) natively.
+
 ## 0.23.0 — 2026-11-30
 
 ### Features

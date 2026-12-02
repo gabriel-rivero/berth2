@@ -329,6 +329,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Open a session from the Sessions menu: a tab in the session's directory
+    /// that runs the CLI's resume command in a normal shell, so PATH and the
+    /// user's aliases apply and the tab survives the agent exiting.
+    @objc func openSession(_ sender: Any?) {
+        guard let session = (sender as? NSMenuItem)?.representedObject as? PastSession else {
+            return
+        }
+        guard FileManager.default.fileExists(atPath: session.directory) else {
+            BerthLog.ui.error(
+                "session directory is gone: \(session.directory, privacy: .public)")
+            NSSound.beep()
+            return
+        }
+        var params: [String: Any] = [
+            "focus": true,
+            "cwd": session.directory,
+            "label": session.tabLabel,
+        ]
+        if let focused = BerthCoreHost.shared.focusedSurfaceID,
+           let pane = paneID(forSurface: focused) {
+            params["pane_id"] = pane
+        }
+        guard let result = dispatch("surface.create", params),
+              let surface = result["surface_id"] as? String
+        else { return }
+        // Text and then Enter, the same two steps a person types; the shell
+        // reads whichever arrives first when it is still starting up.
+        send("surface.send_text", ["surface_id": surface, "text": session.resumeCommand])
+        send("surface.send_key", ["surface_id": surface, "key": "enter"])
+    }
+
     private func split(direction: String) {
         guard let id = BerthCoreHost.shared.focusedSurfaceID else { return }
         send("surface.split", ["surface_id": id, "direction": direction, "focus": true])
@@ -429,16 +460,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Fire a protocol request, then rebuild the window tree.
     private func send(_ method: String, _ params: [String: Any]) {
+        _ = dispatch(method, params)
+    }
+
+    /// The same request, with its `result` when the caller needs an id back.
+    @discardableResult
+    private func dispatch(_ method: String, _ params: [String: Any]) -> [String: Any]? {
         guard let engine,
               let data = try? JSONSerialization.data(withJSONObject: params),
               let json = String(data: data, encoding: .utf8)
-        else { return }
+        else { return nil }
         let started = Date()
-        _ = engine.dispatch(request: #"{"id":"ui","method":"\#(method)","params":\#(json)}"#)
+        let response = engine.dispatch(
+            request: #"{"id":"ui","method":"\#(method)","params":\#(json)}"#)
         Diagnostics.trace("ui", "\(method) \(Diagnostics.millis(since: started))ms")
         handler?.flushEvents()
         BerthCoreHost.shared.reconcileAll()
         scheduleSessionSave()
+        guard let responseData = response.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any]
+        else { return nil }
+        return object["result"] as? [String: Any]
     }
 
     // MARK: - Session

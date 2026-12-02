@@ -126,6 +126,14 @@ enum MainMenu {
         add(agentMenu, "Jump to Attention", #selector(AppDelegate.jumpAttention(_:)), .jumpAttention)
         add(agentMenu, "Attention…", #selector(AppDelegate.showAttention(_:)), .showAttention)
 
+        // Sessions menu: resume a past agent session in a new tab. The rows are
+        // read from disk when the menu opens, so they are never a stale list.
+        let sessionsItem = NSMenuItem()
+        mainMenu.addItem(sessionsItem)
+        let sessionsMenu = NSMenu(title: "Sessions")
+        sessionsItem.submenu = sessionsMenu
+        sessionsMenu.delegate = SessionsMenu.shared
+
         // View menu.
         let viewItem = NSMenuItem()
         mainMenu.addItem(viewItem)
