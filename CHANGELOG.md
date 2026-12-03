@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **The bypass test passes on the Windows runner.** `berth run` resolves the
+  program through `PATHEXT`, so `true` becomes `true.EXE` there; the test
+  compared the whole path and failed only on Windows. It compares the file stem
+  now.
+
+### Tests
+
+- **A local gate runs the CI `core` job before a push.** `make preflight` (and
+  the `pre-push` hook, installed once with `make hooks`) runs fmt, clippy and the
+  tests, then cross-compiles the workspace for `x86_64-pc-windows-msvc` through
+  `cargo-xwin`, so `cfg(windows)` breakage surfaces without the round trip. The
+  script also clears the `BERTH_*` variables a Berth pane exports, which
+  otherwise change what the `paths` tests resolve.
+
 ## 0.25.0 — 2026-12-03
 
 ### Features
