@@ -358,6 +358,7 @@ berth notify "text" [--level needs_input] [--body B]
 berth agent-register SURFACE_ID [--provider P] [--name N] [--id AGENT_ID]
 berth agent-set AGENT_ID [--state S] [--detail D] [--progress 0.4] [--clear-progress] [--session-ref ID]
 berth agent-set --surface SURFACE_ID [--state S] [--detail D]
+berth working [--workspace W] [--json] # agents working, and agents needing you
 berth hooks install [claude|opencode|copilot|cmd|all]  # idempotent; embeds this binary's path
 berth hooks print [claude|opencode|copilot|cmd|all]    # recipes without writing
 berth skills install [claude|opencode|copilot|cmd|all] # node the harness reads; idempotent

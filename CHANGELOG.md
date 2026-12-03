@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **The status bar says how many harnesses are working.** A chip reads
+  `2 working · 1 needs you` for the workspace the window shows, counted from the
+  same agent states the sidebar uses: `thinking` and `tool` are working, so a
+  harness running its own sub-agents counts for as long as they run. Nothing
+  working and nothing waiting means no chip. `berth working` answers the same
+  question from a pane, with `--workspace W` to narrow it and `--json` for
+  scripting.
+
 ## 0.24.0 — 2026-12-03
 
 ### Features

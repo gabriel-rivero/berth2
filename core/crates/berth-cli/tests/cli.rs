@@ -225,6 +225,91 @@ fn given_a_selected_workspace_when_run_targets_another_then_it_does_not_steal_th
 }
 
 #[test]
+fn given_a_thinking_agent_when_working_runs_then_it_counts_as_busy() {
+    let path = endpoint("working");
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    let idle = berth(server.path(), &["working"]);
+    assert!(idle.status.success(), "{idle:?}");
+    assert_eq!(String::from_utf8_lossy(&idle.stdout).trim(), "idle");
+
+    assert!(
+        berth(server.path(), &["new", "--name", "ws"])
+            .status
+            .success()
+    );
+    let surface_id = String::from_utf8_lossy(&berth(server.path(), &["new-tab"]).stdout)
+        .trim()
+        .to_string();
+    let agent_id = "agt_worker";
+    assert!(
+        berth(
+            server.path(),
+            &[
+                "agent-register",
+                &surface_id,
+                "--provider",
+                "claude-code",
+                "--name",
+                "worker",
+                "--id",
+                agent_id,
+            ]
+        )
+        .status
+        .success()
+    );
+    assert!(
+        berth(
+            server.path(),
+            &["agent-set", agent_id, "--state", "thinking"]
+        )
+        .status
+        .success()
+    );
+    let thinking = json_of(&berth(server.path(), &["working", "--json"]));
+    assert_eq!(thinking["working"], 1, "{thinking}");
+
+    assert!(
+        berth(
+            server.path(),
+            &["agent-set", agent_id, "--state", "tool", "--detail", "Bash"]
+        )
+        .status
+        .success()
+    );
+
+    let busy = berth(server.path(), &["working", "--json"]);
+    assert!(busy.status.success(), "{busy:?}");
+    let counts = json_of(&busy);
+    assert_eq!(counts["working"], 1, "{counts}");
+    assert_eq!(counts["attention"], 0, "{counts}");
+
+    let line = berth(server.path(), &["working"]);
+    assert_eq!(String::from_utf8_lossy(&line.stdout).trim(), "1 working");
+
+    assert!(
+        berth(
+            server.path(),
+            &["agent-set", agent_id, "--state", "waiting_input"]
+        )
+        .status
+        .success()
+    );
+    let waiting = json_of(&berth(server.path(), &["working", "--json"]));
+    assert_eq!(waiting["working"], 0, "{waiting}");
+    assert_eq!(waiting["attention"], 1, "{waiting}");
+
+    server.stop();
+}
+
+#[test]
 fn given_a_caller_surface_when_new_tab_runs_then_it_lands_beside_it() {
     let path = endpoint("tab-beside");
     let mut server = Server::new(

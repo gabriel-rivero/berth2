@@ -23,9 +23,13 @@ list of verbs.
 ```sh
 berth ls --json      # workspaces, surfaces, agents
 berth agents         # name, state, provider, detail
+berth working        # "2 working · 1 needs you", for this workspace
 berth active         # the surface the user is looking at
 echo "$BERTH_SURFACE_ID $BERTH_WORKSPACE_ID"
 ```
+
+Before restarting the terminal or asking the user to, run `berth working`: a
+non-zero working count means an agent (or its sub-agents) is mid-task.
 
 ## Delegate to another interactive agent
 

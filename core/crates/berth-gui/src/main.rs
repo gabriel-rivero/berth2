@@ -2685,7 +2685,7 @@ impl Gui {
 
     /// One line for the status bar: mode chips, the workspace and the window.
     fn status_text(&self) -> String {
-        let (broadcast, window_index, workspace) = {
+        let (broadcast, window_index, workspace, agents) = {
             let state = lock(&self.state);
             let current = self.current_core_window();
             let broadcast = current
@@ -2709,9 +2709,21 @@ impl Gui {
                     .unwrap_or_default();
                 Some((workspace.name.clone(), cwd, zoomed))
             });
-            (broadcast, index, workspace)
+            // Scoped to the workspace this window shows, not every window.
+            let agents = self
+                .current_core_window()
+                .and_then(|window| crate::ui::active_workspace_in(&state, Some(window.as_str())))
+                .and_then(|id| {
+                    let counts =
+                        berth_core::model::working_counts(state.agents.values(), Some(&id));
+                    counts.label()
+                });
+            (broadcast, index, workspace, agents)
         };
         let mut parts = Vec::new();
+        if let Some(agents) = agents {
+            parts.push(agents);
+        }
         let mut modifiers = String::new();
         if self.modifiers.control_key() {
             modifiers.push('⌃');

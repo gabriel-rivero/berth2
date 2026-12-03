@@ -463,6 +463,48 @@ pub struct AgentSurface {
     pub meta: serde_json::Value,
 }
 
+/// How many harnesses are busy, and how many need the user.
+///
+/// `thinking` and `tool` are the working states, so a harness running its own
+/// sub-agents counts for as long as they run: the parent reports a tool call.
+/// The attention count is what tells the user a terminal is safe to restart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkingCounts {
+    pub working: usize,
+    pub attention: usize,
+}
+
+/// Count agents in one workspace, or across every workspace with `None`.
+pub fn working_counts<'a>(
+    agents: impl Iterator<Item = &'a AgentSurface>,
+    workspace_id: Option<&str>,
+) -> WorkingCounts {
+    let mut counts = WorkingCounts::default();
+    for agent in agents {
+        if workspace_id.is_some_and(|id| agent.workspace_id != id) {
+            continue;
+        }
+        if agent.state.is_active() {
+            counts.working += 1;
+        } else if agent.state.needs_attention() {
+            counts.attention += 1;
+        }
+    }
+    counts
+}
+
+impl WorkingCounts {
+    /// The status-bar chip, or `None` when nothing is working or waiting.
+    pub fn label(self) -> Option<String> {
+        match (self.working, self.attention) {
+            (0, 0) => None,
+            (working, 0) => Some(format!("{working} working")),
+            (0, attention) => Some(format!("{attention} needs you")),
+            (working, attention) => Some(format!("{working} working · {attention} needs you")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NotifLevel {
@@ -492,6 +534,102 @@ pub struct Notification {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn agent(id: &str, workspace: &str, state: AgentState) -> AgentSurface {
+        AgentSurface {
+            id: id.into(),
+            surface_id: format!("srf_{id}"),
+            workspace_id: workspace.into(),
+            provider: "claude-code".into(),
+            name: id.into(),
+            state,
+            detail: String::new(),
+            progress: None,
+            attention: crate::agent::derive_attention(state),
+            since_ms: 0,
+            last_seen_ms: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_usd: 0.0,
+            resume: None,
+            meta: serde_json::Value::Null,
+        }
+    }
+
+    #[test]
+    fn given_only_active_agents_then_only_working_is_counted() {
+        let agents = [
+            agent("a", "ws_1", AgentState::Thinking),
+            agent("b", "ws_1", AgentState::Tool),
+            agent("c", "ws_1", AgentState::Idle),
+            agent("d", "ws_1", AgentState::Done),
+        ];
+        let counts = working_counts(agents.iter(), Some("ws_1"));
+        assert_eq!(
+            counts.working, 2,
+            "thinking and tool are the working states"
+        );
+        assert_eq!(counts.attention, 0, "idle and done need nothing");
+    }
+
+    #[test]
+    fn given_agents_needing_the_user_then_they_are_counted_apart_from_working() {
+        let agents = [
+            agent("a", "ws_1", AgentState::Tool),
+            agent("b", "ws_1", AgentState::WaitingInput),
+            agent("c", "ws_1", AgentState::Blocked),
+            agent("d", "ws_1", AgentState::Errored),
+            agent("e", "ws_1", AgentState::Unknown),
+        ];
+        let counts = working_counts(agents.iter(), Some("ws_1"));
+        assert_eq!(counts.working, 1);
+        assert_eq!(counts.attention, 3, "waiting, blocked and errored");
+    }
+
+    #[test]
+    fn given_a_workspace_filter_then_other_workspaces_are_not_counted() {
+        let agents = [
+            agent("a", "ws_1", AgentState::Tool),
+            agent("b", "ws_2", AgentState::Tool),
+            agent("c", "ws_2", AgentState::Blocked),
+        ];
+        let counts = working_counts(agents.iter(), Some("ws_1"));
+        assert_eq!(counts.working, 1);
+        assert_eq!(counts.attention, 0);
+
+        let all = working_counts(agents.iter(), None);
+        assert_eq!(all.working, 2);
+        assert_eq!(all.attention, 1);
+    }
+
+    #[test]
+    fn given_nothing_running_then_the_label_is_absent() {
+        let agents = [agent("a", "ws_1", AgentState::Idle)];
+        let counts = working_counts(agents.iter(), Some("ws_1"));
+        assert_eq!(counts.label(), None, "an idle agent is not a chip");
+        assert_eq!(WorkingCounts::default().label(), None);
+    }
+
+    #[test]
+    fn given_counts_then_the_label_reads_the_way_the_status_bar_shows_it() {
+        let only_working = WorkingCounts {
+            working: 3,
+            attention: 0,
+        };
+        assert_eq!(only_working.label().unwrap(), "3 working");
+
+        let only_attention = WorkingCounts {
+            working: 0,
+            attention: 1,
+        };
+        assert_eq!(only_attention.label().unwrap(), "1 needs you");
+
+        let both = WorkingCounts {
+            working: 2,
+            attention: 2,
+        };
+        assert_eq!(both.label().unwrap(), "2 working · 2 needs you");
+    }
 
     fn tree() -> PaneNode {
         let mut root = PaneNode::leaf("p1");

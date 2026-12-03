@@ -903,6 +903,7 @@ usage:
   berth swap-pane PANE_ID TARGET_PANE_ID
   berth move-pane PANE_ID --to TARGET_PANE_ID [--before]
   berth agents [--state S]
+  berth working [--workspace W] [--json]   # agents busily working, and those needing you
   berth new [--name N] [--cwd DIR] [--profile P]
   berth profiles                configured launch profiles and commands
   berth layout [list]           saved layouts
@@ -1028,6 +1029,31 @@ fn run() -> Result<(), String> {
                     a["provider"].as_str().unwrap_or("?"),
                     a["detail"].as_str().unwrap_or("")
                 );
+            }
+        }
+
+        // Answers "is anything running", which decides whether the terminal
+        // can be restarted.
+        "working" | "busy" => {
+            let mut params = json!({});
+            if let Some(w) = arg_after(rest, "--workspace") {
+                params["workspace_id"] = json!(w);
+            }
+            let v = c.call("agent.list", params)?;
+            let agents: Vec<berth_core::model::AgentSurface> =
+                serde_json::from_value(v["agents"].clone())
+                    .map_err(|e| format!("agent.list returned an unexpected shape: {e}"))?;
+            let counts = berth_core::model::working_counts(agents.iter(), None);
+            if rest.iter().any(|a| a == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &json!({"working": counts.working, "attention": counts.attention})
+                    )
+                    .unwrap()
+                );
+            } else {
+                println!("{}", counts.label().unwrap_or_else(|| "idle".into()));
             }
         }
 
