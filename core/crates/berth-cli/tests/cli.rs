@@ -256,8 +256,12 @@ fn given_run_with_bypass_then_the_agent_launches_with_the_provider_flag() {
         Some("--dangerously-skip-permissions"),
         "the bypass flag must be part of the saved launch command: {argv:?}"
     );
+    // A Windows PATH hit carries its PATHEXT extension (`true.EXE`).
     assert!(
-        argv[0].as_str().is_some_and(|p| p.ends_with("true")),
+        argv[0]
+            .as_str()
+            .and_then(|p| std::path::Path::new(p).file_stem())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("true")),
         "the resolved program stays first: {argv:?}"
     );
 

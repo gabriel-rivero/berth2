@@ -7,7 +7,7 @@ CONFIG ?= release
 ZIG_FLAGS := -Doptimize=ReleaseFast -Dapp-runtime=none -Demit-xcframework=true \
              -Demit-macos-app=false -Dxcframework-target=native
 
-.PHONY: help bootstrap fetch-engine core-lib bindings build app run cli headless gui gui-app gui-smoke gui-notarize perf-trace acceptance m3 schema icon test test-core fmt fmt-check clean engine-clean
+.PHONY: help bootstrap fetch-engine core-lib bindings build app run cli headless gui gui-app gui-smoke gui-notarize perf-trace acceptance m3 schema icon test test-core preflight hooks fmt fmt-check clean engine-clean
 
 help:
 	@echo "make bootstrap   fetch pinned Ghostty submodule + build GhosttyKit (macOS)"
@@ -92,6 +92,12 @@ test:
 
 test-core:
 	cd core && cargo test --workspace
+
+preflight:
+	./scripts/preflight.sh
+
+hooks:
+	./scripts/install-hooks.sh
 
 check: test-core test
 

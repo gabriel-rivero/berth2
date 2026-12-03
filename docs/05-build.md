@@ -73,6 +73,28 @@ make run         # bundle + launch
 
 The core is where the product logic lives and it is fully headless-testable, so run `make test-core` on every change. The app tests stay thin on purpose; anything visual goes on the smoke list below.
 
+## Before you push
+
+CI runs the `core` job on Linux, macOS and Windows. Some failures only appear on
+the Windows runner, so run the local gate first:
+
+```sh
+make hooks      # once per clone: point git at .githooks
+make preflight  # fmt, clippy, tests, and a Windows cross-check
+```
+
+`scripts/preflight.sh` runs the same fmt/clippy/test steps and then compiles the
+workspace for `x86_64-pc-windows-msvc` (through `cargo-xwin`), which catches
+`cfg(windows)` breakage and Windows-only dependency drift. It cannot run the
+Windows test binaries, so a test that asserts a POSIX fact at runtime still
+only fails in CI; keep such assertions on file names or `cfg`-gated values
+rather than a whole path. The pre-push hook runs the same script, so a push
+that would fail CI stops locally; `git push --no-verify` skips it.
+
+Running the tests from inside a Berth pane is not the same as CI: the pane
+exports `BERTH_DATA_DIR` and friends, which change what `paths` resolves. The
+script clears them.
+
 ## M0 smoke checklist (run on the Mac after every Ghostty bump)
 
 - [ ] Window opens, cursor blinks, prompt appears (default shell)
