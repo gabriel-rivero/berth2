@@ -7,7 +7,7 @@
 #   --strict  fail when the Windows cross-check cannot run, instead of warning
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 STRICT=0
 for arg in "$@"; do
@@ -62,21 +62,19 @@ run_step "clippy" bash -c 'cd core && cargo clippy --workspace --all-targets -- 
 run_step "test" clean_env bash -c 'cd core && cargo test --workspace'
 
 # --- compile the Windows side --------------------------------------------
-# The target has to be installed, and the C dependencies need an MSVC
-# environment. cargo-xwin supplies both from a downloaded SDK.
+# Returns 3 when the check cannot run (no target, no cargo-xwin); any other
+# nonzero means the cross-check ran and the workspace does not compile there.
 windows_check() {
   if ! rustup target list --installed 2>/dev/null | grep -qx "$WIN_TARGET"; then
     echo "the $WIN_TARGET target is not installed:" >&2
     echo "  rustup target add $WIN_TARGET" >&2
     return 3
   fi
-  if command -v cargo-xwin >/dev/null 2>&1; then
-    (cd core && cargo xwin check --target "$WIN_TARGET" --workspace --all-targets)
-    return $?
+  if ! command -v cargo-xwin >/dev/null 2>&1; then
+    echo "cargo-xwin not found: cargo install cargo-xwin" >&2
+    return 3
   fi
-  echo "cargo-xwin not found; trying a plain cross-check (needs an installed MSVC SDK):" >&2
-  echo "  cargo install cargo-xwin" >&2
-  (cd core && cargo check --target "$WIN_TARGET" --workspace --all-targets)
+  (cd core && cargo xwin check --target "$WIN_TARGET" --workspace --all-targets)
 }
 
 echo "==> windows check ($WIN_TARGET)"
@@ -85,11 +83,12 @@ status=$?
 if [ "$status" -eq 0 ]; then
   echo "ok: windows check"
 elif [ "$status" -eq 3 ] && [ "$STRICT" -eq 0 ]; then
-  skip "windows check" "target missing"
-elif [ "$STRICT" -eq 1 ]; then
-  FAILED+=("windows check")
+  skip "windows check" "target or cargo-xwin missing"
+elif [ "$status" -eq 3 ]; then
+  FAILED+=("windows check (cannot run)")
 else
-  skip "windows check" "MSVC environment unavailable"
+  echo "FAILED: windows check" >&2
+  FAILED+=("windows check")
 fi
 
 # --- the macOS app, when this machine can build it -----------------------

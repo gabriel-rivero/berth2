@@ -83,13 +83,14 @@ make hooks      # once per clone: point git at .githooks
 make preflight  # fmt, clippy, tests, and a Windows cross-check
 ```
 
-`scripts/preflight.sh` runs the same fmt/clippy/test steps and then compiles the
+`scripts/preflight.sh` runs the fmt, clippy and test steps and then compiles the
 workspace for `x86_64-pc-windows-msvc` (through `cargo-xwin`), which catches
-`cfg(windows)` breakage and Windows-only dependency drift. It cannot run the
-Windows test binaries, so a test that asserts a POSIX fact at runtime still
-only fails in CI; keep such assertions on file names or `cfg`-gated values
-rather than a whole path. The pre-push hook runs the same script, so a push
-that would fail CI stops locally; `git push --no-verify` skips it.
+`cfg(windows)` breakage and Windows-only dependency drift. It does not cover the
+bindings drift check or the Xvfb window smoke, and it cannot run the Windows
+test binaries, so a test that asserts a POSIX fact at runtime still only fails
+in CI; keep such assertions on file names or `cfg`-gated values rather than a
+whole path. The pre-push hook runs the same script; `git push --no-verify`
+skips it.
 
 Running the tests from inside a Berth pane is not the same as CI: the pane
 exports `BERTH_DATA_DIR` and friends, which change what `paths` resolves. The
