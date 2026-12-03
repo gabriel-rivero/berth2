@@ -163,7 +163,10 @@ sweeps, and notification dedupe. The Swift shell contributes four things:
   an opencode plugin. Claude events map to `thinking`/`tool`/`blocked`/`idle`/
   `done`; both integrations record the provider session id into the agent's
   resume payload, so the next launch uses `claude --resume <id>` instead of a
-  fresh session.
+  fresh session. The reverse direction is `berth skills install`, which writes a
+  `berth-terminal-control` skill per harness so an agent can find the CLI that
+  creates panes, delegates to a sibling tab and reads a surface back. A skill
+  test asserts every verb it names is in the CLI's usage text.
 - **Attention routing**: `⌘⇧U` jumps to the newest attention item, acknowledges
   it, and repeats through the rest; `⌘I` opens the unread notification panel.
   Agent attention calls the same OS-notification path as explicit

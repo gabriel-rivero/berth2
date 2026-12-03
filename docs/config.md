@@ -508,7 +508,7 @@ Environment overrides for clients and children:
 | `BERTH_SURFACE_ID` / `BERTH_WORKSPACE_ID` | injected into spawned terminals |
 | `BERTH_AGENT_ID` | injected by `berth run` and agent restore |
 
-## Agent hooks
+## Agent hooks and skills
 
 `berth hooks install` writes Claude Code hooks into `~/.claude/settings.json`,
 an opencode plugin into `~/.config/opencode/plugins/berth.ts`, Copilot hooks into
@@ -516,6 +516,44 @@ an opencode plugin into `~/.config/opencode/plugins/berth.ts`, Copilot hooks int
 `~/.commandcode/settings.json`. All are idempotent and preserve unrelated hooks.
 `berth hooks print` shows the recipes without writing. See `docs/05-build.md` for
 the acceptance checkpoints.
+
+Hooks tell Berth what a harness is doing. `berth skills install` is the other
+direction: it teaches the harness what Berth can do, by writing a
+`berth-terminal-control` skill it discovers on its own. One file per harness, at
+user scope:
+
+| harness | path |
+| --- | --- |
+| Claude Code | `~/.claude/skills/berth-terminal-control/SKILL.md` |
+| opencode | `~/.config/opencode/skills/berth-terminal-control/SKILL.md` |
+| Copilot CLI | `~/.copilot/skills/berth-terminal-control/SKILL.md` |
+| Command Code | `~/.commandcode/skills/berth-terminal-control/SKILL.md` |
+
+Both are read when a harness session starts, so an install reaches the next
+session in every workspace and pane on the machine. A session already running
+keeps what it loaded; `berth restart SURFACE_ID` (or quitting and relaunching)
+is what picks up a new hook or skill. `berth skills print` shows the document
+without writing.
+
+`berth skills install` does not touch `~/.agents/skills`, which is the shared
+store a dotfiles setup usually manages with its own allowlist and sync script.
+
+## Delegating to a sibling agent
+
+An agent in a pane can hand work to another agent in a tab the user can watch,
+rather than a sub-agent they cannot steer:
+
+```sh
+berth run --name review --no-focus --workspace "$BERTH_WORKSPACE_ID" -- claude
+berth send <surface> "Review src/auth.rs"
+berth send-key <surface> enter
+```
+
+`--no-focus` keeps the user on their tab, and `--workspace` puts the sibling in
+the caller's workspace instead of the selected one. Without them the agent lands
+in the selected workspace and becomes the visible tab, which is the wrong
+behaviour for background work. `berth new-tab` from inside a pane likewise
+targets that pane and directory.
 
 Command Code's CLI is `cmd` on Unix, `cmdc` on Windows and `command-code`
 everywhere; the short `cmd` alias never matches the Windows `cmd.exe` shell.

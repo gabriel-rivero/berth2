@@ -360,9 +360,11 @@ berth agent-set AGENT_ID [--state S] [--detail D] [--progress 0.4] [--clear-prog
 berth agent-set --surface SURFACE_ID [--state S] [--detail D]
 berth hooks install [claude|opencode|copilot|cmd|all]  # idempotent; embeds this binary's path
 berth hooks print [claude|opencode|copilot|cmd|all]    # recipes without writing
+berth skills install [claude|opencode|copilot|cmd|all] # node the harness reads; idempotent
+berth skills print [claude|opencode|copilot|cmd|all]   # the document without writing
 berth hook claude                     # stdin hook payload; used by generated config
 berth hook cmd <event>                # Command Code hook payload; prints nothing
-berth run [--name N] [--provider P] [--cwd DIR] -- <argv…>  # creates surface, registers agent, execs
+berth run [--name N] [--provider P] [--cwd DIR] [--workspace W | --pane P] [--no-focus] -- <argv…>
 berth events [--types a,b] [--since N] # streams NDJSON
 berth snapshot                        # session.dump to stdout
 ```

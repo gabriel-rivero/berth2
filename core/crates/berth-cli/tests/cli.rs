@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use berth_core::{AppState, NullOps};
 use berth_server::{Server, ServerConfig, SocketMode};
+use serde_json::json;
 
 fn endpoint(tag: &str) -> PathBuf {
     #[cfg(unix)]
@@ -32,6 +33,22 @@ fn berth(path: &std::path::Path, args: &[&str]) -> Output {
         .env_remove("BERTH_TOKEN")
         .output()
         .expect("run berth")
+}
+
+/// Runs `berth` with `BERTH_SURFACE_ID` set, the way it sees things from
+/// inside a pane.
+fn berth_in(path: &std::path::Path, surface: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(args)
+        .env("BERTH_SOCKET_PATH", path)
+        .env("BERTH_SURFACE_ID", surface)
+        .env_remove("BERTH_TOKEN")
+        .output()
+        .expect("run berth")
+}
+
+fn json_of(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).expect("JSON stdout")
 }
 
 #[test]
@@ -135,6 +152,131 @@ fn cli_drives_windows_pane_zoom_and_tab_moves() {
         berth(server.path(), &["window", "close", &window_id])
             .status
             .success()
+    );
+
+    server.stop();
+}
+
+#[test]
+fn given_a_selected_workspace_when_run_targets_another_then_it_does_not_steal_the_view() {
+    let path = endpoint("delegate");
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    let first = berth(server.path(), &["new", "--name", "first"]);
+    assert!(first.status.success(), "{first:?}");
+    let first_id = String::from_utf8_lossy(&first.stdout).trim().to_string();
+    let second = berth(server.path(), &["new", "--name", "second"]);
+    assert!(second.status.success(), "{second:?}");
+    let second_id = String::from_utf8_lossy(&second.stdout).trim().to_string();
+
+    let before = json_of(&berth(server.path(), &["ls", "--json"]));
+    assert_eq!(before["selected_workspace"], json!(second_id));
+
+    // `berth run` resolves the program on PATH; `true` exists everywhere.
+    let child = berth(
+        server.path(),
+        &["run", "--no-focus", "--workspace", &first_id, "--", "true"],
+    );
+    assert!(child.status.success(), "{child:?}");
+    let surface_id = String::from_utf8_lossy(&child.stdout).trim().to_string();
+    assert!(surface_id.starts_with("srf_"), "{surface_id}");
+
+    let after = json_of(&berth(server.path(), &["ls", "--json"]));
+    assert_eq!(
+        after["selected_workspace"], before["selected_workspace"],
+        "delegating must not change the selected workspace"
+    );
+
+    let active = |json: &serde_json::Value, name: &str| -> serde_json::Value {
+        json["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["name"] == json!(name))
+            .map(|w| w["active_surface"].clone())
+            .unwrap()
+    };
+    assert_eq!(
+        active(&after, "second"),
+        active(&before, "second"),
+        "the workspace the user is looking at must keep its tab"
+    );
+    assert_eq!(
+        active(&after, "first"),
+        active(&before, "first"),
+        "the target workspace must not jump to the new tab"
+    );
+
+    let created = after["surfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"].as_str() == Some(&surface_id))
+        .expect("the delegated surface");
+    assert_eq!(created["workspace_id"], json!(first_id));
+
+    server.stop();
+}
+
+#[test]
+fn given_a_caller_surface_when_new_tab_runs_then_it_lands_beside_it() {
+    let path = endpoint("tab-beside");
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    assert!(
+        berth(server.path(), &["new", "--name", "ws"])
+            .status
+            .success()
+    );
+    // A second workspace, so the selected one is NOT where the caller lives.
+    assert!(
+        berth(server.path(), &["new", "--name", "other"])
+            .status
+            .success()
+    );
+
+    let listed = json_of(&berth(server.path(), &["ls", "--json"]));
+    let caller = listed["surfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["workspace_id"] != listed["selected_workspace"])
+        .expect("a surface in the unselected workspace")
+        .clone();
+    let caller_id = caller["id"].as_str().unwrap().to_string();
+    let caller_pane = caller["pane_id"].as_str().unwrap().to_string();
+
+    let tab = berth_in(server.path(), &caller_id, &["new-tab"]);
+    assert!(tab.status.success(), "{tab:?}");
+    let tab_id = String::from_utf8_lossy(&tab.stdout).trim().to_string();
+
+    let after = json_of(&berth(server.path(), &["ls", "--json"]));
+    let created = after["surfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"].as_str() == Some(&tab_id))
+        .expect("the new tab");
+    assert_eq!(
+        created["pane_id"].as_str(),
+        Some(caller_pane.as_str()),
+        "the tab belongs in the caller's pane"
+    );
+    assert_eq!(
+        created["workspace_id"].as_str(),
+        caller["workspace_id"].as_str()
     );
 
     server.stop();

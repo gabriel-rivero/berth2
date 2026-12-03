@@ -35,6 +35,7 @@ pub enum Field {
     ClaudeBypass,
     CopyOnSelect,
     ReinstallHooks,
+    ReinstallSkills,
     SocketMode,
     Shortcut(Action),
 }
@@ -69,7 +70,12 @@ pub enum Change {
 }
 
 /// The rows of the settings panel, in display order.
-pub fn rows(config: &Config, recording: Option<Action>, notice: Option<&str>) -> Vec<Row> {
+pub fn rows(
+    config: &Config,
+    recording: Option<Action>,
+    notice: Option<&str>,
+    skills_notice: Option<&str>,
+) -> Vec<Row> {
     let opacity_label = if cfg!(target_os = "macos") {
         "Window opacity"
     } else {
@@ -184,6 +190,11 @@ pub fn rows(config: &Config, recording: Option<Action>, notice: Option<&str>) ->
             field: Field::ReinstallHooks,
             label: "Reinstall agent hooks".into(),
             value: notice.unwrap_or("enter to install").to_string(),
+        },
+        Row {
+            field: Field::ReinstallSkills,
+            label: "Reinstall agent skills".into(),
+            value: skills_notice.unwrap_or("enter to install").to_string(),
         },
         Row {
             field: Field::SocketMode,
@@ -547,6 +558,7 @@ pub fn adjust(config: &mut Config, field: Field, delta: i32) -> Change {
         | Field::ClaudeBypass
         | Field::CopyOnSelect
         | Field::ReinstallHooks
+        | Field::ReinstallSkills
         | Field::WallpaperChoose
         | Field::Shortcut(_) => Change::None,
     }
@@ -720,7 +732,7 @@ mod tests {
     fn given_the_wallpaper_rows_then_they_are_ordered_and_labelled() {
         // The panel is the only way to reach the picker, so the rows' order and
         // wording are part of the feature, not incidental.
-        let rows = rows(&Config::default(), None, None);
+        let rows = rows(&Config::default(), None, None, None);
         let labels: Vec<(&str, &str)> = rows
             .iter()
             .filter(|row| {
@@ -744,8 +756,8 @@ mod tests {
     #[test]
     fn given_the_settings_rows_when_built_then_every_action_has_a_row() {
         let config = Config::default();
-        let rows = rows(&config, None, None);
-        assert_eq!(rows.len(), 19 + Action::ALL.len());
+        let rows = rows(&config, None, None, None);
+        assert_eq!(rows.len(), 20 + Action::ALL.len());
         assert_eq!(rows[0].label, "Font");
         assert_eq!(rows[1].label, "Window font");
         assert_eq!(rows[2].label, "Font size");
@@ -821,7 +833,7 @@ mod tests {
     #[test]
     fn given_a_recording_row_when_built_then_it_asks_for_a_chord() {
         let config = Config::default();
-        let rows = rows(&config, Some(Action::NewTab), None);
+        let rows = rows(&config, Some(Action::NewTab), None, None);
         let row = rows
             .iter()
             .find(|row| row.field == Field::Shortcut(Action::NewTab))

@@ -235,13 +235,10 @@ show its history.
 - **Provider coverage**: add the providers that hook without per-project configuration
   (Gemini CLI, Cursor CLI, Amp) to the current four, and detect a provider behind a
   wrapper script or a renamed argv.
-- **Harness skills and plugins.** `berth hooks install` currently writes lifecycle hooks
-  only: the harness reports its state to Berth but is never told what Berth can do. Ship
-  an installed skill/instruction bundle per harness (Claude Code, opencode, Copilot,
-  Command Code, and the new providers) that teaches the agent when to create a window or
-  pane, move a tab, zoom or broadcast, launch with `berth run`, and read a surface back;
-  add `berth skills install|print` beside `berth hooks`, keep the text generated from the
-  protocol so it cannot drift, and cover it in the acceptance script.
+- **Harness skills for the new providers.** `berth skills install` ships a
+  `berth-terminal-control` skill for Claude Code, opencode, Copilot and Command
+  Code. Extend it to Gemini CLI, Cursor CLI and Amp as they arrive, and cover it
+  in the acceptance script (`berth skills install|print` is in place).
 - **Journal**: replayable structural events, or an explicit decision to keep snapshots
   and say why in the protocol doc.
 - **Headless app-test loop** for the real GUI, so acceptance runs on CI (M5 carryover).
@@ -369,7 +366,6 @@ oversights. They are picked up by the milestones named beside them.
 | Pane swap/move are protocol and CLI only; no palette or menu entry | 0.16.x follow-up |
 | The portable menu strip is decorative; it has no dropdowns | 0.16.x follow-up |
 | The portable shell still exits on a busy socket instead of raising the running window | 0.16.x follow-up |
-| Harness plugins are lifecycle hooks only; they install no skills or instructions | 0.18 |
 | AppKit parity list (search, rename/reorder, groups, a11y, socket, config keys) | 1.0 |
 
 ## Known gaps after 0.16.2

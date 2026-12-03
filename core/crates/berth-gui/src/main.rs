@@ -500,6 +500,7 @@ fn main() {
         last_selection: None,
         search_marks: SearchMarks::default(),
         hooks_notice: None,
+        skills_notice: None,
         prompt_timing: None,
         scroll: HashMap::new(),
         last_meta: HashMap::new(),
@@ -1049,6 +1050,8 @@ struct Gui {
     search_marks: SearchMarks,
     /// Last result of the Settings "reinstall hooks" row.
     hooks_notice: Option<String>,
+    /// Last result of the Settings "reinstall skills" row.
+    skills_notice: Option<String>,
     /// How long the command above the prompt the user just jumped to took,
     /// shown in the status line for a moment. Keyed by surface so a switch to
     /// another pane does not leave one pane's timing beside another's name.
@@ -5821,9 +5824,13 @@ impl Gui {
         match overlay {
             Overlay::Palette { query, .. } => self.palette_entries(query).len(),
             Overlay::Attention { .. } => self.attention_entries().len(),
-            Overlay::Settings { recording, .. } => {
-                settings::rows(&self.config, *recording, self.hooks_notice.as_deref()).len()
-            }
+            Overlay::Settings { recording, .. } => settings::rows(
+                &self.config,
+                *recording,
+                self.hooks_notice.as_deref(),
+                self.skills_notice.as_deref(),
+            )
+            .len(),
             Overlay::Confirm { text } => confirm_lines(text).len(),
             Overlay::Rename { .. } => 0,
             Overlay::Search { hits, .. } => hits.len(),
@@ -6133,7 +6140,12 @@ impl Gui {
         selected: &mut usize,
         recording: &mut Option<config::Action>,
     ) {
-        let rows = settings::rows(&self.config, *recording, self.hooks_notice.as_deref());
+        let rows = settings::rows(
+            &self.config,
+            *recording,
+            self.hooks_notice.as_deref(),
+            self.skills_notice.as_deref(),
+        );
         let len = rows.len();
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
@@ -6199,6 +6211,24 @@ impl Gui {
 
     /// Run the CLI shipped beside the window to refresh the agent hooks.
     fn reinstall_hooks(&mut self) {
+        self.hooks_notice = Some(self.run_berth(&["hooks", "install", "all"]));
+        log::line(&format!(
+            "hooks: {}",
+            self.hooks_notice.as_deref().unwrap_or("")
+        ));
+    }
+
+    /// Teach every harness how to drive Berth, beside the lifecycle hooks.
+    fn reinstall_skills(&mut self) {
+        self.skills_notice = Some(self.run_berth(&["skills", "install", "all"]));
+        log::line(&format!(
+            "skills: {}",
+            self.skills_notice.as_deref().unwrap_or("")
+        ));
+    }
+
+    /// The CLI lives beside the window; `berth` on PATH is the fallback.
+    fn run_berth(&self, args: &[&str]) -> String {
         let sibling = std::env::current_exe()
             .ok()
             .and_then(|exe| {
@@ -6207,19 +6237,11 @@ impl Gui {
             })
             .filter(|path| path.is_file());
         let program = sibling.unwrap_or_else(|| "berth".into());
-        let result = std::process::Command::new(&program)
-            .args(["hooks", "install", "all"])
-            .output();
-        self.hooks_notice = Some(match result {
+        match std::process::Command::new(&program).args(args).output() {
             Ok(output) if output.status.success() => "installed".to_string(),
             Ok(output) => format!("failed: {}", String::from_utf8_lossy(&output.stderr).trim()),
             Err(error) => format!("failed: {error}"),
-        });
-        log::line(&format!(
-            "hooks: {} ({})",
-            self.hooks_notice.as_deref().unwrap_or(""),
-            program.display()
-        ));
+        }
     }
 
     /// Zoom chords step the point size and keep the choice, like the settings
@@ -7318,14 +7340,19 @@ impl Gui {
             } => Some(PanelContent {
                 title: "Settings".to_string(),
                 query: None,
-                rows: settings::rows(&self.config, *recording, self.hooks_notice.as_deref())
-                    .into_iter()
-                    .map(|row| panel::PanelRow {
-                        label: row.label,
-                        detail: row.value,
-                        color: None,
-                    })
-                    .collect(),
+                rows: settings::rows(
+                    &self.config,
+                    *recording,
+                    self.hooks_notice.as_deref(),
+                    self.skills_notice.as_deref(),
+                )
+                .into_iter()
+                .map(|row| panel::PanelRow {
+                    label: row.label,
+                    detail: row.value,
+                    color: None,
+                })
+                .collect(),
                 selected: *selected,
                 hint: "↑↓ move · ←→ adjust · enter toggle or record · esc close".to_string(),
             }),
@@ -7451,7 +7478,12 @@ impl Gui {
                 selected,
                 recording,
             }) => {
-                let rows = settings::rows(&self.config, recording, self.hooks_notice.as_deref());
+                let rows = settings::rows(
+                    &self.config,
+                    recording,
+                    self.hooks_notice.as_deref(),
+                    self.skills_notice.as_deref(),
+                );
                 let mut next = Overlay::Settings {
                     selected,
                     recording,
@@ -7464,6 +7496,7 @@ impl Gui {
                             }
                         }
                         settings::Field::ReinstallHooks => self.reinstall_hooks(),
+                        settings::Field::ReinstallSkills => self.reinstall_skills(),
                         settings::Field::WallpaperChoose => self.pick_wallpaper(),
                         field => {
                             let change = settings::toggle(&mut self.config, field);

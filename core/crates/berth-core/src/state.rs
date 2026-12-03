@@ -293,7 +293,7 @@ impl AppState {
             window_id: Some(window_id),
             zoomed_pane: None,
         };
-        let surface = self.spawn_into(&ws, &pane_id, cwd, argv, env, ops)?;
+        let surface = self.spawn_into(&ws, &pane_id, cwd, argv, env, ops, true)?;
         ws.active_surface = Some(surface.id.clone());
         if let Some(label) = label.map(str::trim).filter(|label| !label.is_empty())
             && let Some(surface) = self.surface_mut(&surface.id)
@@ -385,7 +385,7 @@ impl AppState {
             let saved = &saved_leaves[index];
             let cwd = layout.cwd.get(saved).map(String::as_str);
             let argv = layout.argv.get(saved).cloned().unwrap_or_default();
-            let result = self.spawn_into(&ws, leaf, cwd, argv, Vec::new(), ops);
+            let result = self.spawn_into(&ws, leaf, cwd, argv, Vec::new(), ops, false);
             match result {
                 Ok(surface) => {
                     spawned.push((leaf.clone(), surface.id.clone()));
@@ -700,7 +700,7 @@ impl AppState {
             zoomed_pane: None,
         };
 
-        let surface = self.spawn_into(&ws, &pane_id, cwd, vec![], vec![], ops)?;
+        let surface = self.spawn_into(&ws, &pane_id, cwd, vec![], vec![], ops, true)?;
         ws.active_surface = Some(surface.id.clone());
 
         self.workspaces.push(ws);
@@ -769,6 +769,11 @@ impl AppState {
     }
 
     /// Spawn a terminal surface into an existing pane and register metadata.
+    /// `activate` makes the new tab the pane's visible one; an unfocused spawn
+    /// leaves the user on the tab they were reading.
+    // The spawn inputs are cohesive and already threaded through four callers;
+    // grouping them into a struct would churn every signature for one argument.
+    #[allow(clippy::too_many_arguments)]
     fn spawn_into(
         &mut self,
         ws: &Workspace,
@@ -777,6 +782,7 @@ impl AppState {
         argv: Vec<String>,
         env: Vec<(String, String)>,
         ops: &dyn SurfaceOps,
+        activate: bool,
     ) -> Result<Surface, CoreError> {
         let surface_id = ids::mint(ids::SURFACE);
         let launch_argv = argv.clone();
@@ -840,7 +846,9 @@ impl AppState {
                 active: 0,
             });
         pane.surfaces.push(surface_id.clone());
-        pane.active = pane.surfaces.len() - 1;
+        if activate {
+            pane.active = pane.surfaces.len() - 1;
+        }
         self.surfaces.insert(surface_id, surface.clone());
         if self.selected_surface.is_none() {
             self.selected_surface = Some(surface.id.clone());
@@ -866,7 +874,15 @@ impl AppState {
             .cloned()
             .ok_or_else(|| CoreError::not_found("workspace for pane"))?;
 
-        let surface = self.spawn_into(&ws, pane_id, req.cwd.as_deref(), req.argv, req.env, ops)?;
+        let surface = self.spawn_into(
+            &ws,
+            pane_id,
+            req.cwd.as_deref(),
+            req.argv,
+            req.env,
+            ops,
+            focus,
+        )?;
 
         if focus {
             ops.focus(&surface.id)?;
@@ -877,8 +893,13 @@ impl AppState {
                 names::PANE_FOCUS_CHANGED,
                 serde_json::json!({"pane_id": pane_id, "surface_id": surface.id}),
             );
-        }
-        if let Some(w) = self.workspace_mut(&ws.id) {
+            if let Some(w) = self.workspace_mut(&ws.id) {
+                w.active_surface = Some(surface.id.clone());
+            }
+        } else if let Some(w) = self.workspace_mut(&ws.id)
+            && w.active_surface.is_none()
+        {
+            // A workspace with no tab showing has nothing to preserve.
             w.active_surface = Some(surface.id.clone());
         }
         Ok(surface)
@@ -993,6 +1014,7 @@ impl AppState {
             req.argv,
             req.env,
             ops,
+            focus,
         )?;
 
         let new_pane = self
@@ -1010,8 +1032,12 @@ impl AppState {
                 names::PANE_FOCUS_CHANGED,
                 serde_json::json!({"pane_id": new_pane_id, "surface_id": new_surface.id}),
             );
-        }
-        if let Some(w) = self.workspace_mut(&ws.id) {
+            if let Some(w) = self.workspace_mut(&ws.id) {
+                w.active_surface = Some(new_surface.id.clone());
+            }
+        } else if let Some(w) = self.workspace_mut(&ws.id)
+            && w.active_surface.is_none()
+        {
             w.active_surface = Some(new_surface.id.clone());
         }
         let snapshot = self.workspace(&ws.id).cloned();

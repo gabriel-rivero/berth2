@@ -10,6 +10,8 @@ use std::process::ExitCode;
 use berth_transport::LocalStream;
 use serde_json::{Value, json};
 
+mod skills;
+
 fn socket_path() -> PathBuf {
     // BERTH_SOCKET_PATH is honoured by the core path helper.
     berth_core::paths::socket_path()
@@ -630,7 +632,7 @@ fn hook_command(berth: &str) -> String {
     }
 }
 
-fn write_atomic(path: &std::path::Path, contents: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &std::path::Path, contents: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -820,6 +822,26 @@ fn hooks_install(target: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn skills_install(target: &str) -> Result<(), String> {
+    for (name, path) in skills::install(target, &home_dir()?)? {
+        println!("{name}: {}", path.display());
+    }
+    Ok(())
+}
+
+fn skills_print(target: &str) -> Result<(), String> {
+    for (index, (name, doc)) in skills::print(target)?.into_iter().enumerate() {
+        if index > 0 {
+            println!();
+        }
+        if target == "all" {
+            println!("# {name}");
+        }
+        println!("{doc}");
+    }
+    Ok(())
+}
+
 fn hooks_print(target: &str) -> Result<(), String> {
     let berth = std::env::current_exe()
         .map_err(|e| e.to_string())?
@@ -865,6 +887,7 @@ const USAGE: &str = "\
 berth — control a running Berth instance
 
 usage:
+  berth help                    this text
   berth ping
   berth ls [--json]             workspaces, surfaces and agents
   berth window list [--json]
@@ -886,7 +909,7 @@ usage:
   berth layout save NAME        save the selected workspace's tree
   berth layout open NAME        open a saved layout as a workspace
   berth close-workspace [WORKSPACE_ID]
-  berth new-tab [--pane PANE_ID] [--cwd DIR] [--profile P]
+  berth new-tab [--pane PANE_ID] [--cwd DIR] [--profile P]   # beside the caller by default
   berth split SURFACE_ID [--direction right|left|up|down]
   berth rename-workspace WORKSPACE_ID NAME
   berth select-workspace WORKSPACE_ID
@@ -912,10 +935,13 @@ usage:
   berth mute [PROVIDER...]       # silence OS notifications; empty clears
   berth hooks install [claude|opencode|copilot|cmd|all]
   berth hooks print [claude|opencode|copilot|cmd|all]
+  berth skills install [claude|opencode|copilot|cmd|all]  # teach the harness to drive berth
+  berth skills print [claude|opencode|copilot|cmd|all]    # without writing
   berth hook claude             read a Claude Code hook payload on stdin
   berth hook copilot <event>    read a Copilot CLI hook payload on stdin
   berth hook cmd <event>        read a Command Code hook payload on stdin
-  berth run [--name N] [--provider P] [--cwd DIR] -- <argv…>
+  berth run [--name N] [--provider P] [--cwd DIR] [--workspace W | --pane P] [--no-focus]
+                -- <argv…>       start an agent in a new tab and register it
   berth events [--types a,b] [--since SEQ]
   berth snapshot                session JSON on stdout
   berth active                  active surface id of the selected workspace
@@ -943,6 +969,16 @@ fn run() -> Result<(), String> {
             "install" => hooks_install(target),
             "print" => hooks_print(target),
             other => Err(format!("hooks: unknown subcommand {other}")),
+        };
+    }
+
+    if cmd == "skills" {
+        let sub = rest.first().map(String::as_str).unwrap_or("print");
+        let target = rest.get(1).map(String::as_str).unwrap_or("all");
+        return match sub {
+            "install" => skills_install(target),
+            "print" => skills_print(target),
+            other => Err(format!("skills: unknown subcommand {other}")),
         };
     }
 
@@ -1104,6 +1140,27 @@ fn run() -> Result<(), String> {
             }
             if let Some(cwd) = arg_after(rest, "--cwd") {
                 params["cwd"] = json!(cwd);
+            }
+            // Without this, `surface.create` uses the selected workspace and the
+            // app's own cwd, not the caller's.
+            if (params.get("pane_id").is_none() || params.get("cwd").is_none())
+                && let Ok(surface) = std::env::var("BERTH_SURFACE_ID")
+                && !surface.is_empty()
+                && let Ok(listed) = c.call("surface.list", json!({}))
+                && let Some(caller) = listed["surfaces"]
+                    .as_array()
+                    .and_then(|all| all.iter().find(|s| s["id"].as_str() == Some(&surface)))
+            {
+                if params.get("pane_id").is_none()
+                    && let Some(pane) = caller["pane_id"].as_str()
+                {
+                    params["pane_id"] = json!(pane);
+                }
+                if params.get("cwd").is_none()
+                    && let Some(cwd) = caller["cwd"].as_str().filter(|cwd| !cwd.is_empty())
+                {
+                    params["cwd"] = json!(cwd);
+                }
             }
             if let Some(profile) = arg_after(rest, "--profile") {
                 let mut launch = json!({"name": profile, "kind": "tab"});
@@ -1543,20 +1600,41 @@ fn run() -> Result<(), String> {
                 c.call("workspace.create", json!({"name": "agents"}))?;
             }
 
+            // Without a target, `surface.create` lands in the selected
+            // workspace's pane rather than the caller's.
+            let pane_id = match (arg_after(flags, "--workspace"), arg_after(flags, "--pane")) {
+                (Some(_), Some(_)) => {
+                    return Err("run: --workspace and --pane are mutually exclusive".into());
+                }
+                (_, Some(pane)) => Some(pane),
+                (Some(workspace), None) => {
+                    let found = c.call("surface.list", json!({"workspace_id": workspace}))?;
+                    let pane = found["surfaces"]
+                        .as_array()
+                        .and_then(|s| s.first())
+                        .and_then(|s| s["pane_id"].as_str())
+                        .ok_or_else(|| format!("run: workspace {workspace} has no pane"))?;
+                    Some(pane.to_string())
+                }
+                (None, None) => None,
+            };
+            let focus = !flags.iter().any(|a| a == "--no-focus");
+
             let id = agent_id();
             let mut env = vec![vec!["BERTH_AGENT_ID".to_string(), id.clone()]];
             if let Ok(path) = std::env::var("PATH") {
                 env.push(vec!["PATH".to_string(), path]);
             }
-            let created = c.call(
-                "surface.create",
-                json!({
-                    "argv": argv,
-                    "cwd": cwd.clone(),
-                    "env": env,
-                    "focus": true,
-                }),
-            )?;
+            let mut request = json!({
+                "argv": argv,
+                "cwd": cwd.clone(),
+                "env": env,
+                "focus": focus,
+            });
+            if let Some(pane) = pane_id {
+                request["pane_id"] = json!(pane);
+            }
+            let created = c.call("surface.create", request)?;
             let surface_id = created["surface_id"]
                 .as_str()
                 .ok_or("surface.create returned no surface id")?;

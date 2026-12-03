@@ -3015,6 +3015,119 @@ mod tests {
         assert!(crate::ids::looks_valid(id));
     }
 
+    /// An unfocused spawn is a background tab: it must not move the tab the
+    /// user is reading, in the pane or the workspace.
+    fn active_tab(st: &mut AppState, workspace_id: &str) -> String {
+        call(st, "workspace.list", json!({}))["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["id"].as_str() == Some(workspace_id))
+            .and_then(|w| w["active_surface"].as_str())
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn given_an_unfocused_create_then_the_visible_tab_stays() {
+        let mut st = AppState::default();
+        let ws = call(&mut st, "workspace.create", json!({"name":"main"}));
+        let wsid = ws["workspace"]["id"].as_str().unwrap().to_string();
+        let first = first_surface(&mut st);
+        let pane = pane_of(&st, &first);
+
+        call(
+            &mut st,
+            "surface.create",
+            json!({"pane_id": pane, "focus": false}),
+        );
+
+        assert_eq!(active_tab(&mut st, &wsid), first);
+        let panes = call(&mut st, "pane.list", json!({}));
+        let listed = panes["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"].as_str() == Some(pane.as_str()))
+            .unwrap();
+        assert_eq!(
+            listed["surfaces"][listed["active"].as_u64().unwrap() as usize],
+            json!(first)
+        );
+    }
+
+    #[test]
+    fn given_an_unfocused_split_then_the_visible_tab_stays() {
+        let mut st = AppState::default();
+        let ws = call(&mut st, "workspace.create", json!({"name":"main"}));
+        let wsid = ws["workspace"]["id"].as_str().unwrap().to_string();
+        let first = first_surface(&mut st);
+
+        call(
+            &mut st,
+            "surface.split",
+            json!({"surface_id": first, "direction": "right", "focus": false}),
+        );
+
+        assert_eq!(active_tab(&mut st, &wsid), first);
+    }
+
+    #[test]
+    fn given_an_unfocused_duplicate_then_the_visible_tab_stays() {
+        let mut st = AppState::default();
+        let ws = call(&mut st, "workspace.create", json!({"name":"main"}));
+        let wsid = ws["workspace"]["id"].as_str().unwrap().to_string();
+        let first = first_surface(&mut st);
+
+        // `surface.duplicate` defaults focus to false.
+        call(&mut st, "surface.duplicate", json!({"surface_id": first}));
+
+        assert_eq!(active_tab(&mut st, &wsid), first);
+    }
+
+    #[test]
+    fn given_a_workspace_with_no_visible_tab_then_an_unfocused_spawn_fills_it() {
+        // Nothing to preserve is not the same as "do not touch": a workspace
+        // must not be left with no tab showing.
+        let mut st = AppState::default();
+        let ws = call(&mut st, "workspace.create", json!({"name":"main"}));
+        let wsid = ws["workspace"]["id"].as_str().unwrap().to_string();
+        let first = first_surface(&mut st);
+        let pane = pane_of(&st, &first);
+        if let Some(workspace) = st.workspace_mut(&wsid) {
+            workspace.active_surface = None;
+        }
+
+        let created = call(
+            &mut st,
+            "surface.create",
+            json!({"pane_id": pane, "focus": false}),
+        );
+
+        assert_eq!(
+            active_tab(&mut st, &wsid),
+            created["surface_id"].as_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn given_a_focused_create_then_the_new_tab_is_visible() {
+        let mut st = AppState::default();
+        let ws = call(&mut st, "workspace.create", json!({"name":"main"}));
+        let wsid = ws["workspace"]["id"].as_str().unwrap().to_string();
+        let first = first_surface(&mut st);
+        let pane = pane_of(&st, &first);
+
+        let created = call(
+            &mut st,
+            "surface.create",
+            json!({"pane_id": pane, "focus": true}),
+        );
+        let second = created["surface_id"].as_str().unwrap();
+
+        assert_eq!(active_tab(&mut st, &wsid), second);
+    }
+
     #[test]
     fn directional_splits_insert_on_the_requested_side() {
         let mut st = AppState::default();

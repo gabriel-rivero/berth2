@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **Harnesses learn what Berth can do.** `berth skills install` writes a
+  `berth-terminal-control` skill into Claude Code, opencode, Copilot and Command
+  Code at user scope, so an agent in a pane can find the CLI that creates panes,
+  hands work to a sibling tab and reads a surface back. `berth skills print`
+  shows the document without writing, and the Settings panel gains a "Reinstall
+  agent skills" row beside the hooks one. The skill tells an agent to prefer a
+  sibling interactive tab it can watch over a sub-agent the user cannot steer.
+- **Delegating no longer takes the view.** `berth run` gains `--no-focus`,
+  `--workspace W` and `--pane P`, so an agent can start a sibling in its own
+  workspace without becoming the visible tab. `berth new-tab` opened from inside
+  a pane now targets that pane and that directory.
+
+### Fixes
+
+- An unfocused spawn stays unfocused. `surface.create`, `surface.split` and
+  `surface.duplicate` with `focus: false` no longer switch the pane's visible tab
+  or the workspace's active surface; only a focused spawn does.
+
 ## 0.23.2 — 2026-12-02
 
 ### Features

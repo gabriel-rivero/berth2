@@ -238,6 +238,29 @@ If hooks do not fire, check `~/.claude/settings.json` and run the generated
 command by hand with a sample payload:
 `echo '{"hook_event_name":"Stop"}' | ./core/target/release/berth hook claude`.
 
+## M4 skills checkpoint
+
+```sh
+./core/target/release/berth skills print all      # inspect before writing
+./core/target/release/berth skills install all    # four harnesses
+```
+
+Check:
+
+- [ ] Four files exist: `~/.claude/skills/berth-terminal-control/SKILL.md`,
+      `~/.config/opencode/skills/...`, `~/.copilot/skills/...` and
+      `~/.commandcode/skills/...`.
+- [ ] `berth skills install all` twice leaves the same four files, unchanged.
+- [ ] `~/.agents/skills` is untouched: the dotfiles allowlist still owns it.
+- [ ] Start a new harness session in a pane and ask it what it can do with Berth;
+      it should name the `berth-terminal-control` skill.
+- [ ] A session that was already running does not see it until
+      `berth restart <surface>`.
+- [ ] In a pane, `berth run --name probe --no-focus --workspace
+      "$BERTH_WORKSPACE_ID" -- claude` opens a tab in this workspace and the
+      selected tab does not change.
+- [ ] `berth new-tab` from a pane opens beside that pane, in that directory.
+
 ## Packaging Linux
 
 Every release archive contains both `berth-gui` and the `berth` CLI; the CLI is
