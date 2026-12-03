@@ -6211,24 +6211,20 @@ impl Gui {
 
     /// Run the CLI shipped beside the window to refresh the agent hooks.
     fn reinstall_hooks(&mut self) {
-        self.hooks_notice = Some(self.run_berth(&["hooks", "install", "all"]));
-        log::line(&format!(
-            "hooks: {}",
-            self.hooks_notice.as_deref().unwrap_or("")
-        ));
+        let (notice, program) = self.run_berth(&["hooks", "install", "all"]);
+        log::line(&format!("hooks: {notice} ({})", program.display()));
+        self.hooks_notice = Some(notice);
     }
 
     /// Teach every harness how to drive Berth, beside the lifecycle hooks.
     fn reinstall_skills(&mut self) {
-        self.skills_notice = Some(self.run_berth(&["skills", "install", "all"]));
-        log::line(&format!(
-            "skills: {}",
-            self.skills_notice.as_deref().unwrap_or("")
-        ));
+        let (notice, program) = self.run_berth(&["skills", "install", "all"]);
+        log::line(&format!("skills: {notice} ({})", program.display()));
+        self.skills_notice = Some(notice);
     }
 
     /// The CLI lives beside the window; `berth` on PATH is the fallback.
-    fn run_berth(&self, args: &[&str]) -> String {
+    fn run_berth(&self, args: &[&str]) -> (String, PathBuf) {
         let sibling = std::env::current_exe()
             .ok()
             .and_then(|exe| {
@@ -6237,11 +6233,12 @@ impl Gui {
             })
             .filter(|path| path.is_file());
         let program = sibling.unwrap_or_else(|| "berth".into());
-        match std::process::Command::new(&program).args(args).output() {
+        let notice = match std::process::Command::new(&program).args(args).output() {
             Ok(output) if output.status.success() => "installed".to_string(),
             Ok(output) => format!("failed: {}", String::from_utf8_lossy(&output.stderr).trim()),
             Err(error) => format!("failed: {error}"),
-        }
+        };
+        (notice, program)
     }
 
     /// Zoom chords step the point size and keep the choice, like the settings

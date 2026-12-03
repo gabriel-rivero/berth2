@@ -324,7 +324,7 @@ not an oversight.
 | Menus, status bar, divider cursor, right-click menus, RTL chrome | 0.16 |
 | Window geometry, single-instance handoff, sidebar filter and pickers, per-agent rows | 0.16 |
 | Agent inbox, cost meter, provider coverage and detection, mute row | 0.18 |
-| Harness skills/plugins (installed instructions for windows, panes, broadcast, run) | 0.18 |
+| Harness skills for the remaining providers | 0.18 |
 | Notification filters, sound | 0.18 |
 | Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18 |
 | Accessibility beyond the pane, high contrast | 0.18 |
