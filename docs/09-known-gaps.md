@@ -168,6 +168,17 @@ app itself has the gaps listed in
   not match the Windows `cmd.exe` shell. `berth hooks install cmd` writes
   `~/.commandcode/settings.json`, and its `SessionStart` hook carries the session
   id immediately.
+- **A harness restores only after its hooks are installed.** The session id
+  that makes a resume possible arrives from a hook, so an agent that ran without
+  one saves no id and comes back as a bare shell on the next launch. That
+  conversation is not recovered. Install hooks before relying on restore:
+  `berth hooks install all`, or the Settings row. A settings file that a
+  dotfiles manager symlinks into place is written through the link, so the
+  install reaches the synced copy instead of replacing the link.
+- **Restore needs a saved session id, not just a provider.** An agent whose
+  hooks never fired has no resume payload. Berth cannot rebuild a command for it
+  from the provider alone without risking the wrong conversation, so that pane
+  returns as a plain shell with the agent row marked `not resumed`.
 - **Detection is process-name only.** A provider is recognised from the
   foreground process name and argv; an agent whose CLI name changed, or one
   running through a wrapper script, is not detected.

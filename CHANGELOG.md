@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **`berth run --bypass` starts a sibling with permission checks off.** A
+  delegated tab exists to finish a task without someone watching, and without the
+  flag it stalls on the first permission prompt. `--bypass` appends the
+  provider's own bypass flag from the provider table
+  (`--dangerously-skip-permissions` for Claude Code, `--yolo` for Command Code,
+  `--auto` for opencode, `--allow-all` for Copilot,
+  `--dangerously-bypass-approvals-and-sandbox` for Codex), so one command works
+  for every harness. The flag goes into the saved launch command and survives a
+  restore; a provider Berth has no flag for is refused instead of starting a
+  sibling that would stall. The `berth-terminal-control` skill now passes it in
+  its delegation example.
+
+### Fixes
+
+- **Hook install no longer breaks a symlinked settings file.** A dotfiles setup
+  that keeps `~/.commandcode/settings.json` (or any harness settings file) in a
+  synced folder and links it into place had the link replaced by a regular file
+  on every install, silently stopping the sync. Berth now writes through to the
+  link's target, so the synced copy receives the hooks.
+
 ## 0.24.1 — 2026-12-03
 
 ### Features

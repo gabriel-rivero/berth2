@@ -633,6 +633,9 @@ fn hook_command(berth: &str) -> String {
 }
 
 pub(crate) fn write_atomic(path: &std::path::Path, contents: &str) -> Result<(), String> {
+    // A rename over a symlink replaces the link, and a dotfiles manager that
+    // syncs this file would silently stop receiving writes.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -641,9 +644,9 @@ pub(crate) fn write_atomic(path: &std::path::Path, contents: &str) -> Result<(),
     // Windows' rename refuses to replace an existing file.
     #[cfg(windows)]
     if path.exists() {
-        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(&path);
     }
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 const CLAUDE_HOOK_EVENTS: &[&str] = &[
@@ -942,7 +945,7 @@ usage:
   berth hook copilot <event>    read a Copilot CLI hook payload on stdin
   berth hook cmd <event>        read a Command Code hook payload on stdin
   berth run [--name N] [--provider P] [--cwd DIR] [--workspace W | --pane P] [--no-focus]
-                -- <argv…>       start an agent in a new tab and register it
+                [--bypass] -- <argv…>   start an agent in a new tab and register it
   berth events [--types a,b] [--since SEQ]
   berth snapshot                session JSON on stdout
   berth active                  active surface id of the selected workspace
@@ -1620,6 +1623,18 @@ fn run() -> Result<(), String> {
             let provider = arg_after(flags, "--provider").unwrap_or_else(|| provider_for(&argv));
             let name = arg_after(flags, "--name")
                 .unwrap_or_else(|| program_basename(&argv[0]).to_string());
+            if flags.iter().any(|a| a == "--bypass") {
+                match berth_core::providers::by_id(&provider) {
+                    Some(p) if !p.bypass.is_empty() => {
+                        argv = berth_core::providers::with_bypass(p, &argv);
+                    }
+                    _ => {
+                        return Err(format!(
+                            "run: no permission-bypass flag is known for provider {provider}"
+                        ));
+                    }
+                }
+            }
 
             let listed = c.call("workspace.list", json!({}))?;
             if listed["workspaces"].as_array().is_none_or(|w| w.is_empty()) {
@@ -1933,5 +1948,23 @@ mod tests {
         assert!(plugin.contains("return () => controller.abort()"));
         assert!(!plugin.contains("export default BerthPlugin"));
         assert!(!plugin.contains("event: async ({ event })"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn given_a_symlinked_settings_file_when_installed_then_the_link_survives() {
+        let root = std::env::temp_dir().join(format!("berth-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        let target = root.join("real/settings.json");
+        std::fs::write(&target, "{}").unwrap();
+        let link = root.join("settings.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        write_atomic(&link, "{\"hooks\":{}}").unwrap();
+
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "{\"hooks\":{}}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

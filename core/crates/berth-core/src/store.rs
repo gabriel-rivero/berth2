@@ -1086,6 +1086,35 @@ mod tests {
     }
 
     #[test]
+    fn given_a_command_code_session_ref_when_restored_then_it_resumes_by_id() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("agents"), Some("/work/project"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("command-code"),
+                Some("worker"),
+                None,
+                json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.set_agent_session_ref(&agent.id, "sess-cmd-1", &NullOps)
+            .unwrap();
+
+        let ops = RecordingOps::default();
+        restore(&mut AppState::default(), st.snapshot(), &ops).unwrap();
+        let spawns = ops.spawns.lock().unwrap();
+        assert_eq!(
+            spawns[0].argv,
+            vec!["command-code", "--resume", "sess-cmd-1"]
+        );
+        assert_eq!(spawns[0].cwd.as_deref(), Some("/work/project"));
+    }
+
+    #[test]
     fn a_session_ref_alone_is_enough_to_resume_after_restore() {
         let mut st = AppState::default();
         st.create_workspace(Some("agents"), Some("/work/project"), None, &NullOps)

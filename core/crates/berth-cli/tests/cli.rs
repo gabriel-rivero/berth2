@@ -225,6 +225,71 @@ fn given_a_selected_workspace_when_run_targets_another_then_it_does_not_steal_th
 }
 
 #[test]
+fn given_run_with_bypass_then_the_agent_launches_with_the_provider_flag() {
+    let path = endpoint("bypass");
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    // The pinned provider keeps this test independent of what is installed.
+    let child = berth(
+        server.path(),
+        &["run", "--provider", "claude-code", "--bypass", "--", "true"],
+    );
+    assert!(child.status.success(), "{child:?}");
+    let surface_id = String::from_utf8_lossy(&child.stdout).trim().to_string();
+
+    let listed = json_of(&berth(server.path(), &["ls", "--json"]));
+    let agent = listed["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["surface_id"].as_str() == Some(&surface_id))
+        .expect("the registered agent");
+    let argv = agent["resume"]["argv"].as_array().expect("saved argv");
+    assert_eq!(
+        argv.last().map(|v| v.as_str().unwrap_or_default()),
+        Some("--dangerously-skip-permissions"),
+        "the bypass flag must be part of the saved launch command: {argv:?}"
+    );
+    assert!(
+        argv[0].as_str().is_some_and(|p| p.ends_with("true")),
+        "the resolved program stays first: {argv:?}"
+    );
+
+    server.stop();
+}
+
+#[test]
+fn given_run_with_bypass_for_an_unknown_provider_then_it_is_refused() {
+    let path = endpoint("bypass-unknown");
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    let child = berth(
+        server.path(),
+        &["run", "--provider", "custom", "--bypass", "--", "true"],
+    );
+    assert!(!child.status.success(), "{child:?}");
+    assert!(
+        String::from_utf8_lossy(&child.stderr).contains("no permission-bypass flag"),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+
+    server.stop();
+}
+
+#[test]
 fn given_a_thinking_agent_when_working_runs_then_it_counts_as_busy() {
     let path = endpoint("working");
     let mut server = Server::new(

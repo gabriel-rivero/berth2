@@ -10,6 +10,9 @@ pub struct Provider {
     pub aliases: &'static [&'static str],
     /// Resume command; `{ref}` is replaced by the session reference.
     pub resume: &'static [&'static str],
+    /// Flags that start this CLI with permission checks off, appended by
+    /// `berth run --bypass`.
+    pub bypass: &'static [&'static str],
     /// Whether this provider can be resumed by argument alone.
     pub resumable: bool,
 }
@@ -20,6 +23,7 @@ pub const PROVIDERS: &[Provider] = &[
         display: "Claude Code",
         aliases: &["claude", "claude-code"],
         resume: &["claude", "--resume", "{ref}"],
+        bypass: &["--dangerously-skip-permissions"],
         resumable: true,
     },
     Provider {
@@ -27,6 +31,7 @@ pub const PROVIDERS: &[Provider] = &[
         display: "Codex",
         aliases: &["codex", "codex-cli"],
         resume: &["codex", "resume", "{ref}"],
+        bypass: &["--dangerously-bypass-approvals-and-sandbox"],
         resumable: true,
     },
     Provider {
@@ -34,6 +39,7 @@ pub const PROVIDERS: &[Provider] = &[
         display: "opencode",
         aliases: &["opencode"],
         resume: &["opencode", "--session", "{ref}"],
+        bypass: &["--auto"],
         resumable: true,
     },
     Provider {
@@ -41,6 +47,7 @@ pub const PROVIDERS: &[Provider] = &[
         display: "GitHub Copilot",
         aliases: &["copilot", "copilot-cli"],
         resume: &["copilot", "--resume", "{ref}"],
+        bypass: &["--allow-all"],
         resumable: true,
     },
     Provider {
@@ -50,6 +57,7 @@ pub const PROVIDERS: &[Provider] = &[
         // built-in shell), and `command-code` everywhere.
         aliases: &["cmd", "cmdc", "command-code"],
         resume: &["command-code", "--resume", "{ref}"],
+        bypass: &["--yolo"],
         resumable: true,
     },
     Provider {
@@ -57,6 +65,7 @@ pub const PROVIDERS: &[Provider] = &[
         display: "Custom",
         aliases: &[],
         resume: &[],
+        bypass: &[],
         resumable: false,
     },
 ];
@@ -146,6 +155,23 @@ fn is_provider_program(provider: &Provider, token: &str) -> bool {
             || base == format!("{alias}.mjs")
             || base == format!("{alias}.cjs")
     })
+}
+
+/// Add the provider's permission-bypass flags to a launch command. A provider
+/// with no bypass keeps its command verbatim, never silently altered.
+pub fn with_bypass(provider: &Provider, argv: &[String]) -> Vec<String> {
+    let mut out = argv.to_vec();
+    if out.is_empty() || provider.bypass.is_empty() {
+        return out;
+    }
+    // A command that already names the flag keeps the user's spelling.
+    let already = out
+        .iter()
+        .any(|arg| provider.bypass.iter().any(|flag| flag == arg));
+    if !already {
+        out.extend(provider.bypass.iter().map(|flag| flag.to_string()));
+    }
+    out
 }
 
 /// Build the resume argv for a provider, preserving extra flags.
@@ -304,5 +330,42 @@ mod tests {
         assert_eq!(resume_argv(p, None, &[]), vec!["opencode", "--session"]);
         let c = by_id("custom").unwrap();
         assert!(resume_argv(c, None, &[]).is_empty());
+    }
+
+    #[test]
+    fn given_every_resumable_provider_then_it_has_a_bypass_flag() {
+        for provider in PROVIDERS.iter().filter(|p| p.resumable) {
+            assert!(
+                !provider.bypass.is_empty(),
+                "{} has no bypass flag",
+                provider.id
+            );
+        }
+    }
+
+    #[test]
+    fn given_a_launch_then_bypass_appends_the_provider_flags() {
+        let claude = by_id("claude-code").unwrap();
+        assert_eq!(
+            with_bypass(claude, &argv(&["claude"])),
+            argv(&["claude", "--dangerously-skip-permissions"])
+        );
+        let cmd = by_id("command-code").unwrap();
+        assert_eq!(with_bypass(cmd, &argv(&["cmd"])), argv(&["cmd", "--yolo"]));
+    }
+
+    #[test]
+    fn given_bypass_already_spelled_out_then_it_is_not_duplicated() {
+        let claude = by_id("claude-code").unwrap();
+        let saved = argv(&["claude", "--dangerously-skip-permissions"]);
+        assert_eq!(with_bypass(claude, &saved), saved);
+    }
+
+    #[test]
+    fn given_no_command_or_no_bypass_then_bypass_leaves_it_alone() {
+        let claude = by_id("claude-code").unwrap();
+        assert!(with_bypass(claude, &[]).is_empty());
+        let custom = by_id("custom").unwrap();
+        assert_eq!(with_bypass(custom, &argv(&["/bin/sh"])), argv(&["/bin/sh"]));
     }
 }

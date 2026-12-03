@@ -544,7 +544,7 @@ An agent in a pane can hand work to another agent in a tab the user can watch,
 rather than a sub-agent they cannot steer:
 
 ```sh
-berth run --name review --no-focus --workspace "$BERTH_WORKSPACE_ID" -- claude
+berth run --name review --no-focus --bypass --workspace "$BERTH_WORKSPACE_ID" -- claude
 berth send <surface> "Review src/auth.rs"
 berth send-key <surface> enter
 ```
@@ -554,6 +554,17 @@ the caller's workspace instead of the selected one. Without them the agent lands
 in the selected workspace and becomes the visible tab, which is the wrong
 behaviour for background work. `berth new-tab` from inside a pane likewise
 targets that pane and directory.
+
+`--bypass` starts the sibling with permission checks off, which is what makes a
+background sibling actually finish: without it the first prompt blocks on a
+permission question nobody is watching. The flag is the provider's own, taken
+from the provider table, so the same line works for every harness:
+`--dangerously-skip-permissions` for Claude Code, `--yolo` for Command Code,
+`--auto` for opencode, `--allow-all` for Copilot, and
+`--dangerously-bypass-approvals-and-sandbox` for Codex. It is appended to the
+saved launch command, so the child keeps bypassing after Berth restarts, and it
+is refused for a provider Berth has no bypass flag for rather than starting a
+sibling that will stall.
 
 Command Code's CLI is `cmd` on Unix, `cmdc` on Windows and `command-code`
 everywhere; the short `cmd` alias never matches the Windows `cmd.exe` shell.

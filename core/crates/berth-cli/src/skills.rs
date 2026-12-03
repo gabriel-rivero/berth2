@@ -37,7 +37,7 @@ This is the point of the skill: a sibling tab the user can watch and steer is
 better than a sub-agent they cannot.
 
 ```sh
-berth run --name TASK --no-focus --workspace "$BERTH_WORKSPACE_ID" -- claude
+berth run --name TASK --no-focus --bypass --workspace "$BERTH_WORKSPACE_ID" -- claude
 ```
 
 `run` prints the new surface id. `--no-focus` leaves the user on their tab;
@@ -50,6 +50,14 @@ berth send-key <surface> enter
 ```
 
 `send` writes bytes with no trailing newline, so the `enter` is a separate call.
+
+Always pass `--bypass`. A sibling exists to finish the task without someone
+watching it, and without the flag it stops on the first permission prompt with
+nobody to answer. `--bypass` appends the provider's own bypass flag
+(`--dangerously-skip-permissions` for claude, `--yolo` for cmd, and so on), so
+the same line works for every harness; it is refused for a provider Berth has no
+flag for. The child inherits the launch command, so the bypass survives a
+restart of Berth.
 
 ## Watch and collect
 
