@@ -141,6 +141,7 @@ pub mod names {
     pub const AGENT_STATE_CHANGED: &str = "agent.state_changed";
     pub const AGENT_ATTENTION_CHANGED: &str = "agent.attention_changed";
     pub const AGENT_PROGRESS: &str = "agent.progress";
+    pub const AGENT_REPORT: &str = "agent.report";
     pub const NOTIFICATION_CREATED: &str = "notification.created";
     pub const NOTIFICATION_ACKED: &str = "notification.acked";
 
@@ -175,6 +176,7 @@ pub mod names {
         AGENT_STATE_CHANGED,
         AGENT_ATTENTION_CHANGED,
         AGENT_PROGRESS,
+        AGENT_REPORT,
         NOTIFICATION_CREATED,
         NOTIFICATION_ACKED,
     ];

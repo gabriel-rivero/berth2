@@ -461,6 +461,10 @@ pub struct AgentSurface {
     pub resume: Option<Resume>,
     #[serde(default)]
     pub meta: serde_json::Value,
+    /// The agent that started this one, when a terminal launched it. Used to
+    /// route a child's report back into the parent's pane.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 /// How many harnesses are busy, and how many need the user.
@@ -553,6 +557,7 @@ mod tests {
             cost_usd: 0.0,
             resume: None,
             meta: serde_json::Value::Null,
+            parent: None,
         }
     }
 

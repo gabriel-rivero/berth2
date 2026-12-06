@@ -871,7 +871,7 @@ fn handle(
             state
                 .surface(&p.surface_id)
                 .ok_or_else(|| CoreError::not_found(format!("no surface {}", p.surface_id)))?;
-            ops.send_text(&p.surface_id, &p.text)?;
+            ops.send_text_held(&p.surface_id, &p.text, p.hold_ms)?;
             Ok(json!({}))
         }
         "surface.send_key" => {
@@ -925,6 +925,7 @@ fn handle(
                     name: p.name.as_deref(),
                     resume: p.resume,
                     meta: p.meta.unwrap_or(Value::Null),
+                    parent: p.parent.as_deref(),
                 },
                 ops,
             )?;
@@ -954,6 +955,11 @@ fn handle(
             let agent = state.ack_agent_attention(&p.agent_id)?;
             Ok(json!({"agent": agent}))
         }
+        "agent.report" => {
+            let p: AgentReport = params(raw)?;
+            let agent = state.report_to_parent(&p.agent_id, &p.message, ops)?;
+            Ok(json!({"agent": agent}))
+        }
         "agent.get" => {
             let p: AgentIdParam = params(raw)?;
             let agent = state
@@ -973,6 +979,11 @@ fn handle(
                         .is_none_or(|w| a.workspace_id == w)
                 })
                 .filter(|a| p.state.map(|s| a.state == s).unwrap_or(true))
+                .filter(|a| {
+                    p.parent
+                        .as_deref()
+                        .is_none_or(|parent| a.parent.as_deref() == Some(parent))
+                })
                 .collect();
             Ok(json!({"agents": agents}))
         }
@@ -1712,6 +1723,10 @@ struct SurfaceDuplicate {
 struct SendText {
     surface_id: String,
     text: String,
+    /// Hold the text while the user has a draft in this surface, up to this
+    /// many milliseconds. Zero sends at once.
+    #[serde(default)]
+    hold_ms: u64,
 }
 #[derive(Debug, Deserialize)]
 struct SendKey {
@@ -1751,6 +1766,9 @@ struct AgentRegister {
     resume: Option<Resume>,
     #[serde(default)]
     meta: Option<Value>,
+    /// The agent that started this one, if any.
+    #[serde(default)]
+    parent: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 struct AgentUpdate {
@@ -1773,6 +1791,11 @@ struct AgentIdParam {
     agent_id: String,
 }
 #[derive(Debug, Deserialize)]
+struct AgentReport {
+    agent_id: String,
+    message: String,
+}
+#[derive(Debug, Deserialize)]
 struct AgentMute {
     #[serde(default)]
     providers: Vec<String>,
@@ -1793,6 +1816,9 @@ struct AgentList {
     workspace_id: Option<String>,
     #[serde(default)]
     state: Option<AgentState>,
+    /// Only agents started by this agent.
+    #[serde(default)]
+    parent: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 struct NotifCreate {
@@ -1887,6 +1913,7 @@ pub const METHODS: &[&str] = &[
     "agent.list",
     "agent.clear",
     "agent.ack",
+    "agent.report",
     "agent.mute",
     "agent.usage",
     "agent.resume",
@@ -3280,5 +3307,182 @@ mod tests {
         assert!(again.ok);
         assert!(again.result.unwrap()["agent"].is_null());
         assert_eq!(st.agents.len(), 1);
+    }
+
+    /// Records what a report types into the parent, and where.
+    struct ReportOps {
+        sent: std::sync::Mutex<Vec<(String, String)>>,
+    }
+
+    impl ReportOps {
+        fn new() -> Self {
+            Self {
+                sent: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+        fn taken(&self) -> Vec<(String, String)> {
+            self.sent.lock().unwrap().clone()
+        }
+    }
+
+    impl SurfaceOps for ReportOps {
+        fn spawn(&self, _req: SpawnRequest) -> Result<crate::Spawned, CoreError> {
+            Ok(crate::Spawned {
+                pid: 1,
+                tty: String::new(),
+                cols: 80,
+                rows: 24,
+            })
+        }
+        fn send_text(&self, surface_id: &str, text: &str) -> Result<(), CoreError> {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((surface_id.to_string(), text.to_string()));
+            Ok(())
+        }
+        fn send_key(&self, surface_id: &str, key: &str, _mods: &[String]) -> Result<(), CoreError> {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((surface_id.to_string(), key.to_string()));
+            Ok(())
+        }
+        fn read_text(
+            &self,
+            _surface_id: &str,
+            _scope: ReadScope,
+            _max_bytes: usize,
+        ) -> Result<crate::Readback, CoreError> {
+            Ok(crate::Readback::default())
+        }
+        fn close(&self, _surface_id: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn focus(&self, _surface_id: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn resize(&self, _: &str, _: u16, _: u16) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn pid_info(&self, _surface_id: &str) -> Result<crate::PidInfo, CoreError> {
+            Err(CoreError::not_found("no pid"))
+        }
+        fn notify_os(&self, _notification: &crate::Notification) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    fn two_agents(st: &mut AppState) -> (String, String, String, String) {
+        call(st, "workspace.create", json!({}));
+        let parent_surface = first_surface(st);
+        let parent = call(
+            st,
+            "agent.register",
+            json!({"surface_id": parent_surface, "name": "parent"}),
+        )["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let child_surface = call(
+            st,
+            "surface.create",
+            json!({"workspace_id": st.workspaces[0].id}),
+        )["surface_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let child = call(
+            st,
+            "agent.register",
+            json!({"surface_id": child_surface, "name": "child", "parent": parent}),
+        )["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        (parent, parent_surface, child, child_surface)
+    }
+
+    #[test]
+    fn given_a_parent_then_the_agent_records_it() {
+        let mut st = AppState::default();
+        let (parent, _, _, _) = two_agents(&mut st);
+        let listed = call(&mut st, "agent.list", json!({"parent": parent}));
+        let children = listed["agents"].as_array().unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0]["parent"], parent);
+    }
+
+    #[test]
+    fn given_an_unknown_parent_then_registration_is_refused() {
+        let mut st = AppState::default();
+        call(&mut st, "workspace.create", json!({}));
+        let sid = first_surface(&mut st);
+        let r = dispatch(
+            &mut st,
+            &NullOps,
+            &req(
+                "agent.register",
+                json!({"surface_id": sid, "parent": "agt_missing"}),
+            ),
+        );
+        assert!(!r.ok);
+        assert_eq!(r.error.unwrap().code, ErrorCode::BadRequest);
+    }
+
+    #[test]
+    fn given_a_child_then_a_report_is_typed_into_the_parent_pane() {
+        let mut st = AppState::default();
+        let (_, parent_surface, child, _) = two_agents(&mut st);
+        let ops = ReportOps::new();
+        let r = dispatch(
+            &mut st,
+            &ops,
+            &req(
+                "agent.report",
+                json!({"agent_id": child, "message": "tests pass"}),
+            ),
+        );
+        assert!(r.ok, "{:?}", r.error);
+        let sent = ops.taken();
+        assert_eq!(sent.len(), 2, "text then enter");
+        assert_eq!(sent[0].0, parent_surface);
+        assert_eq!(sent[0].1, "[child] tests pass");
+        assert_eq!(sent[1].1, "enter");
+    }
+
+    #[test]
+    fn given_an_agent_without_a_parent_then_reporting_is_a_bad_request() {
+        let mut st = AppState::default();
+        call(&mut st, "workspace.create", json!({}));
+        let sid = first_surface(&mut st);
+        let aid = call(&mut st, "agent.register", json!({"surface_id": sid}))["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let r = dispatch(
+            &mut st,
+            &ReportOps::new(),
+            &req("agent.report", json!({"agent_id": aid, "message": "hi"})),
+        );
+        assert!(!r.ok);
+        assert_eq!(r.error.unwrap().code, ErrorCode::BadRequest);
+    }
+
+    #[test]
+    fn a_report_collapses_newlines_so_it_cannot_submit_a_draft() {
+        let mut st = AppState::default();
+        let (_, _, child, _) = two_agents(&mut st);
+        let ops = ReportOps::new();
+        dispatch(
+            &mut st,
+            &ops,
+            &req(
+                "agent.report",
+                json!({"agent_id": child, "message": "line one\nline two"}),
+            ),
+        );
+        let sent = ops.taken();
+        assert_eq!(sent[0].1, "[child] line one line two");
     }
 }

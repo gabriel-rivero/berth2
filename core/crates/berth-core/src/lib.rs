@@ -44,6 +44,13 @@ pub trait SurfaceOps: Send + Sync {
     fn spawn(&self, req: SpawnRequest) -> Result<Spawned, CoreError>;
     /// Write text to the surface as if typed.
     fn send_text(&self, surface_id: &str, text: &str) -> Result<(), CoreError>;
+    /// Write text, holding it briefly while the user has an unfinished draft in
+    /// that surface. A shell that cannot see the user's typing sends at once,
+    /// so this defaults to [`send_text`](SurfaceOps::send_text).
+    fn send_text_held(&self, surface_id: &str, text: &str, hold_ms: u64) -> Result<(), CoreError> {
+        let _ = hold_ms;
+        self.send_text(surface_id, text)
+    }
     /// Send a named key with modifiers.
     fn send_key(&self, surface_id: &str, key: &str, mods: &[String]) -> Result<(), CoreError>;
     /// Read rendered screen text (`ghostty_surface_read_text`).

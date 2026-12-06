@@ -150,7 +150,7 @@ Layouts are in memory for the session. `surface.create` also takes `label`, so a
 | `surface.move` | `{surface_id, index?, pane_id?, window_id?}` | `{}` — reorders inside its pane; a `pane_id` moves it to that pane, a `window_id` moves it to that window (tear-off) |
 | `surface.restart` | `{surface_id}` | `{surface_id}` — respawn the saved command under the same id |
 | `surface.duplicate` | `{surface_id, focus?}` | `{surface_id}` — new tab with the same cwd/argv/env |
-| `surface.send_text` | `{surface_id, text}` | `{}` |
+| `surface.send_text` | `{surface_id, text, hold_ms?}` | `{}` — `hold_ms` holds the text while the user has a draft in that surface |
 | `surface.send_key` | `{surface_id, key:"enter"\|"ctrl-c"\|"esc"\|…, mods?:[…]}` | `{}` |
 | `surface.read_text` | `{surface_id, scope:"screen"\|"scrollback", max_bytes?}` | `{text, truncated}` |
 | `surface.resize` | `{surface_id, cols, rows, pixel_width?, pixel_height?}` | `{}` |
@@ -160,13 +160,14 @@ Layouts are in memory for the session. `surface.create` also takes `label`, so a
 ### agent — the differentiator
 | method | params | result |
 | --- | --- | --- |
-| `agent.register` | `{surface_id, provider, name?, agent_id?, resume?, meta?}` | `{agent:Agent}` |
+| `agent.register` | `{surface_id, provider, name?, agent_id?, resume?, meta?, parent?}` | `{agent:Agent}` |
 | `agent.detect` | `{surface_id}` | `{agent:Agent\|null}` |
 | `agent.update` | `{agent_id, state?, detail?, progress?, clear_progress?, session_ref?, meta?}` | `{agent:Agent}` |
 | `agent.get` | `{agent_id}` | `{agent:Agent}` |
-| `agent.list` | `{workspace_id?, state?}` | `{agents:[Agent]}` |
+| `agent.list` | `{workspace_id?, state?, parent?}` | `{agents:[Agent]}` |
 | `agent.clear` | `{agent_id}` | `{}` |
 | `agent.ack` | `{agent_id}` | `{agent}` — clears derived attention and acks its notifications |
+| `agent.report` | `{agent_id, message}` | `{agent}` — types `[child] message` + Enter into the parent's pane |
 | `agent.usage` | `{agent_id, tokens_in?, tokens_out?, cost_usd?}` | `{agent}` |
 | `agent.mute` | `{providers: [...]}` | `{}` — silences OS notifications; in-app attention stays |
 | `agent.resume` | `{agent_id}` | `{surface_id}` |
@@ -199,6 +200,26 @@ provider's session id, without re-registering or losing the saved argv, and
 fills the payload when the agent had none. A shell that saved no command
 captures the live foreground argv at that moment, so launch flags such as
 `--allow-dangerously-skip-permissions` survive a restore.
+
+**Status the program reports.** A program can say what it is doing through
+**OSC 7501**, the Program Status Protocol:
+`\e]7501;state=blocked:app=my-agent\e\\`. The shell maps the state onto the
+typed machine — `working → thinking`, `blocked → waiting_input` (the program's
+"blocked" means "waiting for you", not the error-level `blocked`), `done →
+done`, `error → errored`, `idle → idle`, and an unknown word is ignored. A
+surface with no agent is registered as `custom` first, so any script or
+unrecognized CLI appears without a hook. A report that skips a transition the
+machine would reject is routed through `idle`; `transition_allowed` is never
+loosened. A surface that reports is exempt from `agent.detect` for ten seconds
+so the two sources do not argue. A report is not a heartbeat: `sweep_stale`
+still escalates an active state that goes silent, so a long task should re-emit
+`state=working`.
+
+**Program resume.** **OSC 7577** carries a resume command as
+`pid=…:time=…:argv=…:cwd=…:mac=…`. The headless shell keeps the raw body on the
+surface's meta (`agent_resume`) for the shell to verify; the mac-and-token check
+the published spec requires is not implemented, so a report is carried and never
+trusted on its own.
 
 A surface has two titles. `title` is the program's OSC 0/2 title and changes
 whenever the program does; `user_title` is set by `surface.rename` and is never
@@ -238,6 +259,7 @@ part of the next snapshot.
 | `agent.state_changed` | `{agent_id, from, to, reason}` (`reason`: `update`, `stale`, `process_exit`) |
 | `agent.attention_changed` | `{agent_id, attention, reason}` |
 | `agent.progress` | `{agent_id, progress, detail?}` |
+| `agent.report` | `{agent_id, parent_id, surface_id, message}` — a child reported into its parent's pane |
 | `workspace.created` / `workspace.closed` / `workspace.changed` | `{workspace}` |
 | `window.created` / `window.closed` / `window.changed` | `{window}` / `{window_id}` / `{window}` |
 | `window.selected` | `{window_id}` |

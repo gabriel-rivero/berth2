@@ -98,6 +98,14 @@
       "name": {
         "type": "string"
       },
+      "parent": {
+        "default": null,
+        "description": "The agent that started this one, when a terminal launched it. Used to route a child's report back into the parent's pane.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "progress": {
         "default": null,
         "format": "float",
@@ -222,6 +230,7 @@
     "agent.state_changed",
     "agent.attention_changed",
     "agent.progress",
+    "agent.report",
     "notification.created",
     "notification.acked"
   ],
@@ -286,6 +295,7 @@
     "agent.list",
     "agent.clear",
     "agent.ack",
+    "agent.report",
     "agent.mute",
     "agent.usage",
     "agent.resume",
@@ -488,6 +498,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "parent": {
+            "default": null,
+            "description": "The agent that started this one, when a terminal launched it. Used to route a child's report back into the parent's pane.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "progress": {
             "default": null,
@@ -1178,5 +1196,5 @@
     "type": "object"
   },
   "title": "Berth protocol v1",
-  "version": "0.21.1"
+  "version": "0.26.0"
 }

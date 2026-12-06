@@ -376,6 +376,7 @@ fn main() {
     let ops = Arc::new(GuiOps {
         host: Arc::clone(&host),
         proxy: proxy.clone(),
+        drafts: Arc::default(),
     });
     lock(&state).launches = config.launches.clone();
     if !args.no_restore {
@@ -467,6 +468,7 @@ fn main() {
     let mut app = Gui {
         state,
         host,
+        drafts: Arc::clone(&ops.drafts),
         ops,
         server,
         theme: config.theme(),
@@ -562,6 +564,8 @@ fn main() {
         dropped: Vec::new(),
         recent: Vec::new(),
         picking_wallpaper: false,
+        osc_surfaces: HashMap::new(),
+        held_sends: VecDeque::new(),
     };
 
     if let Err(error) = event_loop.run_app(&mut app) {
@@ -617,6 +621,13 @@ enum UserEvent {
     Notify {
         title: String,
         body: String,
+    },
+    /// A text send that arrived while the user was typing in that surface, and
+    /// will be retried once the draft settles or the deadline passes.
+    HeldSend {
+        surface_id: String,
+        text: String,
+        due: std::time::Instant,
     },
     /// A choice from the system menu bar, encoded as an item tag.
     #[cfg(any(target_os = "macos", windows))]
@@ -1159,6 +1170,34 @@ struct Gui {
     /// event loop, so a keypress can re-enter the window's handler while it is
     /// open; without this a second dialog would stack on the first.
     picking_wallpaper: bool,
+    /// When each surface last reported agent status through OSC 7501. Passive
+    /// detection stays out of the way for a while, because a program that
+    /// reports status itself should not also be guessed at.
+    osc_surfaces: HashMap<String, Instant>,
+    /// Text sends waiting for the user's draft to settle. Drained on the event
+    /// loop tick.
+    held_sends: VecDeque<HeldSend>,
+    /// When the user last typed into each surface. Shared with `GuiOps`, which
+    /// stamps the same map when a held send is requested.
+    drafts: Arc<Mutex<HashMap<String, Instant>>>,
+}
+
+/// How long a surface that reported OSC 7501 is exempt from passive detection.
+const OSC_DETECT_GRACE: Duration = Duration::from_secs(10);
+
+/// Map an OSC 7501 state word onto the typed agent state. Herdr's `blocked` is
+/// "waiting for you", which is Berth's `waiting_input`; Berth's own `blocked`
+/// is the error-level state. An unknown word has no mapping.
+fn osc_state(word: &str) -> Option<berth_core::AgentState> {
+    use berth_core::AgentState;
+    Some(match word {
+        "working" => AgentState::Thinking,
+        "blocked" => AgentState::WaitingInput,
+        "done" => AgentState::Done,
+        "error" => AgentState::Errored,
+        "idle" => AgentState::Idle,
+        _ => return None,
+    })
 }
 
 /// Last branch read for a cwd, with the time it was read. A cwd change or a
@@ -1207,6 +1246,32 @@ struct WinStash {
 struct GuiOps {
     host: Arc<PtyHost>,
     proxy: EventLoopProxy<UserEvent>,
+    /// When the user last typed into each surface, so a text send can hold off
+    /// while a draft is in progress. Shared with the event loop, which stamps
+    /// it on every keystroke.
+    drafts: Arc<Mutex<HashMap<String, std::time::Instant>>>,
+}
+
+/// Text waiting for the user's draft to settle before it is typed in.
+struct HeldSend {
+    surface_id: String,
+    text: String,
+    /// Absolute deadline: the send goes in by then even if the user keeps
+    /// typing, so a report can never be eaten by a busy prompt.
+    due: std::time::Instant,
+}
+
+/// Decide whether a text send can go in now. A surface untouched for `hold_ms`
+/// is safe; one typed in more recently holds until it quiets down.
+fn send_is_clear(
+    last_input: Option<std::time::Instant>,
+    now: std::time::Instant,
+    hold_ms: u64,
+) -> bool {
+    match last_input {
+        None => true,
+        Some(at) => now.saturating_duration_since(at).as_millis() >= u128::from(hold_ms),
+    }
 }
 
 impl SurfaceOps for GuiOps {
@@ -1216,6 +1281,23 @@ impl SurfaceOps for GuiOps {
 
     fn send_text(&self, surface_id: &str, text: &str) -> Result<(), CoreError> {
         self.host.send_text(surface_id, text)
+    }
+
+    /// Hold the text while the user is typing in this surface. The event loop
+    /// drains the queue; when a send is held, the proxy wakes it so the send
+    /// is retried on the next tick.
+    fn send_text_held(&self, surface_id: &str, text: &str, hold_ms: u64) -> Result<(), CoreError> {
+        let now = std::time::Instant::now();
+        let last = lock(&self.drafts).get(surface_id).copied();
+        if send_is_clear(last, now, hold_ms) {
+            return self.host.send_text(surface_id, text);
+        }
+        let _ = self.proxy.send_event(UserEvent::HeldSend {
+            surface_id: surface_id.to_string(),
+            text: text.to_string(),
+            due: now + std::time::Duration::from_millis(hold_ms),
+        });
+        Ok(())
     }
 
     fn send_key(&self, surface_id: &str, key: &str, mods: &[String]) -> Result<(), CoreError> {
@@ -1541,6 +1623,15 @@ impl ApplicationHandler<UserEvent> for Gui {
             }
             UserEvent::QuickTerminal => self.show_quick_terminal(),
             UserEvent::Notify { title, body } => self.show_notification(&title, &body),
+            UserEvent::HeldSend {
+                surface_id,
+                text,
+                due,
+            } => self.queue_held_send(HeldSend {
+                surface_id,
+                text,
+                due,
+            }),
             UserEvent::Quit => {
                 self.save_and_close();
                 event_loop.exit();
@@ -1599,6 +1690,7 @@ impl ApplicationHandler<UserEvent> for Gui {
         }
         self.tick_agents();
         self.tick_save();
+        self.drain_held_sends();
         self.tick_selection_autoscroll();
         self.sync_focus_events();
         self.open_pending_clipboard();
@@ -1785,6 +1877,13 @@ impl Gui {
         {
             consider(due);
         }
+        // A held send wakes the loop at its hard deadline at the latest; the
+        // draft-quiet check happens on that wake.
+        for send in &self.held_sends {
+            if send.due > now {
+                consider(send.due);
+            }
+        }
         consider(self.last_detect + Duration::from_secs(1));
         consider(self.last_sweep + Duration::from_secs(30));
         if self.smoke.is_some() || (self.smoke_png.is_some() && !self.captured) {
@@ -1845,6 +1944,43 @@ impl Gui {
         }
     }
 
+    /// Record that the user typed into `surface_id`, so a text send can wait for
+    /// the draft to settle instead of interleaving with it.
+    fn note_input(&mut self, surface_id: &str) {
+        lock(&self.drafts).insert(surface_id.to_string(), Instant::now());
+    }
+
+    /// Accept a held send from the core. Net-new text arrives as an event; it
+    /// joins the queue and the tick decides when to type it in.
+    fn queue_held_send(&mut self, send: HeldSend) {
+        self.held_sends.push_back(send);
+        self.request_redraw();
+    }
+
+    /// Type in any send whose surface has been quiet for the hold period, or
+    /// whose hard deadline has passed.
+    fn drain_held_sends(&mut self) {
+        if self.held_sends.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let drafts = lock(&self.drafts).clone();
+        let mut keep = VecDeque::with_capacity(self.held_sends.len());
+        while let Some(send) = self.held_sends.pop_front() {
+            let last = drafts.get(&send.surface_id).copied();
+            let quiet =
+                self.config.send_hold_ms == 0 || send_is_clear(last, now, self.config.send_hold_ms);
+            if quiet || now >= send.due {
+                if let Err(error) = self.host.send_text(&send.surface_id, &send.text) {
+                    log::line(&format!("held send to {}: {error}", send.surface_id));
+                }
+            } else {
+                keep.push_back(send);
+            }
+        }
+        self.held_sends = keep;
+    }
+
     /// Passive detection, the same cadence as the macOS shell: once a second for
     /// surfaces without an agent, then a stale sweep every 30 seconds.
     fn tick_agents(&mut self) {
@@ -1859,6 +1995,13 @@ impl Gui {
                 .values()
                 .filter(|surface| surface.pid.is_some())
                 .filter(|surface| state.agent_for_surface(&surface.id).is_none())
+                // A program that reports OSC 7501 has said what it is; do not
+                // also guess at it for a while.
+                .filter(|surface| {
+                    self.osc_surfaces
+                        .get(&surface.id)
+                        .is_none_or(|at| at.elapsed() >= OSC_DETECT_GRACE)
+                })
                 .map(|surface| surface.id.clone())
                 .collect()
         };
@@ -2790,6 +2933,7 @@ impl Gui {
             zoom: None,
             tab_scroll: Some(&self.tab_scroll),
             prompt_marks: Some(&self.prompt_surfaces),
+            pointer: Some(self.pointer),
         }
     }
 
@@ -2881,6 +3025,7 @@ impl Gui {
     fn poll_meta(&mut self) {
         let surfaces: Vec<String> = lock(&self.state).surfaces.keys().cloned().collect();
         self.prompt_surfaces.retain(|id| surfaces.contains(id));
+        self.osc_surfaces.retain(|id, _| surfaces.contains(id));
         // Drain each pane's raw output into its log. This runs in the poll the
         // window already does, so logging costs no extra thread or timer.
         if self.session_log.is_enabled() {
@@ -2978,6 +3123,107 @@ impl Gui {
                     eprintln!("berth-gui: notification.create: {error}");
                 }
             }
+            if let Some(report) = meta.agent_status {
+                self.apply_osc_status(&surface_id, &report);
+            }
+            if let Some(body) = meta.agent_resume {
+                self.apply_osc_resume(&surface_id, &body);
+            }
+        }
+    }
+
+    /// Apply an OSC 7501 report: register the agent when the surface has none,
+    /// then move it to the reported state.
+    ///
+    /// The report comes from the program, so it may skip states the state
+    /// machine would not normally allow (a script that goes straight to
+    /// `done`). Rather than loosen `transition_allowed`, an illegal hop is
+    /// routed through `idle`, which is reachable from, and reaches, every
+    /// state the report can name.
+    fn apply_osc_status(&mut self, surface_id: &str, report: &berth_headless::AgentReport) {
+        self.osc_surfaces
+            .insert(surface_id.to_string(), Instant::now());
+        let Some(target) = osc_state(&report.state) else {
+            return;
+        };
+        let existing = lock(&self.state)
+            .agent_for_surface(surface_id)
+            .map(|agent| agent.id.clone());
+        let agent_id = match existing {
+            Some(id) => id,
+            None => {
+                let name = report
+                    .app
+                    .clone()
+                    .or_else(|| {
+                        lock(&self.state)
+                            .surface(surface_id)
+                            .map(|surface| surface.title.clone())
+                    })
+                    .unwrap_or_else(|| "agent".to_string());
+                let params = serde_json::json!({
+                    "surface_id": surface_id,
+                    "provider": "custom",
+                    "name": name,
+                });
+                match self.dispatch("agent.register", params) {
+                    Ok(result) => match result["agent"]["id"].as_str() {
+                        Some(id) => id.to_string(),
+                        None => return,
+                    },
+                    Err(error) => {
+                        eprintln!("berth-gui: agent.register (osc): {error}");
+                        return;
+                    }
+                }
+            }
+        };
+        let detail = report.app.clone();
+        let update = |gui: &mut Self, state: berth_core::AgentState| {
+            let mut params = serde_json::json!({
+                "agent_id": agent_id,
+                "state": state.as_str(),
+                "meta": {"source": "osc"},
+            });
+            if let Some(detail) = &detail {
+                params["detail"] = serde_json::json!(detail);
+            }
+            gui.dispatch("agent.update", params)
+        };
+        match update(self, target) {
+            Ok(_) => {}
+            Err(error) if error.code == berth_core::ErrorCode::InvalidState => {
+                // An illegal hop: step through idle, which is legal both ways.
+                if update(self, berth_core::AgentState::Idle).is_err()
+                    || update(self, target).is_err()
+                {
+                    log::line(&format!(
+                        "osc status: {agent_id} could not reach {}: {error}",
+                        target.as_str()
+                    ));
+                }
+            }
+            Err(error) => eprintln!("berth-gui: agent.update (osc): {error}"),
+        }
+        self.request_redraw();
+    }
+
+    /// Keep an OSC 7577 resume report as the agent's resume payload. The
+    /// report is unverified here; the shell stores it on the agent's meta so
+    /// session restore can use it without inventing a provider.
+    fn apply_osc_resume(&mut self, surface_id: &str, body: &str) {
+        let Some(agent_id) = lock(&self.state)
+            .agent_for_surface(surface_id)
+            .map(|agent| agent.id.clone())
+        else {
+            return;
+        };
+        let params = serde_json::json!({
+            "agent_id": agent_id,
+            "meta": {"osc_resume": body},
+        });
+        if let Err(error) = self.dispatch("agent.update", params) {
+            eprintln!("berth-gui: agent.update (osc resume): {error}");
         }
     }
 
@@ -3646,6 +3892,15 @@ impl Gui {
         for row in rows {
             painter.sidebar_row(font, row, theme, compact);
         }
+        // Settings cog and sidebar toggle, pinned to the bottom corner. Vector
+        // icons, so they scale with the window instead of depending on a glyph.
+        let footer = Rect::new(0, 0, area.w, area.h);
+        let cog = ui::settings_button(footer);
+        painter.sliders_icon(ui::button_icon(cog), theme.text_tertiary);
+        let hide = ui::hide_sidebar_button(footer);
+        if hide.x > 0 {
+            painter.sidebar_icon(ui::button_icon(hide), theme.text_tertiary);
+        }
         painter.fill(
             Rect::new(area.w.saturating_sub(1), 0, 1, area.h),
             theme.pane_border,
@@ -4236,6 +4491,22 @@ impl Gui {
             if let Err(error) = self.dispatch("workspace.create", serde_json::json!({})) {
                 eprintln!("berth-gui: workspace.create: {error}");
             }
+            return;
+        }
+        // The footer buttons share the sidebar column; the same pure geometry
+        // the painter uses decides the hit target.
+        let footer = Rect::new(0, 0, nav.sidebar.w, nav.sidebar.h);
+        if ui::settings_button(footer).contains(point.0, point.1) {
+            self.overlay = Some(Overlay::Settings {
+                selected: 0,
+                recording: None,
+            });
+            self.request_redraw();
+            return;
+        }
+        if ui::hide_sidebar_button(footer).contains(point.0, point.1) {
+            self.sidebar_visible = false;
+            self.request_redraw();
             return;
         }
         if (point.0 as f64 - self.sidebar_pixels() as f64).abs() <= DIVIDER_EDGE as f64 {
@@ -7830,6 +8101,10 @@ impl Gui {
         };
         if let Err(error) = self.host.send_key_event(surface_id, &input) {
             log::line(&format!("key input {surface_id}: {error}"));
+        }
+        // A printable key press is the user typing: a pending send must wait.
+        if action == KeyAction::Press && event.text.is_some() {
+            self.note_input(surface_id);
         }
     }
 

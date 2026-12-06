@@ -165,4 +165,35 @@ mod tests {
         assert_eq!(derive_attention(AgentState::Done), Attention::Info);
         assert_eq!(derive_attention(AgentState::Thinking), Attention::None);
     }
+
+    /// An OSC 7501 producer may skip states the machine would not otherwise
+    /// allow, so the shell routes an illegal hop through `idle`. That only
+    /// works if `idle` is legal both ways for every state a report can name.
+    #[test]
+    fn idle_bridges_every_osc_target() {
+        use AgentState::*;
+        let targets = [Idle, Thinking, WaitingInput, Done, Errored];
+        let sources = [
+            Unknown,
+            Idle,
+            Thinking,
+            Tool,
+            WaitingInput,
+            Blocked,
+            Done,
+            Errored,
+        ];
+        for from in sources {
+            for to in targets {
+                let direct = transition_allowed(from, to);
+                let bridged = transition_allowed(from, Idle) && transition_allowed(Idle, to);
+                assert!(
+                    direct || bridged,
+                    "{} -> {} is unreachable even through idle",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
 }

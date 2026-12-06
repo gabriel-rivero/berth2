@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.26.0 — 2026-12-06
+
+### Features
+
+- **Any program can report agent status.** OSC 7501 lets a shell script or a
+  CLI Berth has never heard of say `working`, `blocked`, `done`, `error` or
+  `idle`; the portable window maps it onto the existing typed states
+  (`working → thinking`, `blocked → waiting_input`, and so on) and registers an
+  unknown surface as a `custom` agent, so it appears in the sidebar with no
+  hook. A report that skips a legal transition is routed through `idle` rather
+  than loosening the state machine, and a surface that reports is left out of
+  passive detection for ten seconds so the two sources do not fight. One
+  `printf '\e]7501;state=blocked:app=demo\e\\'` is enough to try it.
+- **`berth wait` blocks until an agent reaches a state.** It subscribes to the
+  event stream and exits 0 with the matching event, or exits 2 on `--timeout`,
+  so a shell can tell "not yet" from "failed". `--until done,errored` narrows
+  the states and `--children all` waits on everything the agent started.
+- **An agent can report back to the agent that started it.** `AgentSurface`
+  gains a `parent` link, set by `berth run` from the caller's `BERTH_AGENT_ID`
+  (or `--parent`), and `berth report MESSAGE` types `[child] message` plus
+  Enter into the parent's pane. Newlines are collapsed so a report cannot
+  submit a draft that was already there. The new `agent.report` event is what
+  `berth wait` ends on.
+- **`berth send` waits for your draft.** A send to a surface you are typing in
+  is held until it has been quiet for `sendHoldMs` (default two seconds) or its
+  hard deadline passes, instead of interleaving with a half-written prompt.
+  `--hold MS` and `--no-hold` override it per call.
+- **OSC 7577 program-resume reports are carried, unverified.** The body is kept
+  on the surface's meta for the shell; the mac-and-token verification the
+  published spec requires is not implemented yet.
+- **A settings cog and a sidebar toggle in the footer.** The portable window
+  pins both to the bottom of the sidebar as vector icons that scale with the
+  window; the cog opens Settings and the toggle hides the sidebar. Both mirror
+  the existing `cmd+,` and Toggle Sidebar actions.
+- **Tabs have shape.** The active tab is a rounded pill with the accent
+  underline hugging its bottom edge, an inactive tab under the pointer gets a
+  tint, neighbours are divided by a hairline, and the close cross dims unless
+  it matters. Hit rectangles are unchanged.
+
+### Tests
+
+- The state machine proves `idle` bridges every state an OSC report can name,
+  so the GUI's retry path is not a hopeful fallback.
+- Router tests cover the parent link, the unknown-parent refusal, the report
+  landing in the parent's pane and newline collapsing; the CLI drives a real
+  `berth wait` to completion and against a timeout.
+
 ## 0.25.1 — 2026-12-03
 
 ### Fixes

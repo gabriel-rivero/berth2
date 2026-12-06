@@ -203,9 +203,46 @@ pub struct ScreenMeta {
     /// OSC 52 read request: the selection type the program asked for. The UI
     /// must confirm before answering.
     pub clipboard_read: Option<String>,
+    /// Latest OSC 7501 program status report, already parsed. Status comes
+    /// from the program, so a script can report without a hook.
+    pub agent_status: Option<AgentReport>,
+    /// Latest OSC 7577 program-resume report, still unverified. The shell
+    /// decides whether to accept it.
+    pub agent_resume: Option<String>,
     /// Replies the terminal owes the program (cursor position, device
     /// attributes). The reader drains them back to the PTY.
     pub responses: Vec<String>,
+}
+
+/// One OSC 7501 status report: `\e]7501;state=blocked:app=my-agent\e\\`.
+///
+/// The grammar is `key=value` pairs joined by `:`, mirroring OSC 7577. An
+/// unknown key is ignored so the protocol can grow without breaking us.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentReport {
+    /// The state the program claims: `working`, `blocked`, `done`, `error`,
+    /// `idle`. Already lowercased; never validated here.
+    pub state: String,
+    /// The reporting program's own name, when it sends one.
+    pub app: Option<String>,
+}
+
+/// Parse the body of an OSC 7501 into an [`AgentReport`]. Returns `None` for a
+/// missing `state`, so a malformed report has no effect.
+fn parse_agent_status(body: &str) -> Option<AgentReport> {
+    let mut state = None;
+    let mut app = None;
+    for pair in body.split(':') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        match key.trim() {
+            "state" if !value.is_empty() => state = Some(value.trim().to_ascii_lowercase()),
+            "app" if !value.is_empty() => app = Some(value.trim().to_string()),
+            _ => {}
+        }
+    }
+    Some(AgentReport { state: state?, app })
 }
 
 /// Callbacks handed to `vt100`, writing into the surface's [`ScreenMeta`].
@@ -345,6 +382,16 @@ impl vt100::Callbacks for ScreenEvents {
             // OSC 9 and OSC 777 are desktop notifications.
             [b"9", body] => meta.notification = Some(text(body)),
             [b"777", _, body] => meta.notification = Some(text(body)),
+            // OSC 7501: a program reports its own agent status, so any script
+            // or CLI can appear in the sidebar without a hook.
+            [b"7501", body] => {
+                if let Some(report) = parse_agent_status(&text(body)) {
+                    meta.agent_status = Some(report);
+                }
+            }
+            // OSC 7577: a program reports how to resume itself. The shell
+            // verifies the mac before trusting it, so keep the raw body.
+            [b"7577", body] => meta.agent_resume = Some(text(body)),
             _ => {}
         }
     }
@@ -786,6 +833,8 @@ impl PtyHost {
             cursor_style: meta.cursor_style,
             is_focus_reporting_enabled: meta.is_focus_reporting_enabled,
             clipboard_read: meta.clipboard_read.take(),
+            agent_status: meta.agent_status.take(),
+            agent_resume: meta.agent_resume.take(),
             // Replies belong to the reader, which writes them to the PTY; the
             // window must not take them or the program waits forever.
             responses: Vec::new(),
@@ -2373,6 +2422,50 @@ mod meta_tests {
     }
 
     #[test]
+    fn given_an_osc_7501_when_parsed_then_the_status_and_app_are_recorded() {
+        let (meta, mut parser) = parser();
+        parser.process(b"\x1b]7501;state=blocked:app=my-agent\x07");
+        let report = lock(&meta).agent_status.clone().expect("a report");
+        assert_eq!(report.state, "blocked");
+        assert_eq!(report.app.as_deref(), Some("my-agent"));
+    }
+
+    #[test]
+    fn given_an_osc_7501_without_an_app_then_only_the_state_is_kept() {
+        let (meta, mut parser) = parser();
+        parser.process(b"\x1b]7501;state=working\x07");
+        let report = lock(&meta).agent_status.clone().expect("a report");
+        assert_eq!(report.state, "working");
+        assert_eq!(report.app, None);
+    }
+
+    #[test]
+    fn given_an_osc_7501_in_capitals_then_the_state_is_lowercased() {
+        let (meta, mut parser) = parser();
+        parser.process(b"\x1b]7501;state=DONE\x07");
+        assert_eq!(lock(&meta).agent_status.clone().unwrap().state, "done");
+    }
+
+    #[test]
+    fn given_a_malformed_osc_7501_then_nothing_is_recorded() {
+        let (meta, mut parser) = parser();
+        parser.process(b"\x1b]7501;app=my-agent\x07");
+        assert_eq!(lock(&meta).agent_status, None);
+        parser.process(b"\x1b]7501;garbage\x07");
+        assert_eq!(lock(&meta).agent_status, None);
+    }
+
+    #[test]
+    fn given_an_osc_7577_then_the_raw_body_is_kept_for_the_shell_to_verify() {
+        let (meta, mut parser) = parser();
+        parser.process(b"\x1b]7577;pid=1:time=2:argv=bnZpbQ==\x07");
+        assert_eq!(
+            lock(&meta).agent_resume.as_deref(),
+            Some("pid=1:time=2:argv=bnZpbQ==")
+        );
+    }
+
+    #[test]
     fn given_a_wide_character_when_rendered_then_it_is_marked_and_has_a_tail() {
         let (_, mut parser) = parser();
         parser.process("日本語".as_bytes());
@@ -2814,6 +2907,20 @@ fn observe_osc(payload: &[u8], meta: &Arc<Mutex<ScreenMeta>>) {
     } else if first == b"777".as_slice() {
         if let Some(body) = params.get(2) {
             meta.notification = Some(text(body));
+        }
+    } else if first == b"7501".as_slice() {
+        // Everything after `7501;` is the body, colons included, so rejoin
+        // the split rather than reading a single param.
+        if let Some(body) = payload.get(b"7501;".len()..)
+            && let Some(report) = parse_agent_status(&String::from_utf8_lossy(body))
+        {
+            meta.agent_status = Some(report);
+        }
+    } else if first == b"7577".as_slice() {
+        // Program resume is authenticated: the shell verifies the mac against
+        // its per-terminal token before trusting this. Keep the raw body.
+        if let Some(body) = payload.get(b"7577;".len()..) {
+            meta.agent_resume = Some(String::from_utf8_lossy(body).into_owned());
         }
     } else if first == b"52".as_slice()
         && let Some(data) = params.get(2)

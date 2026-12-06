@@ -2,7 +2,13 @@
 
 A native macOS terminal workspace for running coding agents side by side — built on Ghostty's renderer, with a typed agent lifecycle and a push-based protocol.
 
-Status: 0.22.0. On Windows the portable window is now an installed application: a native
+Status: 0.26.0. Agents can now announce themselves: a program that emits OSC 7501
+reports `working`, `blocked`, `done` or `idle` and appears in the sidebar with no hook, so a
+script or an unknown CLI is a first-class agent. `berth wait` blocks until an agent reaches a
+state, `berth report` types a child's result into the pane that started it, and `berth send`
+holds off while you are mid-draft instead of interleaving with your typing. The portable
+window gains a settings cog and a sidebar toggle in its footer, and tabs shaped as pills with
+hover state. On Windows the portable window is an installed application: a native
 `HMENU` menu bar, a tray icon with desktop notifications, taskbar progress with an
 attention badge and a jump list, a second launch that raises the running window, and a
 per-user MSI with the CLI on PATH. Both shells now have a Sessions menu: it lists the
@@ -62,6 +68,7 @@ cmux proved the shape (sidebar of workspaces next to a split grid of terminals) 
 | [docs/10-graphics.md](docs/10-graphics.md) | Terminal graphics design: side-channel parser, image store, protocol order |
 | [docs/11-competitive-gaps.md](docs/11-competitive-gaps.md) | Feature matrix against cmux, Ghostty, iTerm2, WezTerm, kitty, Warp, with sources |
 | [docs/12-windows-default-terminal.md](docs/12-windows-default-terminal.md) | Windows 11 default-terminal handoff: contract, design, effort |
+| [docs/13-herdr-teardown.md](docs/13-herdr-teardown.md) | Herdr: what it is, the side-by-side, and the behaviours worth taking |
 | [docs/config.md](docs/config.md) | `config.json`, font/display scale, sidebar density, socket and env vars, logs |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes for every version |
 
@@ -72,7 +79,7 @@ app/            Swift 6 + AppKit shell, hosts GhosttyKit (Package.swift + Source
 core/           cargo workspace: berth-core (portable domain) · berth-transport (sockets/pipes) · berth-server (NDJSON server) · berth-headless (PTY/VT shell) · berth-gui (portable window) · berth-cli (`berth`)
 vendor/ghostty  git submodule, pinned to v1.4.0
 scripts/        bootstrap.sh (engine) · fetch-engine.sh (CI-built engine) · bundle.sh (.app)
-docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap · 05 build · 07 headless shell · 08 minimal window · 09 known gaps · 10 graphics · 11 competitive gaps · config
+docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap · 05 build · 07 headless shell · 08 minimal window · 09 known gaps · 10 graphics · 11 competitive gaps · 12 windows default terminal · 13 herdr teardown · config
 ```
 
 

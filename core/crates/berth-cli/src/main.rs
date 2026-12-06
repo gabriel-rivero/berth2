@@ -141,6 +141,110 @@ impl Client {
             let _ = std::io::stdout().flush();
         }
     }
+
+    /// Block until `selector` reaches one of `until`, then print the event that
+    /// matched and return. `timeout` is milliseconds; on expiry the exit code
+    /// is 2 so a shell can tell "not yet" from "died".
+    ///
+    /// Reads happen on a thread because the local-socket stream has no portable
+    /// read timeout; the main thread waits on a channel with the deadline.
+    fn wait_until(
+        &mut self,
+        selector: &str,
+        until: &[String],
+        timeout_ms: Option<u64>,
+        children: bool,
+    ) -> Result<(), String> {
+        // Resolve a surface id to its agent before subscribing, while `call`
+        // is still safe to use. `--children` waits on everything the agent
+        // started, which the parent filter answers directly.
+        let mut targets: Vec<String> = Vec::new();
+        if children {
+            let list = self.call("agent.list", json!({"parent": selector}))?;
+            for agent in list["agents"].as_array().into_iter().flatten() {
+                if let Some(id) = agent["id"].as_str() {
+                    targets.push(id.to_string());
+                }
+            }
+            if targets.is_empty() {
+                return Err(format!("wait: {selector} has no children"));
+            }
+        } else {
+            let list = self.call("agent.list", json!({}))?;
+            let mut resolved = None;
+            for agent in list["agents"].as_array().into_iter().flatten() {
+                if agent["id"].as_str() == Some(selector)
+                    || agent["surface_id"].as_str() == Some(selector)
+                {
+                    resolved = agent["id"].as_str().map(str::to_string);
+                    break;
+                }
+            }
+            targets.push(resolved.ok_or_else(|| format!("wait: no agent {selector}"))?);
+        }
+
+        let _ = self.call(
+            "events.subscribe",
+            json!({"types": ["agent.state_changed", "agent.deleted", "agent.report"]}),
+        )?;
+
+        // A watchdog enforces the deadline while the main thread blocks on the
+        // socket read, which has no portable read timeout.
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Some(ms) = timeout_ms {
+            let done = std::sync::Arc::clone(&done);
+            let remaining = targets.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                if !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    eprintln!(
+                        "wait: timed out with {} still running",
+                        remaining.join(", ")
+                    );
+                    std::process::exit(2);
+                }
+            });
+        }
+
+        let mut remaining: Vec<String> = targets.clone();
+        loop {
+            let mut buf = String::new();
+            let n = self.stream.read_line(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("wait: connection closed".into());
+            }
+            let Ok(event) = serde_json::from_str::<Value>(buf.trim()) else {
+                continue;
+            };
+            let Some(name) = event["event"].as_str() else {
+                continue;
+            };
+            let data = &event["data"];
+            let Some(agent_id) = data["agent_id"].as_str() else {
+                continue;
+            };
+            if !remaining.iter().any(|id| id == agent_id) {
+                continue;
+            }
+            // `to` names the new state for state_changed; `agent.report` and
+            // `agent.deleted` end the wait without a state.
+            let finished = match name {
+                "agent.deleted" | "agent.report" => true,
+                _ => data["to"]
+                    .as_str()
+                    .is_some_and(|to| until.iter().any(|u| u == to)),
+            };
+            if !finished {
+                continue;
+            }
+            remaining.retain(|id| id != agent_id);
+            println!("{}", buf.trim());
+            if remaining.is_empty() {
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                return Ok(());
+            }
+        }
+    }
 }
 
 fn arg_after(args: &[String], flag: &str) -> Option<String> {
@@ -931,11 +1035,14 @@ usage:
   berth send-key SURFACE_ID KEY send a named key (enter, esc, ctrl-c, …)
   berth read SURFACE_ID [--scrollback] [--max-bytes N]
   berth notify TITLE [--level info|needs_input|error] [--body B]
-  berth agent-register SURFACE_ID [--provider P] [--name N]
+  berth agent-register SURFACE_ID [--provider P] [--name N] [--parent AGENT_ID]
   berth agent-set AGENT_ID [--state S] [--detail D] [--progress 0.4] [--session-ref ID]
   berth agent-set --surface SURFACE_ID [--state S] [--detail D]
   berth agent-ack AGENT_ID       # clear attention + acknowledge notifications
   berth agent-usage AGENT_ID [--tokens-in N] [--tokens-out N] [--cost USD]
+  berth report MESSAGE [--agent ID]   # deliver a child's report into its parent's pane
+  berth wait AGENT_OR_SURFACE [--until a,b] [--children all] [--timeout MS]
+                                # block until the agent reaches a state (or the timeout)
   berth mute [PROVIDER...]       # silence OS notifications; empty clears
   berth hooks install [claude|opencode|copilot|cmd|all]
   berth hooks print [claude|opencode|copilot|cmd|all]
@@ -945,7 +1052,7 @@ usage:
   berth hook copilot <event>    read a Copilot CLI hook payload on stdin
   berth hook cmd <event>        read a Command Code hook payload on stdin
   berth run [--name N] [--provider P] [--cwd DIR] [--workspace W | --pane P] [--no-focus]
-                [--bypass] -- <argv…>   start an agent in a new tab and register it
+                [--bypass] [--parent AGENT_ID] -- <argv…>   start an agent in a new tab and register it
   berth events [--types a,b] [--since SEQ]
   berth snapshot                session JSON on stdout
   berth active                  active surface id of the selected workspace
@@ -1452,10 +1559,21 @@ fn run() -> Result<(), String> {
             let pos = positional(rest);
             let sid = pos.first().ok_or("send: missing SURFACE_ID")?;
             let text = pos.get(1..).map(|t| t.join(" ")).unwrap_or_default();
-            c.call(
-                "surface.send_text",
-                json!({"surface_id": sid, "text": text}),
-            )?;
+            // Hold the text while the user is typing, so an agent's send does
+            // not interleave with a half-written prompt. --no-hold skips it.
+            let mut params = json!({"surface_id": sid, "text": text});
+            if rest.iter().any(|a| a == "--no-hold") {
+                params["hold_ms"] = json!(0);
+            } else {
+                params["hold_ms"] = json!(
+                    arg_after(rest, "--hold")
+                        .map(|ms| ms.parse::<u64>())
+                        .transpose()
+                        .map_err(|_| "send: --hold must be milliseconds")?
+                        .unwrap_or(2000)
+                );
+            }
+            c.call("surface.send_text", params)?;
         }
 
         "send-key" => {
@@ -1508,6 +1626,9 @@ fn run() -> Result<(), String> {
             }
             if let Some(id) = arg_after(rest, "--id") {
                 params["agent_id"] = json!(id);
+            }
+            if let Some(parent) = arg_after(rest, "--parent") {
+                params["parent"] = json!(parent);
             }
             let v = c.call("agent.register", params)?;
             println!("{}", v["agent"]["id"].as_str().unwrap_or("?"));
@@ -1660,6 +1781,14 @@ fn run() -> Result<(), String> {
                 (None, None) => None,
             };
             let focus = !flags.iter().any(|a| a == "--no-focus");
+            // Started from inside an agent's terminal, the new agent is its
+            // child, so `berth report` finds its way home. An explicit
+            // --parent wins, and a session outside any agent has none.
+            let parent = arg_after(flags, "--parent").or_else(|| {
+                std::env::var("BERTH_AGENT_ID")
+                    .ok()
+                    .filter(|id| !id.is_empty())
+            });
 
             let id = agent_id();
             let mut env = vec![vec!["BERTH_AGENT_ID".to_string(), id.clone()]];
@@ -1679,17 +1808,58 @@ fn run() -> Result<(), String> {
             let surface_id = created["surface_id"]
                 .as_str()
                 .ok_or("surface.create returned no surface id")?;
-            c.call(
-                "agent.register",
-                json!({
-                    "surface_id": surface_id,
-                    "agent_id": id,
-                    "provider": provider,
-                    "name": name,
-                    "resume": {"argv": argv, "cwd": cwd, "env": env, "session_ref": null},
-                }),
-            )?;
+            let mut register = json!({
+                "surface_id": surface_id,
+                "agent_id": id,
+                "provider": provider,
+                "name": name,
+                "resume": {"argv": argv, "cwd": cwd, "env": env, "session_ref": null},
+            });
+            if let Some(parent) = parent {
+                register["parent"] = json!(parent);
+            }
+            c.call("agent.register", register)?;
             println!("{surface_id}");
+        }
+
+        "report" => {
+            let pos = positional(rest);
+            let message = pos.join(" ");
+            if message.is_empty() {
+                return Err("report: missing MESSAGE".into());
+            }
+            let agent_id = match arg_after(rest, "--agent") {
+                Some(id) => id,
+                None => hook_agent(&mut c)?,
+            };
+            let v = c.call(
+                "agent.report",
+                json!({"agent_id": agent_id, "message": message}),
+            )?;
+            println!("{}", v["agent"]["id"].as_str().unwrap_or(""));
+        }
+
+        "wait" => {
+            let pos = positional(rest);
+            let selector = pos.first().ok_or("wait: missing AGENT_OR_SURFACE")?;
+            let until: Vec<String> = match arg_after(rest, "--until") {
+                Some(list) => list
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect(),
+                None => ["done", "errored", "blocked", "waiting_input"]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+            };
+            let timeout = arg_after(rest, "--timeout")
+                .map(|ms| ms.parse::<u64>())
+                .transpose()
+                .map_err(|_| "wait: timeout must be milliseconds")?;
+            let children = rest.iter().any(|a| a == "--children");
+            c.wait_until(selector, &until, timeout, children)?;
         }
 
         "events" => {

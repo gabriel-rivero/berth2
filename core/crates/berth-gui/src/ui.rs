@@ -147,6 +147,8 @@ pub struct TabView {
     pub rect: Rect,
     pub active: bool,
     pub close: Rect,
+    /// The pointer is over this tab, so an inactive tab can show a hover tint.
+    pub hovered: bool,
 }
 
 pub struct PaneView {
@@ -184,6 +186,9 @@ pub struct PaneOptions<'a> {
     /// columns on the prompt gutter, so a shell without integration keeps the
     /// full grid.
     pub prompt_marks: Option<&'a HashSet<String>>,
+    /// Pointer position in window pixels, so a tab under it can show a hover
+    /// tint. Absent during a smoke paint where there is no pointer.
+    pub pointer: Option<(f64, f64)>,
 }
 
 pub struct AgentView {
@@ -273,6 +278,29 @@ pub fn new_group_button(sidebar: Rect, header: usize) -> Rect {
 /// icon keeps a usable hit target at a 1× scale.
 fn button_size(header: usize) -> usize {
     (header.saturating_sub(4)).max(20)
+}
+
+/// The settings cog, pinned to the bottom-right corner of the sidebar column.
+pub fn settings_button(sidebar: Rect) -> Rect {
+    let size = (SIDEBAR_HEADER * 0.9).round() as usize;
+    let size = size.max(20);
+    Rect::new(
+        sidebar.right().saturating_sub(size + 8),
+        sidebar.bottom().saturating_sub(size + 8),
+        size,
+        size,
+    )
+}
+
+/// The hide-sidebar button, to the left of the cog.
+pub fn hide_sidebar_button(sidebar: Rect) -> Rect {
+    let settings = settings_button(sidebar);
+    Rect::new(
+        settings.x.saturating_sub(settings.w + 4),
+        settings.y,
+        settings.w,
+        settings.h,
+    )
 }
 
 /// The square a header button's icon is drawn inside, centred in the button.
@@ -826,12 +854,17 @@ pub fn build_panes(
                         cell_height,
                         cell_height,
                     );
+                    let rect = Rect::new(x, bar.y, width, bar.h);
+                    let hovered = options.pointer.is_some_and(|(px, py)| {
+                        rect.contains(px.max(0.0) as usize, py.max(0.0) as usize)
+                    });
                     tabs.push(TabView {
                         id: surface_id.clone(),
                         title,
-                        rect: Rect::new(x, bar.y, width, bar.h),
+                        rect,
                         active: index == pane.active,
                         close,
+                        hovered,
                     });
                     x = x.saturating_add(width);
                 }
@@ -943,6 +976,73 @@ mod tests {
         );
     }
 
+    /// The cog sits inside the sidebar and the hide button to its left, so a
+    /// click on one never lands on the other.
+    #[test]
+    fn given_a_sidebar_then_the_footer_buttons_fit_side_by_side() {
+        let sidebar = Rect::new(0, 0, 240, 700);
+        let cog = settings_button(sidebar);
+        let hide = hide_sidebar_button(sidebar);
+        assert!(
+            sidebar.inset(0).contains(cog.x, cog.y),
+            "the cog {cog:?} is outside the sidebar"
+        );
+        assert_eq!(cog.bottom(), sidebar.bottom() - 8);
+        assert!(hide.right() < cog.x, "the hide button overlaps the cog");
+        // The hide button must stay inside the column, not clip off the left.
+        assert!(hide.w > 0 && hide.x + hide.w <= sidebar.w);
+        assert!(!hide.contains(cog.x, cog.y));
+    }
+
+    /// Hovering an inactive tab marks it, so the strip can tint the one under
+    /// the pointer without a second pointer query at paint time.
+    #[test]
+    fn given_a_pointer_over_a_tab_then_that_tab_is_hovered() {
+        let mut state = AppState::default();
+        let workspace = state
+            .create_workspace(Some("one"), None, None, &berth_core::NullOps)
+            .unwrap();
+        state
+            .split_surface(
+                &workspace.active_surface.clone().unwrap(),
+                Orientation::Horizontal,
+                false,
+                berth_core::SpawnRequest::default(),
+                false,
+                &berth_core::NullOps,
+            )
+            .unwrap();
+        // Put a deliberate pointer on the second tab of the only pane. Ask for
+        // a layout first, then aim at the real rect: the strip's geometry is
+        // what the test is about, not a guessed coordinate.
+        let area = Rect::new(0, 0, 400, 300);
+        let (first_pass, _) = build_panes(&state, area, 16, 20, None, PaneOptions::default());
+        let tabs = &first_pass[0].tabs;
+        assert_eq!(
+            first_pass.len(),
+            2,
+            "the split should give two panes, each with one tab"
+        );
+        let target = tabs[0].rect;
+        let (panes, _) = build_panes(
+            &state,
+            area,
+            16,
+            20,
+            None,
+            PaneOptions {
+                pointer: Some(((target.x + 4) as f64, (target.y + 2) as f64)),
+                ..PaneOptions::default()
+            },
+        );
+        let tabs = &panes[0].tabs;
+        assert!(
+            tabs[0].hovered,
+            "the tab under the pointer should be hovered"
+        );
+        assert!(!panes[1].tabs[0].hovered, "the other pane is not hovered");
+    }
+
     #[test]
     fn given_a_tab_strip_then_the_drop_index_follows_the_pointer() {
         let tabs = vec![
@@ -952,6 +1052,7 @@ mod tests {
                 rect: Rect::new(0, 0, 100, 20),
                 active: true,
                 close: Rect::new(80, 0, 20, 20),
+                hovered: false,
             },
             TabView {
                 id: "b".into(),
@@ -959,6 +1060,7 @@ mod tests {
                 rect: Rect::new(100, 0, 100, 20),
                 active: false,
                 close: Rect::new(180, 0, 20, 20),
+                hovered: false,
             },
         ];
         assert_eq!(tab_index_at(&tabs, 10), 0);

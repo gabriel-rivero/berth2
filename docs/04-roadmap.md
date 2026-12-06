@@ -229,16 +229,28 @@ show its history.
 - **Live process durability.** Decide with a two-day spike: a detached PTY host
   (`berthd`, the app as a client, which the protocol was shaped for), or attach to
   tmux/zellij. Then ship one. This is the only item that changes the process model.
+  Herdr has already shipped the client half, and its recovery contract is the one to
+  keep: a kept terminal recovers with a fresh shell and **never reruns the task**, a
+  normal exit still ends it, and the lost program's last screen can be shown above the
+  new shell behind a divider, consumed once. See
+  [docs/13-herdr-teardown.md](13-herdr-teardown.md) §4.
 - **Agent inbox**: persist the per-agent timeline (state transitions, notifications,
   cost) and show it in a panel; the events already exist, this is storage and UI.
 - **Cost and token meter** per workspace, from `agent.usage`.
 - **Provider coverage**: add the providers that hook without per-project configuration
   (Gemini CLI, Cursor CLI, Amp) to the current four, and detect a provider behind a
-  wrapper script or a renamed argv.
+  wrapper script or a renamed argv. Alongside the table, ingest **OSC program status**
+  (herdr's 7501) and **program resume** (7577) as additional *sources* into the existing
+  typed states, so a script or an unknown CLI reports `thinking`/`waiting_input`/`done`/
+  `errored` with no hook at all. The OSC dispatcher already exists in
+  `berth-headless`; this is a mapping, not a new model.
 - **Harness skills for the new providers.** `berth skills install` ships a
   `berth-terminal-control` skill for Claude Code, opencode, Copilot and Command
   Code. Extend it to Gemini CLI, Cursor CLI and Amp as they arrive, and cover it
-  in the acceptance script (`berth skills install|print` is in place).
+  in the acceptance script (`berth skills install|print` is in place). Give the skill a
+  **`berth wait`** verb and a parent/child link on `AgentSurface`, so an agent can start
+  a helper, block on it, and have the helper's report delivered into the parent's pane
+  instead of the user copying between windows.
 - **Journal**: replayable structural events, or an explicit decision to keep snapshots
   and say why in the protocol doc.
 - **Headless app-test loop** for the real GUI, so acceptance runs on CI (M5 carryover).
@@ -329,6 +341,14 @@ not an oversight.
 | Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18 |
 | Accessibility beyond the pane, high contrast | 0.18 |
 | Live process durability (detached PTY host or tmux attach) | 0.18 |
+| Herdr: a kept core recovers with a fresh shell and never reruns the task; last screen optional | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
+| Herdr: OSC 7501 program status and OSC 7577 program resume as sources into the typed model | **0.26.0** (7577 carried, unverified) |
+| Herdr: `berth wait`, parent/child links, report-back into the parent's pane | **0.26.0** |
+| Herdr: draft-aware `surface.send_text`, held until quiet and capped | **0.26.0** (`sendHoldMs`) |
+| Herdr: layouts on disk with hot reload, last-good-on-error, config `AGENTS.md` | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
+| Herdr: peek overlay, short clickable terminal addresses, done→idle once looked at | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
+| Herdr: settings cog, sidebar toggle, shaped tabs with hover | **0.26.0**, portable window |
+| Herdr: bench script with fixed workloads and a Ghostty comparison | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
 | Notarization, Sparkle, Homebrew, AppImage or Flatpak, AUR, Windows package, autostart | 1.0 |
 | AppKit parity (search, rename/reorder/overflow, groups, geometric focus, a11y, socket, config keys) | 1.0 |
 | Protocol freeze, typed clients, socket lock, client identity and audit, rate limit, negotiation | 1.0 |

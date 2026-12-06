@@ -317,6 +317,18 @@ character (the line editor acts on those before the shell sees the quotes, so
 vim normal mode a path is a sequence of commands). When the program enabled
 bracketed paste, the text is wrapped so the line editor inserts it literally.
 
+## Draft-aware sends
+
+`berth send` and any `surface.send_text` with `hold_ms` type into a pane only
+once you have stopped typing there. If the pointer of your cursor is mid-draft,
+the text waits for `sendHoldMs` milliseconds of quiet (default `2000`) or for a
+hard deadline, whichever comes first, so an agent's message never lands inside
+your half-written prompt. Set `sendHoldMs` to `0` to send immediately; the
+`--no-hold` and `--hold MS` flags override it per call.
+
+Press Enter, not a newline: a report with newlines collapses them to spaces
+before it is typed, so it cannot submit a draft that was already there.
+
 ## Scrollback restore
 
 `scrollbackRestore` keeps each pane's last visible screen in the session file and

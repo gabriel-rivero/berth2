@@ -479,6 +479,100 @@ impl<'a> Painter<'a> {
         self.fill(horizontal, color);
     }
 
+    /// Fill `rect` but round its top corners with `radius`, so an active tab
+    /// reads as a pill. The bottom edge stays square: it meets the grid.
+    pub fn fill_rounded_top(&mut self, rect: Rect, radius: usize, color: u32) {
+        let Some(clip) = rect.intersect(self.bounds()) else {
+            return;
+        };
+        let radius = radius.min(rect.w / 2).min(rect.h);
+        if radius == 0 {
+            self.fill(rect, color);
+            return;
+        }
+        for y in clip.y..clip.bottom() {
+            // Rows below the corner band are the full width.
+            let row_from_top = y - rect.y;
+            let inset = if row_from_top < radius {
+                // A quarter circle: how far in the row starts at this height.
+                let dy = (radius - row_from_top) as f32 - 0.5;
+                let r = radius as f32;
+                (r - (r * r - dy * dy).max(0.0).sqrt()).round() as usize
+            } else {
+                0
+            };
+            let start = y * self.width + clip.x + inset.min(clip.w);
+            let end = y * self.width + clip.right();
+            if start < end
+                && let Some(row) = self.buffer.get_mut(start..end)
+            {
+                row.fill(color);
+            }
+        }
+    }
+
+    /// A settings icon: three sliders, each a track with a knob.
+    pub fn sliders_icon(&mut self, rect: Rect, color: u32) {
+        let thickness = (rect.h / 12).max(1);
+        let rows = 3;
+        let gap = (rect.h - thickness * rows) / (rows - 1).max(1);
+        for row in 0..rows {
+            let y = rect.y + row * (thickness + gap);
+            self.fill(Rect::new(rect.x, y, rect.w, thickness), color);
+            // The knob sits a third, a half, two thirds along, so the three
+            // sliders read as different settings rather than one stack.
+            let knob_x = rect.x + rect.w * (row * 2 + 1) / (rows * 2);
+            let knob_h = (thickness * 3).max(3);
+            self.fill(
+                Rect::new(
+                    knob_x.saturating_sub(1),
+                    y.saturating_sub((knob_h - thickness) / 2),
+                    (thickness * 2).max(2),
+                    knob_h,
+                ),
+                color,
+            );
+        }
+    }
+
+    /// A sidebar toggle icon: a framed panel with a divider near the left,
+    /// the sidebar region filled.
+    pub fn sidebar_icon(&mut self, rect: Rect, color: u32) {
+        let thickness = 1;
+        // Frame.
+        self.fill(Rect::new(rect.x, rect.y, rect.w, thickness), color);
+        self.fill(
+            Rect::new(
+                rect.x,
+                rect.bottom().saturating_sub(thickness),
+                rect.w,
+                thickness,
+            ),
+            color,
+        );
+        self.fill(Rect::new(rect.x, rect.y, thickness, rect.h), color);
+        self.fill(
+            Rect::new(
+                rect.right().saturating_sub(thickness),
+                rect.y,
+                thickness,
+                rect.h,
+            ),
+            color,
+        );
+        // The sidebar band, filled to read as "the sidebar".
+        let band = (rect.w * 2 / 5).max(2);
+        self.fill(
+            Rect::new(
+                rect.x + thickness,
+                rect.y + thickness,
+                band,
+                rect.h.saturating_sub(thickness * 2),
+            ),
+            color,
+        );
+    }
+
     pub fn blend(&mut self, rect: Rect, color: u32, alpha: u8) {
         let Some(clip) = rect.intersect(self.bounds()) else {
             return;
@@ -1310,33 +1404,51 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Draw a pane's tab strip: one box per tab, an active underline and a
-    /// close cross.
+    /// Draw a pane's tab strip: a rounded pill for the active tab, a hover tint
+    /// for the one under the pointer, a hairline between inactive neighbours and
+    /// a close cross.
     pub fn tab_strip(&mut self, font: &mut FontRenderer, pane: &PaneView, theme: Theme) {
         let cell = font.cell();
         self.fill(pane.tab_bar, theme.tab_bar_bg);
-        for tab in &pane.tabs {
+        let radius = (pane.tab_bar.h / 3).max(3);
+        for (index, tab) in pane.tabs.iter().enumerate() {
             if tab.active {
-                self.fill(tab.rect, theme.tab_active_bg);
+                // Inset the pill by a pixel so two adjacent tabs never merge.
+                let pill = Rect::new(
+                    tab.rect.x + 1,
+                    tab.rect.y + 1,
+                    tab.rect.w.saturating_sub(2),
+                    tab.rect.h.saturating_sub(1),
+                );
+                self.fill_rounded_top(pill, radius, theme.tab_active_bg);
+                // A 2px accent underline hugging the pill's bottom edge.
                 self.fill(
-                    Rect::new(
-                        tab.rect.x,
-                        tab.rect.bottom().saturating_sub(2),
-                        tab.rect.w,
-                        2,
-                    ),
+                    Rect::new(pill.x, pill.bottom().saturating_sub(2), pill.w, 2),
                     theme.accent,
                 );
+            } else {
+                if tab.hovered {
+                    self.blend(tab.rect, theme.tab_hover_bg, 210);
+                }
+                // A hairline on the left of every inactive tab that follows
+                // another, so a long strip reads as separate tabs rather than a
+                // solid bar.
+                if index > 0 {
+                    self.fill(
+                        Rect::new(tab.rect.x, tab.rect.y + 4, 1, tab.rect.h.saturating_sub(8)),
+                        theme.tab_separator,
+                    );
+                }
             }
             let y = tab.rect.y + (tab.rect.h.saturating_sub(cell.height) / 2);
-            let color = if tab.active {
+            let color = if tab.active || tab.hovered {
                 theme.tab_text
             } else {
                 theme.tab_text_dim
             };
             self.text_elided(
                 font,
-                (tab.rect.x + 8, y),
+                (tab.rect.x + 10, y),
                 &tab.title,
                 TextStyle::NORMAL,
                 color,
@@ -1349,8 +1461,10 @@ impl<'a> Painter<'a> {
                 TextStyle::NORMAL,
                 if tab.active {
                     theme.tab_text
-                } else {
+                } else if tab.hovered {
                     theme.tab_text_dim
+                } else {
+                    theme.tab_separator
                 },
                 cell.width,
             );

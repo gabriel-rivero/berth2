@@ -435,3 +435,150 @@ fn given_a_caller_surface_when_new_tab_runs_then_it_lands_beside_it() {
 
     server.stop();
 }
+
+/// Spawn `berth` as a child so a blocking verb can be waited on with a deadline.
+fn berth_child(path: &std::path::Path, args: &[&str]) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(args)
+        .env("BERTH_SOCKET_PATH", path)
+        .env_remove("BERTH_TOKEN")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn berth")
+}
+
+/// Wait up to `ms` for a child to exit, then kill it if it has not.
+fn wait_child(mut child: std::process::Child, ms: u64) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn given_a_child_agent_when_it_reports_then_wait_returns_on_its_state() {
+    let path = endpoint("wait");
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    assert!(
+        berth(server.path(), &["new", "--name", "ws"])
+            .status
+            .success()
+    );
+    let parent_surface = String::from_utf8_lossy(&berth(server.path(), &["new-tab"]).stdout)
+        .trim()
+        .to_string();
+    let parent = "agt_parent";
+    assert!(
+        berth(
+            server.path(),
+            &["agent-register", &parent_surface, "--id", parent]
+        )
+        .status
+        .success()
+    );
+
+    let child_surface = String::from_utf8_lossy(&berth(server.path(), &["new-tab"]).stdout)
+        .trim()
+        .to_string();
+    let child = "agt_child";
+    assert!(
+        berth(
+            server.path(),
+            &[
+                "agent-register",
+                &child_surface,
+                "--id",
+                child,
+                "--parent",
+                parent,
+            ]
+        )
+        .status
+        .success()
+    );
+
+    // `wait` blocks; drive the transition from the test thread.
+    let waiter = berth_child(server.path(), &["wait", child, "--until", "done,errored"]);
+
+    assert!(
+        berth(server.path(), &["agent-set", child, "--state", "thinking"])
+            .status
+            .success()
+    );
+    assert!(
+        berth(server.path(), &["agent-set", child, "--state", "done"])
+            .status
+            .success()
+    );
+
+    let status = wait_child(waiter, 5000).expect("wait returned");
+    assert!(status.success(), "wait exited {status:?}");
+
+    // The parent link is what routes a child's report home.
+    let listed = json_of(&berth(server.path(), &["ls", "--json"]));
+    assert!(
+        listed["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == child && a["parent"] == parent),
+        "{listed}"
+    );
+
+    server.stop();
+}
+
+#[test]
+fn given_a_stuck_agent_when_wait_times_out_then_it_exits_two() {
+    let path = endpoint("wait-timeout");
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    assert!(
+        berth(server.path(), &["new", "--name", "ws"])
+            .status
+            .success()
+    );
+    let surface_id = String::from_utf8_lossy(&berth(server.path(), &["new-tab"]).stdout)
+        .trim()
+        .to_string();
+    let agent_id = "agt_slow";
+    assert!(
+        berth(
+            server.path(),
+            &["agent-register", &surface_id, "--id", agent_id]
+        )
+        .status
+        .success()
+    );
+
+    let waiter = berth_child(
+        server.path(),
+        &["wait", agent_id, "--until", "done", "--timeout", "250"],
+    );
+    let status = wait_child(waiter, 5000).expect("wait returned on timeout");
+    assert_eq!(status.code(), Some(2), "a timeout is exit 2");
+
+    server.stop();
+}

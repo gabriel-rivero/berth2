@@ -200,6 +200,9 @@ attach), not as a copy of cmux's tmux fallback.
 - cmux: [docs](https://cmux.com/docs/concepts), [changelog](https://cmux.com/docs/changelog),
   [API](https://cmux.com/docs/api), [session restore](https://cmux.com/docs/session-restore),
   [repo](https://github.com/manaflow-ai/cmux).
+- Herdr: [site](https://herdr.dev/), [core README](https://github.com/herdrdev/herdr-core),
+  [app README](https://github.com/herdrdev/herdr-app); the side-by-side and the behaviours
+  worth taking are in [docs/13-herdr-teardown.md](13-herdr-teardown.md).
 - Protocol adoption: [terminfo.dev extension matrix](https://terminfo.dev/api/v1/data.json);
   [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/);
   [synchronized output spec](https://github.com/contour-terminal/contour/blob/master/docs/vt-extensions/synchronized-output.md).

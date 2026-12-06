@@ -53,6 +53,8 @@ pub struct AgentRegistration<'a> {
     pub name: Option<&'a str>,
     pub resume: Option<Resume>,
     pub meta: Value,
+    /// The agent that started this one, so a report can find its way home.
+    pub parent: Option<&'a str>,
 }
 
 impl AppState {
@@ -1237,6 +1239,7 @@ impl AppState {
                 name,
                 resume,
                 meta,
+                parent: None,
             },
             ops,
         )
@@ -1257,8 +1260,17 @@ impl AppState {
             name,
             resume,
             meta,
+            parent,
         } = reg;
         let surface = self.require_surface(surface_id)?.clone();
+        if let Some(parent) = parent
+            && !self.agents.contains_key(parent)
+        {
+            return Err(CoreError::new(
+                ErrorCode::BadRequest,
+                format!("parent agent {parent} does not exist"),
+            ));
+        }
 
         let mut agent = match self.agent_for_surface(surface_id).cloned() {
             Some(mut existing) => {
@@ -1270,6 +1282,9 @@ impl AppState {
                 }
                 if resume.is_some() {
                     existing.resume = resume;
+                }
+                if let Some(parent) = parent {
+                    existing.parent = Some(parent.to_string());
                 }
                 existing.last_seen_ms = time::now_ms();
                 existing
@@ -1306,6 +1321,7 @@ impl AppState {
                     cost_usd: 0.0,
                     resume,
                     meta,
+                    parent: parent.map(str::to_string),
                 }
             }
         };
@@ -1358,6 +1374,7 @@ impl AppState {
             cost_usd: 0.0,
             resume: None,
             meta: Value::Null,
+            parent: None,
         };
         self.agents.insert(id.clone(), agent.clone());
         if let Some(s) = self.surface_mut(surface_id) {
@@ -1580,6 +1597,54 @@ impl AppState {
         agent.last_seen_ms = time::now_ms();
         self.agents.insert(agent.id.clone(), agent.clone());
         Ok(agent)
+    }
+
+    /// Deliver a child agent's message into its parent's terminal as typed
+    /// text, followed by Enter. This is how a delegated helper reports back
+    /// without the user copying between windows.
+    pub fn report_to_parent(
+        &mut self,
+        child_id: &str,
+        message: &str,
+        ops: &dyn SurfaceOps,
+    ) -> Result<AgentSurface, CoreError> {
+        let child = self
+            .agents
+            .get(child_id)
+            .cloned()
+            .ok_or_else(|| CoreError::not_found(format!("no agent {child_id}")))?;
+        let parent_id = child.parent.clone().ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::BadRequest,
+                format!("agent {child_id} has no parent to report to"),
+            )
+        })?;
+        let parent = self
+            .agents
+            .get(&parent_id)
+            .cloned()
+            .ok_or_else(|| CoreError::not_found(format!("no agent {parent_id}")))?;
+        let target = parent.surface_id.clone();
+        if self.surface(&target).is_none() {
+            return Err(CoreError::not_found(format!(
+                "parent agent {parent_id} has no live surface"
+            )));
+        }
+        // One line, so a stray newline in the message cannot submit the
+        // parent's unsent draft before the report arrives.
+        let line = message.replace(['\r', '\n'], " ");
+        ops.send_text(&target, &format!("[{}] {line}", child.name))?;
+        ops.send_key(&target, "enter", &[])?;
+        self.emit(
+            names::AGENT_REPORT,
+            serde_json::json!({
+                "agent_id": child_id,
+                "parent_id": parent_id,
+                "surface_id": target,
+                "message": message,
+            }),
+        );
+        Ok(child)
     }
 
     fn maybe_notify_attention(&mut self, agent: &AgentSurface, ops: &dyn SurfaceOps) {

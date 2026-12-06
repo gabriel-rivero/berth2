@@ -440,6 +440,9 @@ pub struct Config {
     /// Keep each pane's last screen in the session file and replay it on
     /// restore. Off by default: the text is a copy of program output.
     pub scrollback_restore: bool,
+    /// How long a `berth send` waits for the user's draft to settle before it
+    /// types into the pane. Zero sends at once.
+    pub send_hold_ms: u64,
 }
 
 impl Default for Config {
@@ -476,6 +479,7 @@ impl Default for Config {
             output_rules: Vec::new(),
             session_log: false,
             scrollback_restore: false,
+            send_hold_ms: 2000,
         }
     }
 }
@@ -697,6 +701,7 @@ struct FileConfig {
     output_rules: Option<Vec<OutputRule>>,
     session_log: Option<bool>,
     scrollback_restore: Option<bool>,
+    send_hold_ms: Option<u64>,
     profiles: Option<Vec<berth_core::launch::Launch>>,
     commands: Option<Vec<berth_core::launch::Launch>>,
     quick_hotkey: Option<String>,
@@ -887,6 +892,10 @@ impl Config {
             scrollback_restore: file
                 .scrollback_restore
                 .unwrap_or(defaults.scrollback_restore),
+            send_hold_ms: file
+                .send_hold_ms
+                .unwrap_or(defaults.send_hold_ms)
+                .min(60_000),
             quick: crate::quick::Options::from_config(
                 file.quick_hotkey.as_deref(),
                 file.quick_placement.as_deref(),
