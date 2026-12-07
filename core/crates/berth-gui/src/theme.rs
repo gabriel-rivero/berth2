@@ -11,14 +11,16 @@ pub const THEMES: [&str; 3] = ["system", "berth-dark", "berth-light"];
 /// Packed 0x00RRGGBB.
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
+    /// The outer window shell: titlebar, sidebar column and the tab strip. The
+    /// active tab and the terminal canvas surface above it in one step, so the
+    /// chrome reads as one flat plane rather than a set of bordered boxes.
+    pub shell_bg: u32,
     pub terminal_bg: u32,
     pub terminal_fg: u32,
     pub pane_border: u32,
-    pub pane_border_focused: u32,
     pub tab_bar_bg: u32,
     pub tab_active_bg: u32,
     pub tab_hover_bg: u32,
-    pub tab_separator: u32,
     pub tab_text: u32,
     pub tab_text_dim: u32,
     pub sidebar_bg: u32,
@@ -40,21 +42,22 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            terminal_bg: 0x0000_0000,
+            shell_bg: 0x000c_0d10,
+            terminal_bg: 0x0014_1519,
             terminal_fg: 0x00e6_e6ee,
-            pane_border: 0x0024_2430,
-            pane_border_focused: 0x000a_84ff,
-            tab_bar_bg: 0x0016_161c,
-            tab_active_bg: 0x002a_2a34,
-            tab_hover_bg: 0x0020_2028,
-            tab_separator: 0x0022_2229,
+            pane_border: 0x001d_1f24,
+            tab_bar_bg: 0x000c_0d10,
+            // The active tab and the terminal canvas are one fill, so the tab
+            // merges into the grid below it.
+            tab_active_bg: 0x0014_1519,
+            tab_hover_bg: 0x0018_191e,
             tab_text: 0x00c8_c8d8,
-            tab_text_dim: 0x0078_7888,
-            sidebar_bg: 0x0017_171e,
-            sidebar_active: 0x002a_2a38,
+            tab_text_dim: 0x007d_828d,
+            sidebar_bg: 0x000c_0d10,
+            sidebar_active: 0x0022_242a,
             text_primary: 0x00f2_f2f7,
             text_secondary: 0x00b8_b8c8,
-            text_tertiary: 0x0070_7080,
+            text_tertiary: 0x007d_828d,
             attention_error: 0x00ff_453a,
             attention_input: 0x00ff_9f0a,
             success: 0x0030_d158,
@@ -98,17 +101,16 @@ impl Theme {
     /// A light palette for daylight and projectors.
     fn light() -> Self {
         Self {
-            terminal_bg: 0x00fb_fbfd,
+            shell_bg: 0x00ee_f0f4,
+            terminal_bg: 0x00f9_fafc,
             terminal_fg: 0x001c_1c22,
-            pane_border: 0x00d9_d9e3,
-            pane_border_focused: 0x000a_84ff,
+            pane_border: 0x00dd_dfe6,
             tab_bar_bg: 0x00ee_f0f4,
-            tab_active_bg: 0x00ff_ffff,
+            tab_active_bg: 0x00f9_fafc,
             tab_hover_bg: 0x00e6_e8ee,
-            tab_separator: 0x00dd_dfe6,
             tab_text: 0x0026_2830,
             tab_text_dim: 0x0072_747e,
-            sidebar_bg: 0x00f2_f3f7,
+            sidebar_bg: 0x00ee_f0f4,
             sidebar_active: 0x00e0_e2ea,
             text_primary: 0x0014_171d,
             text_secondary: 0x0048_4c56,

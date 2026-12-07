@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **A flatter, quieter window chrome and a two-state sidebar.** The portable
+  window drops its bright accent focus boxes: panes, tabs and workspace rows no
+  longer draw a blue outline. The shell, titlebar and sidebar share one
+  `#0c0d10` plane, the active tab and the terminal canvas share `#141519` so
+  the tab merges into the grid, and the active workspace is a rounded `#22242a`
+  pill with a small status dot instead of a thick left bar. Tabs carry a compact
+  `>_ title ×` with a `+` button after the last one, and a Windows shell title
+  that was a full executable path now reads as its stem (`pwsh`).
+- **The sidebar collapses to an icon rail instead of hiding.** The collapse
+  toggle moved to the sidebar's top row beside a `Search or run` pill. Clicking
+  it shrinks the column to a ~50px rail that keeps the expand toggle, the
+  new-workspace `+` and one coloured dot per workspace, so the sidebar is always
+  one click from reopening rather than disappearing.
+
+### Fixes
+
+- **Nerd Font and box-drawing glyphs no longer overlap their neighbours on
+  Windows.** The grid now tries `CaskaydiaCove`/`JetBrainsMono` Nerd Fonts, then
+  `Cascadia Code`, `Consolas`, `Segoe UI Symbol` and `Segoe UI Emoji` for icon
+  glyphs. Private Use Area icons that a fallback face draws wider than the cell
+  are scaled down and centred on the cell, and Powerline separators are fitted
+  to the exact cell, so powerline segments and box-drawing connectors tile
+  without bleeding into adjacent text.
+
 ## 0.26.2 — 2026-12-07
 
 ### Features

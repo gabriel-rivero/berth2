@@ -14,11 +14,14 @@ use crate::layout::{self, Divider, Rect};
 use crate::theme::Theme;
 
 pub const PANEL_PAD: usize = 2;
-/// The sidebar header height in logical points. It is scaled by the window
-/// before layout, like the row heights: the chrome font is sized in physical
-/// pixels, so a fixed physical header would be shorter than one line of its own
-/// label at a 2× scale and the first row would paint over it.
-pub const SIDEBAR_HEADER: f64 = 24.0;
+/// Above the row list the sidebar spends two bands: a top row holding the
+/// search pill and the collapse toggle, then a `Spaces` section header with a
+/// `+` button. Both are logical points scaled by the window like the rows.
+pub const SIDEBAR_TOP_ROW: f64 = 42.0;
+pub const SIDEBAR_SECTION_ROW: f64 = 28.0;
+/// The vertical space above the first row: the two bands together. Rows are
+/// offset by this, so a change to either band moves them as a unit.
+pub const SIDEBAR_HEADER: f64 = SIDEBAR_TOP_ROW + SIDEBAR_SECTION_ROW;
 pub const TAB_HEIGHT: f64 = 28.0;
 pub const GROUP_ROW_HEIGHT: f64 = 26.0;
 pub const WORKSPACE_ROW_HEIGHT: f64 = 62.0;
@@ -27,6 +30,11 @@ pub const WORKSPACE_ROW_COMPACT: f64 = 52.0;
 /// Header height in physical pixels for a window at `scale`.
 pub fn sidebar_header(scale: f64) -> usize {
     (SIDEBAR_HEADER * scale).round() as usize
+}
+
+/// The height of the top band (search pill + collapse toggle) at a scale.
+pub fn sidebar_top_row(scale: f64) -> usize {
+    (SIDEBAR_TOP_ROW * scale).round() as usize
 }
 
 /// The sidebar's vertical measurements, both in physical pixels.
@@ -161,6 +169,8 @@ pub struct PaneView {
     pub focused: bool,
     pub tabs: Vec<TabView>,
     pub tab_bar: Rect,
+    /// The `+` button immediately after the last tab, opening a new tab.
+    pub new_tab: Option<Rect>,
     /// A newly arrived attention event flashes this pane's ring.
     pub attention_flash: bool,
     /// The overflow button when the tab strip cannot show every tab.
@@ -248,36 +258,65 @@ pub struct Sidebar {
     pub total: usize,
 }
 
-/// The header button that creates a workspace, matching the macOS "+".
-///
-/// Both header buttons are sized from the scaled header height so they grow
-/// with the icon inside them; a fixed box left the glyph looking pinched on a
-/// Retina display.
-pub fn new_workspace_button(sidebar: Rect, header: usize) -> Rect {
-    let size = button_size(header);
+/// The collapse toggle at the right end of the sidebar's top row, beside the
+/// search pill. Clicking it shrinks the sidebar to the icon rail.
+pub fn sidebar_toggle_button(sidebar: Rect, top_row: usize) -> Rect {
+    let size = rail_button_side(top_row);
     Rect::new(
-        sidebar.right().saturating_sub(size + 2),
-        0,
+        sidebar.right().saturating_sub(size + 8),
+        top_row.saturating_sub(size) / 2,
         size,
-        header.max(size),
+        size,
     )
+}
+
+/// The `Search or run` pill that fills the top row left of the toggle.
+pub fn sidebar_search_pill(sidebar: Rect, top_row: usize) -> Option<Rect> {
+    let toggle = sidebar_toggle_button(sidebar, top_row);
+    let left = 8usize;
+    let gap = 8usize;
+    let right = toggle.x.saturating_sub(gap);
+    if right <= left + 24 {
+        return None;
+    }
+    let height = top_row.saturating_sub(12).max(18);
+    Some(Rect::new(
+        left,
+        top_row.saturating_sub(height) / 2,
+        right - left,
+        height,
+    ))
+}
+
+/// The `Spaces` section header band, below the top row and above the rows.
+pub fn sidebar_section_row(top_row: usize, header: usize) -> Rect {
+    let height = header.saturating_sub(top_row);
+    Rect::new(0, top_row, 0, height)
+}
+
+/// The `+` (new workspace) button at the right of the `Spaces` section header.
+pub fn new_workspace_button(sidebar: Rect, top_row: usize, header: usize) -> Rect {
+    let section = header.saturating_sub(top_row);
+    let size = button_size(section);
+    let y = top_row + section.saturating_sub(size) / 2;
+    Rect::new(sidebar.right().saturating_sub(size + 10), y, size, size)
 }
 
 /// The header button that creates a group, left of the workspace "+".
-pub fn new_group_button(sidebar: Rect, header: usize) -> Rect {
-    let size = button_size(header);
-    Rect::new(
-        sidebar.right().saturating_sub(size * 2 + 6),
-        0,
-        size,
-        header.max(size),
-    )
+pub fn new_group_button(sidebar: Rect, top_row: usize, header: usize) -> Rect {
+    let plus = new_workspace_button(sidebar, top_row, header);
+    Rect::new(plus.x.saturating_sub(plus.w + 4), plus.y, plus.w, plus.h)
 }
 
-/// One header button's side: a square that fits the header, floored so the
-/// icon keeps a usable hit target at a 1× scale.
-fn button_size(header: usize) -> usize {
-    (header.saturating_sub(4)).max(20)
+/// One header button's side: a square that fits the row, floored so the icon
+/// keeps a usable hit target at a 1× scale.
+fn button_size(row: usize) -> usize {
+    (row.saturating_sub(4)).max(20)
+}
+
+/// The side of an icon button in the collapsed rail, floored for a 1× display.
+fn rail_button_side(top_row: usize) -> usize {
+    button_size(top_row).min(top_row.max(20)).max(20)
 }
 
 /// The settings cog, pinned to the bottom-right corner of the sidebar column.
@@ -292,17 +331,6 @@ pub fn settings_button(sidebar: Rect) -> Rect {
     )
 }
 
-/// The hide-sidebar button, to the left of the cog.
-pub fn hide_sidebar_button(sidebar: Rect) -> Rect {
-    let settings = settings_button(sidebar);
-    Rect::new(
-        settings.x.saturating_sub(settings.w + 4),
-        settings.y,
-        settings.w,
-        settings.h,
-    )
-}
-
 /// The square a header button's icon is drawn inside, centred in the button.
 pub fn button_icon(button: Rect) -> Rect {
     let side = (button.w.min(button.h) * 2 / 5).max(7);
@@ -313,6 +341,52 @@ pub fn button_icon(button: Rect) -> Rect {
         side,
     )
 }
+
+/// One row of the collapsed icon rail: the expand toggle, the new-workspace
+/// button, then one tile per workspace.
+#[derive(Clone, Debug)]
+pub struct RailLayout {
+    pub toggle: Rect,
+    pub plus: Rect,
+    /// One centred `32×32` tile per workspace, in sidebar order.
+    pub items: Vec<Rect>,
+}
+
+impl RailLayout {
+    /// The workspace tile index containing `(x, y)`, if any.
+    pub fn item_at(&self, x: usize, y: usize) -> Option<usize> {
+        self.items.iter().position(|rect| rect.contains(x, y))
+    }
+}
+
+/// Geometry for the collapsed rail at `scale`, with `count` workspaces.
+///
+/// The toggle sits first so the sidebar can always be reopened, the `+` under
+/// it, then the workspace dots. Every element is centred in the narrow column.
+pub fn rail_layout(rail: Rect, scale: f64, count: usize) -> RailLayout {
+    let side = (RAIL_ITEM * scale).round() as usize;
+    let side = side.min(rail.w.saturating_sub(6)).max(18);
+    let gap = (6.0 * scale).round() as usize;
+    let x = rail.x + rail.w.saturating_sub(side) / 2;
+    let mut y = (8.0 * scale).round() as usize;
+    let toggle = Rect::new(x, y, side, side);
+    y = toggle.bottom() + gap;
+    let plus = Rect::new(x, y, side, side);
+    y = plus.bottom() + (10.0 * scale).round() as usize;
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        items.push(Rect::new(x, y, side, side));
+        y += side + gap;
+    }
+    RailLayout {
+        toggle,
+        plus,
+        items,
+    }
+}
+
+/// Side of one workspace tile in the collapsed rail, in logical points.
+pub const RAIL_ITEM: f64 = 32.0;
 
 /// Parse a stored row colour (`#rrggbb` or a few names) to RGB.
 pub fn parse_color(value: Option<&str>) -> Option<u32> {
@@ -377,24 +451,58 @@ pub fn active_surface(state: &AppState) -> Option<String> {
 
 /// Short, stable tab label. OSC titles win; the cwd's last component and a tab
 /// number are the fallback.
+///
+/// A title that is really an executable path (Windows shells report
+/// `C:\Program Files\WindowsApps\...\pwsh.exe`) is shortened to its file stem,
+/// so the tab reads `pwsh` rather than the whole path.
 pub fn tab_title(surface: &Surface, index: usize) -> String {
-    if let Some(title) = &surface.user_title {
-        return title.clone();
-    }
-    if !surface.title.is_empty() {
-        return surface.title.clone();
-    }
-    let base = std::path::Path::new(&surface.cwd)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("shell");
-    if index == 0 {
-        base.to_string()
+    let raw = if let Some(title) = &surface.user_title {
+        title.clone()
+    } else if !surface.title.is_empty() {
+        surface.title.clone()
     } else {
-        format!("{base} {}", index + 1)
+        let base = std::path::Path::new(&surface.cwd)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("shell");
+        return if index == 0 {
+            base.to_string()
+        } else {
+            format!("{base} {}", index + 1)
+        };
+    };
+    compact_title(&raw)
+}
+
+/// Reduce a process/path title to a short readable label: the file stem when
+/// the title looks like a path, otherwise the title with its length capped.
+fn compact_title(title: &str) -> String {
+    let looks_like_path = title.contains('/') || title.contains('\\');
+    let name = if looks_like_path {
+        title
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(title)
+    } else {
+        title
+    };
+    let stem = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(name);
+    if stem.chars().count() > 24 {
+        let head: String = stem.chars().take(23).collect();
+        format!("{head}…")
+    } else {
+        stem.to_string()
     }
 }
+
+/// The glyph a tab shows before its title. Kept as one constant so the painter
+/// and any future icon logic agree.
+pub const TAB_ICON: &str = ">_";
 
 /// Workspaces in sidebar order: pinned first, then the attention rank, then
 /// the order the core keeps.
@@ -812,6 +920,7 @@ pub fn build_panes(
             let mut tabs = Vec::new();
             let mut surface = None;
             let mut overflow = None;
+            let mut new_tab = None;
             let mut marks = false;
             if let Some(pane) = state.panes.get(&pane_id) {
                 surface = pane.active_surface().map(str::to_owned);
@@ -832,21 +941,27 @@ pub fn build_panes(
                     .min(count.saturating_sub(1));
                 let visible = count - skip;
                 let share = strip_width / visible.max(1);
+                // The `+` button is a square that sits just after the last tab,
+                // so the strip reserves its width and the tabs never run under
+                // it.
+                let new_tab_w = (cell_height * 4 / 5).max(18).min(bar.h);
+                let tabs_room = strip_width.saturating_sub(new_tab_w + 6);
                 let mut x = bar.x;
                 for (index, surface_id) in pane.surfaces.iter().enumerate().skip(skip) {
                     let Some(tab_surface) = state.surface(surface_id) else {
                         continue;
                     };
-                    let remaining = strip_width.saturating_sub(x.saturating_sub(bar.x));
+                    let remaining = tabs_room.saturating_sub(x.saturating_sub(bar.x));
                     if remaining < 16 {
                         break;
                     }
                     let title = tab_title(tab_surface, index);
                     let text_width = title.chars().count() * cell_height / 2;
-                    // Tabs share the strip equally and truncate their label, so
-                    // a long OSC title cannot hide the tabs after it.
+                    // Tabs keep a compact width from their label and truncate
+                    // when cramped, so the strip reads as pills rather than a
+                    // full-width bar.
                     let width = (text_width + 34)
-                        .min(share.max(MIN_TAB_WIDTH.min(strip_width)))
+                        .min(share.max(MIN_TAB_WIDTH.min(tabs_room)))
                         .min(remaining);
                     let close = Rect::new(
                         x + width.saturating_sub(cell_height + 6),
@@ -876,6 +991,15 @@ pub fn build_panes(
                         bar.h,
                     ));
                 }
+                // The `+` sits right after the last drawn tab but never past the
+                // tabs area, so it cannot run under the overflow button.
+                let plus_x = x.min(bar.x.saturating_add(tabs_room));
+                new_tab = Some(Rect::new(
+                    plus_x,
+                    bar.y + bar.h.saturating_sub(new_tab_w) / 2,
+                    new_tab_w,
+                    new_tab_w,
+                ));
             }
             let focused = surface.is_some() && surface.as_deref() == active.as_deref();
             let attention_flash = surface.as_deref() == flash;
@@ -896,6 +1020,7 @@ pub fn build_panes(
                 focused,
                 tabs,
                 tab_bar: bar,
+                new_tab,
                 attention_flash,
                 overflow,
             }
@@ -960,14 +1085,14 @@ mod tests {
     #[test]
     fn given_a_retina_scale_then_the_header_buttons_grow_and_do_not_overlap() {
         let area = Rect::new(0, 0, 200, 600);
-        let one = sidebar_header(1.0);
-        let two = sidebar_header(2.0);
-        let small = new_workspace_button(area, one);
-        let large = new_workspace_button(area, two);
+        let one = (sidebar_top_row(1.0), sidebar_header(1.0));
+        let two = (sidebar_top_row(2.0), sidebar_header(2.0));
+        let small = new_workspace_button(area, one.0, one.1);
+        let large = new_workspace_button(area, two.0, two.1);
         assert!(large.w > small.w);
         assert!(large.h > small.h);
 
-        let group = new_group_button(area, two);
+        let group = new_group_button(area, two.0, two.1);
         assert!(
             group.right() <= large.x,
             "the group button {} overlaps the workspace button {}",
@@ -976,22 +1101,60 @@ mod tests {
         );
     }
 
-    /// The cog sits inside the sidebar and the hide button to its left, so a
-    /// click on one never lands on the other.
+    /// The cog sits inside the sidebar's footer; there is no second footer
+    /// button any more, because the collapse toggle moved to the top row.
     #[test]
-    fn given_a_sidebar_then_the_footer_buttons_fit_side_by_side() {
+    fn given_a_sidebar_then_the_cog_fits_inside_the_footer() {
         let sidebar = Rect::new(0, 0, 240, 700);
         let cog = settings_button(sidebar);
-        let hide = hide_sidebar_button(sidebar);
         assert!(
             sidebar.inset(0).contains(cog.x, cog.y),
             "the cog {cog:?} is outside the sidebar"
         );
         assert_eq!(cog.bottom(), sidebar.bottom() - 8);
-        assert!(hide.right() < cog.x, "the hide button overlaps the cog");
-        // The hide button must stay inside the column, not clip off the left.
-        assert!(hide.w > 0 && hide.x + hide.w <= sidebar.w);
-        assert!(!hide.contains(cog.x, cog.y));
+        assert!(cog.x + cog.w <= sidebar.w);
+    }
+
+    /// The collapse toggle belongs to the top row, right of the search pill, so
+    /// the user can always shrink and re-open the sidebar without reaching a
+    /// footer.
+    #[test]
+    fn given_the_expanded_sidebar_then_the_toggle_sits_in_the_top_row() {
+        let sidebar = Rect::new(0, 0, 230, 700);
+        let top = sidebar_top_row(1.0);
+        let toggle = sidebar_toggle_button(sidebar, top);
+        let pill = sidebar_search_pill(sidebar, top).expect("a top-row pill");
+        assert!(toggle.y < top, "the toggle is not in the top band");
+        assert!(toggle.right() <= sidebar.w);
+        assert!(
+            pill.right() < toggle.x,
+            "the pill {} overlaps the toggle {}",
+            pill.right(),
+            toggle.x
+        );
+    }
+
+    /// The collapsed rail is a narrow column that still holds the toggle, the
+    /// "+" and one tile per workspace, all inside the rail.
+    #[test]
+    fn given_a_collapsed_rail_then_the_inner_tiles_stack_inside_it() {
+        let rail = Rect::new(0, 0, 50, 600);
+        let layout = rail_layout(rail, 1.0, 3);
+        for rect in [layout.toggle, layout.plus]
+            .into_iter()
+            .chain(layout.items.iter().copied())
+        {
+            assert!(rect.w > 0 && rect.h > 0);
+            assert!(rect.right() <= rail.w, "{rect:?} leaves the rail");
+            assert_eq!(rect.x + rect.w / 2, rail.w / 2, "{rect:?} is not centred");
+        }
+        assert!(layout.toggle.bottom() <= layout.plus.y);
+        assert!(layout.plus.bottom() <= layout.items[0].y);
+        assert_eq!(layout.items.len(), 3);
+        assert_eq!(
+            layout.item_at(layout.items[1].x + 1, layout.items[1].y + 1),
+            Some(1)
+        );
     }
 
     /// Hovering an inactive tab marks it, so the strip can tint the one under
@@ -1350,6 +1513,21 @@ mod tests {
         assert_eq!(tab_title(&surface, 0), "shell");
     }
 
+    /// A Windows shell reports its whole executable path as the title. The tab
+    /// must read `pwsh`, not the path.
+    #[test]
+    fn given_an_executable_path_title_then_the_tab_shows_the_stem() {
+        let mut surface = surface(
+            r"C:\Program Files\WindowsApps\Microsoft.PowerShell_7.4\pwsh.exe",
+            "/home/me",
+        );
+        assert_eq!(tab_title(&surface, 0), "pwsh");
+        surface.title = "pwsh".into();
+        assert_eq!(tab_title(&surface, 0), "pwsh");
+        surface.title = "a-very-long-process-name-via-osc".into();
+        assert_eq!(tab_title(&surface, 0).chars().count(), 24);
+    }
+
     fn surface(title: &str, cwd: &str) -> Surface {
         Surface {
             id: "srf_test".into(),
@@ -1458,6 +1636,35 @@ mod tests {
             assert_eq!(pane.tab_bar.h, 28);
             assert_eq!(pane.content.y, pane.tab_bar.bottom());
         }
+    }
+
+    /// Every pane offers a `+` tab button, just after its last tab and inside
+    /// the strip, so a new tab is one click away.
+    #[test]
+    fn given_a_pane_then_it_has_a_new_tab_button_after_the_last_tab() {
+        let mut state = AppState::default();
+        state
+            .create_workspace(Some("main"), None, None, &berth_core::NullOps)
+            .unwrap();
+        let (panes, _) = build_panes(
+            &state,
+            Rect::new(0, 0, 400, 200),
+            16,
+            28,
+            None,
+            PaneOptions::default(),
+        );
+        let pane = &panes[0];
+        let plus = pane.new_tab.expect("a new-tab button");
+        let last = pane.tabs.last().expect("one tab");
+        assert!(
+            plus.x >= last.rect.right(),
+            "the + button {} overlaps the last tab {}",
+            plus.x,
+            last.rect.right()
+        );
+        assert!(plus.right() <= pane.tab_bar.right());
+        assert!(pane.tab_bar.contains(plus.x, plus.y));
     }
 
     fn workspace_with_agent(

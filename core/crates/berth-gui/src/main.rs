@@ -511,6 +511,7 @@ fn main() {
         exit_code: 0,
         scale: 1.0,
         sidebar_visible: true,
+        sidebar_collapsed: false,
         sidebar_width: 0.0,
         sidebar_scroll: 0,
         drag: Drag::None,
@@ -1066,6 +1067,9 @@ struct Gui {
     exit_code: i32,
     scale: f64,
     sidebar_visible: bool,
+    /// The collapsed rail: the sidebar narrows to an icon strip instead of
+    /// hiding, so its workspaces and the expand toggle stay reachable.
+    sidebar_collapsed: bool,
     sidebar_width: f64,
     sidebar_scroll: usize,
     drag: Drag,
@@ -1235,6 +1239,7 @@ struct WinStash {
     title: String,
     scale: f64,
     sidebar_visible: bool,
+    sidebar_collapsed: bool,
     sidebar_width: f64,
     sidebar_scroll: usize,
     drag: Drag,
@@ -2406,6 +2411,7 @@ impl Gui {
             title: std::mem::take(&mut self.title),
             scale: self.scale,
             sidebar_visible: self.sidebar_visible,
+            sidebar_collapsed: self.sidebar_collapsed,
             sidebar_width: self.sidebar_width,
             sidebar_scroll: self.sidebar_scroll,
             drag: std::mem::replace(&mut self.drag, Drag::None),
@@ -2437,6 +2443,7 @@ impl Gui {
         self.title = stash.title;
         self.scale = stash.scale;
         self.sidebar_visible = stash.sidebar_visible;
+        self.sidebar_collapsed = stash.sidebar_collapsed;
         self.sidebar_width = stash.sidebar_width;
         self.sidebar_scroll = stash.sidebar_scroll;
         self.drag = stash.drag;
@@ -2569,6 +2576,9 @@ impl Gui {
     fn sidebar_pixels(&self) -> usize {
         if !self.sidebar_visible {
             return 0;
+        }
+        if self.sidebar_collapsed {
+            return (config::SIDEBAR_RAIL_WIDTH * self.scale) as usize;
         }
         (self.sidebar_width * self.scale) as usize
     }
@@ -3385,7 +3395,7 @@ impl Gui {
                 self.pane_options(),
             )
         };
-        let rows = if area.x > 0 {
+        let rows = if area.x > 0 && !self.sidebar_collapsed {
             let state = lock(&self.state);
             self.sidebar_rows(&state, Rect::new(0, 0, area.x, height))
         } else {
@@ -3491,6 +3501,12 @@ impl Gui {
             if area.x > 0 {
                 self.paint_sidebar(&mut painter, &rows, Rect::new(0, 0, area.x, height), theme);
             }
+            // The content column sits on the shell background; each pane then
+            // paints its own tab strip (shell) and terminal canvas (`#141519`),
+            // so the 2px inter-pane padding reads as a light seam, not a border.
+            // Painted before the empty-state label and the panes, so both draw on
+            // top of it.
+            painter.fill(area, theme.shell_bg);
             if panes.is_empty() {
                 let font = self.chrome_font();
                 painter.text(
@@ -3515,13 +3531,12 @@ impl Gui {
             } else {
                 None
             };
+            // The content column sits on the shell background; each pane then
+            // paints its own tab strip (shell) and terminal canvas (`#141519`),
+            // so the 2px inter-pane padding reads as a light seam, not a border.
             for pane in &panes {
-                let border = if pane.focused {
-                    theme.pane_border_focused
-                } else {
-                    theme.pane_border
-                };
-                painter.stroke(pane.rect, border);
+                // No focus border: the active tab merges into the canvas, and
+                // focus is shown by that merge rather than an accent outline.
                 if pane.attention_flash {
                     painter.stroke(pane.rect, theme.attention_input);
                 }
@@ -3845,43 +3860,65 @@ impl Gui {
         area: Rect,
         theme: Theme,
     ) {
-        painter.fill(area, theme.sidebar_bg);
+        painter.fill(area, theme.shell_bg);
+        if self.sidebar_collapsed {
+            self.paint_sidebar_rail(painter, area, theme);
+            return;
+        }
         let compact = self.config.compact_sidebar;
-        let filter_text = if self.sidebar_filter_active || !self.sidebar_filter.is_empty() {
-            Some((
+        let top_row = ui::sidebar_top_row(self.scale);
+        let header = self.sidebar_layout().header;
+        let scale = self.scale;
+        // Compute the pill's text and colour before borrowing the chrome font,
+        // so the filter fields can be read without a second `&mut self`.
+        let hint = if self.sidebar_filter_active || !self.sidebar_filter.is_empty() {
+            (
                 format!(
                     "{}{}",
-                    if self.sidebar_filter_active {
-                        "/"
-                    } else {
-                        "filter: "
-                    },
+                    if self.sidebar_filter_active { "/" } else { "" },
                     self.sidebar_filter
                 ),
-                self.sidebar_filter_active,
-            ))
+                if self.sidebar_filter_active {
+                    theme.text_primary
+                } else {
+                    theme.text_tertiary
+                },
+            )
         } else {
-            None
+            ("Search or run".to_string(), theme.text_tertiary)
         };
-        let header = self.sidebar_layout().header;
         let font = self.chrome_font();
         let cell = font.cell();
-        // The label is centred in the scaled band rather than pinned to a fixed
-        // offset, which a taller header would leave stranded near the top.
-        let label_y = header.saturating_sub(cell.height) / 2;
+        // Top band: the `Search or run` pill on the left, the collapse toggle on
+        // the right.
+        if let Some(pill) = ui::sidebar_search_pill(area, top_row) {
+            painter.fill_rounded(pill, (8.0 * scale).round() as usize, 0x0018_191e);
+            let ty = pill.y + pill.h.saturating_sub(cell.height) / 2;
+            painter.text_elided(
+                font,
+                (pill.x + 10, ty),
+                &hint.0,
+                font::TextStyle::NORMAL,
+                hint.1,
+                pill.w.saturating_sub(20),
+            );
+        }
+        let toggle = ui::sidebar_toggle_button(area, top_row);
+        painter.sidebar_icon(ui::button_icon(toggle), theme.text_tertiary);
+        // Section band: `Spaces` label with the group and workspace "+" buttons.
+        let section = ui::sidebar_section_row(top_row, header);
+        let label_y = section.y + section.h.saturating_sub(cell.height) / 2;
         painter.text(
             font,
-            (12, label_y),
-            "WORKSPACES",
+            (14, label_y),
+            "Spaces",
             font::TextStyle::BOLD,
             theme.text_tertiary,
-            area.w.saturating_sub(24),
+            area.w.saturating_sub(90),
         );
-        // Both header buttons draw a vector "+" instead of the glyph, so the
-        // icon grows with the header and stays crisp at a 2× scale.
-        let button = ui::new_workspace_button(area, header);
+        let button = ui::new_workspace_button(area, top_row, header);
         painter.plus_icon(ui::button_icon(button), theme.text_secondary);
-        let group_button = ui::new_group_button(area, header);
+        let group_button = ui::new_group_button(area, top_row, header);
         let icon = ui::button_icon(group_button);
         painter.plus_icon(icon, theme.text_tertiary);
         painter.glyph(
@@ -3891,31 +3928,64 @@ impl Gui {
             font::TextStyle::NORMAL,
             theme.text_tertiary,
         );
-        if let Some((text, active)) = &filter_text {
-            painter.text(
-                font,
-                (12 + cell.width * 11, 8),
-                text,
-                font::TextStyle::NORMAL,
-                if *active {
-                    theme.accent
-                } else {
-                    theme.text_tertiary
-                },
-                area.w.saturating_sub(12 + cell.width * 11 + 70),
-            );
-        }
         for row in rows {
             painter.sidebar_row(font, row, theme, compact);
         }
-        // Settings cog and sidebar toggle, pinned to the bottom corner. Vector
-        // icons, so they scale with the window instead of depending on a glyph.
+        // Settings cog, pinned to the bottom corner. It stays in the footer; the
+        // collapse toggle lives up in the top row.
         let footer = Rect::new(0, 0, area.w, area.h);
         let cog = ui::settings_button(footer);
         painter.sliders_icon(ui::button_icon(cog), theme.text_tertiary);
-        let hide = ui::hide_sidebar_button(footer);
-        if hide.x > 0 {
-            painter.sidebar_icon(ui::button_icon(hide), theme.text_tertiary);
+        // A single hairline separates the column from the canvas.
+        painter.fill(
+            Rect::new(area.w.saturating_sub(1), 0, 1, area.h),
+            theme.pane_border,
+        );
+    }
+
+    /// Paint the collapsed icon rail: the expand toggle, the new-workspace `+`
+    /// and one centred coloured dot per workspace, each in a rounded tile.
+    fn paint_sidebar_rail(&mut self, painter: &mut Painter<'_>, area: Rect, theme: Theme) {
+        let (workspaces, active_id) = {
+            let state = lock(&self.state);
+            let scope = self.current_core_window();
+            let ids: Vec<String> = state
+                .workspaces
+                .iter()
+                .filter(|workspace| ui::in_window(workspace, scope.as_deref()))
+                .map(|workspace| workspace.id.clone())
+                .collect();
+            let active = ui::active_workspace_in(&state, scope.as_deref());
+            let mut list: Vec<(String, u32)> = Vec::new();
+            for id in ui::ordered_workspaces(&state, &ids) {
+                let Some(workspace) = state.workspace(&id) else {
+                    continue;
+                };
+                let dot =
+                    ui::parse_color(workspace.color.as_deref()).unwrap_or(theme.text_tertiary);
+                list.push((workspace.id.clone(), dot));
+            }
+            (list, active)
+        };
+        let layout = ui::rail_layout(area, self.scale, workspaces.len());
+        // Expand toggle at the top so the sidebar can always be reopened.
+        painter.sidebar_icon(ui::button_icon(layout.toggle), theme.text_tertiary);
+        // New-workspace `+`.
+        painter.plus_icon(ui::button_icon(layout.plus), theme.text_secondary);
+        // One tile per workspace, the active one filled under its coloured dot.
+        for (index, rect) in layout.items.iter().enumerate() {
+            let (id, dot_color) = &workspaces[index];
+            let active = active_id.as_deref() == Some(id.as_str());
+            let radius = (8.0 * self.scale).round() as usize;
+            if active {
+                painter.fill_rounded(*rect, radius, theme.sidebar_active);
+            }
+            let dot_radius = (rect.w / 6).max(3);
+            painter.dot(
+                (rect.x + rect.w / 2, rect.y + rect.h / 2),
+                dot_radius,
+                *dot_color,
+            );
         }
         painter.fill(
             Rect::new(area.w.saturating_sub(1), 0, 1, area.h),
@@ -4180,6 +4250,7 @@ impl Gui {
             };
         }
         if self.sidebar_visible
+            && !self.sidebar_collapsed
             && point.0 < nav.area.x
             && (point.0 as f64 - self.sidebar_pixels() as f64).abs() <= DIVIDER_EDGE as f64
         {
@@ -4368,6 +4439,13 @@ impl Gui {
                 });
                 return;
             }
+            if pane
+                .new_tab
+                .is_some_and(|rect| rect.contains(point.0, point.1))
+            {
+                self.new_tab_in(&pane.pane_id);
+                return;
+            }
             if let Some(tab) = pane
                 .tabs
                 .iter()
@@ -4498,30 +4576,77 @@ impl Gui {
     }
 
     fn sidebar_pressed(&mut self, point: (usize, usize), nav: Nav) {
+        // Collapsed rail: the top tile expands, the next is the new-workspace
+        // button, and the rest select a workspace.
+        if self.sidebar_collapsed {
+            let ids = {
+                let state = lock(&self.state);
+                let scope = self.current_core_window();
+                let ids: Vec<String> = state
+                    .workspaces
+                    .iter()
+                    .filter(|workspace| ui::in_window(workspace, scope.as_deref()))
+                    .map(|workspace| workspace.id.clone())
+                    .collect();
+                ui::ordered_workspaces(&state, &ids)
+            };
+            let layout = ui::rail_layout(nav.sidebar, self.scale, ids.len());
+            if layout.toggle.contains(point.0, point.1) {
+                self.sidebar_collapsed = false;
+                self.sized.clear();
+                self.request_redraw();
+                return;
+            }
+            if layout.plus.contains(point.0, point.1) {
+                if let Err(error) = self.dispatch("workspace.create", serde_json::json!({})) {
+                    eprintln!("berth-gui: workspace.create: {error}");
+                }
+                return;
+            }
+            if let Some(index) = layout.item_at(point.0, point.1)
+                && let Some(id) = ids.get(index)
+            {
+                self.select_workspace(id);
+                return;
+            }
+            return;
+        }
         let header = self.sidebar_layout().header;
-        if ui::new_group_button(nav.sidebar, header).contains(point.0, point.1) {
+        let top_row = ui::sidebar_top_row(self.scale);
+        // The collapse toggle lives in the top row, beside the search pill.
+        if ui::sidebar_toggle_button(nav.sidebar, top_row).contains(point.0, point.1) {
+            self.sidebar_collapsed = true;
+            self.sized.clear();
+            self.request_redraw();
+            return;
+        }
+        // The search pill starts a filter when clicked.
+        if ui::sidebar_search_pill(nav.sidebar, top_row)
+            .is_some_and(|pill| pill.contains(point.0, point.1))
+        {
+            self.sidebar_filter_active = true;
+            self.sidebar_filter.clear();
+            self.request_redraw();
+            return;
+        }
+        if ui::new_group_button(nav.sidebar, top_row, header).contains(point.0, point.1) {
             self.new_group();
             return;
         }
-        if ui::new_workspace_button(nav.sidebar, header).contains(point.0, point.1) {
+        if ui::new_workspace_button(nav.sidebar, top_row, header).contains(point.0, point.1) {
             if let Err(error) = self.dispatch("workspace.create", serde_json::json!({})) {
                 eprintln!("berth-gui: workspace.create: {error}");
             }
             return;
         }
-        // The footer buttons share the sidebar column; the same pure geometry
-        // the painter uses decides the hit target.
+        // The cog shares the sidebar column footer; the same pure geometry the
+        // painter uses decides the hit target.
         let footer = Rect::new(0, 0, nav.sidebar.w, nav.sidebar.h);
         if ui::settings_button(footer).contains(point.0, point.1) {
             self.overlay = Some(Overlay::Settings {
                 selected: 0,
                 recording: None,
             });
-            self.request_redraw();
-            return;
-        }
-        if ui::hide_sidebar_button(footer).contains(point.0, point.1) {
-            self.sidebar_visible = false;
             self.request_redraw();
             return;
         }
@@ -5497,7 +5622,10 @@ impl Gui {
                 self.request_redraw();
             }
             Command::ToggleSidebar => {
-                self.sidebar_visible = !self.sidebar_visible;
+                // Never hide to 0px: collapse to the icon rail instead, and
+                // expand back to the last width.
+                self.sidebar_visible = true;
+                self.sidebar_collapsed = !self.sidebar_collapsed;
                 self.sized.clear();
             }
             Command::Workspace(index) => self.select_workspace_index(index),

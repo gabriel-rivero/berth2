@@ -18,8 +18,12 @@ pub const MIN_OPACITY: f32 = 0.3;
 /// that text keeps its contrast: the theme background stays the dominant term
 /// in the blend, and the picture is what tints it.
 pub const DEFAULT_WALLPAPER_OPACITY: f32 = 0.30;
-pub const MIN_SIDEBAR_WIDTH: f64 = 180.0;
+pub const MIN_SIDEBAR_WIDTH: f64 = 220.0;
 pub const MAX_SIDEBAR_WIDTH: f64 = 360.0;
+/// The collapsed sidebar is never hidden: it shrinks to this narrow icon rail
+/// that always keeps the expand toggle, the new-workspace button and one dot
+/// per workspace reachable.
+pub const SIDEBAR_RAIL_WIDTH: f64 = 52.0;
 
 /// Actions the portable window can bind. The names match the macOS config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -471,7 +475,7 @@ impl Default for Config {
             terminal_backend: Backend::Builtin,
             resume_args: std::collections::HashMap::new(),
             mute_providers: Vec::new(),
-            sidebar_width: 200.0,
+            sidebar_width: 230.0,
             socket: None,
             shortcuts: Shortcuts::build(&HashMap::new()),
             quick: crate::quick::Options::default(),

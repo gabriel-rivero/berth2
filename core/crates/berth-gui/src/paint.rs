@@ -482,31 +482,86 @@ impl<'a> Painter<'a> {
     /// Fill `rect` but round its top corners with `radius`, so an active tab
     /// reads as a pill. The bottom edge stays square: it meets the grid.
     pub fn fill_rounded_top(&mut self, rect: Rect, radius: usize, color: u32) {
+        self.fill_rounded_corners(rect, radius, color, (true, true, false, false));
+    }
+
+    /// Fill `rect` with all four corners rounded, for a pill row highlight or a
+    /// rail tile. A radius of zero is a plain fill.
+    pub fn fill_rounded(&mut self, rect: Rect, radius: usize, color: u32) {
+        self.fill_rounded_corners(rect, radius, color, (true, true, true, true));
+    }
+
+    /// Fill a rectangle, rounding each corner in `(tl, tr, br, bl)` when set.
+    fn fill_rounded_corners(
+        &mut self,
+        rect: Rect,
+        radius: usize,
+        color: u32,
+        corners: (bool, bool, bool, bool),
+    ) {
         let Some(clip) = rect.intersect(self.bounds()) else {
             return;
         };
-        let radius = radius.min(rect.w / 2).min(rect.h);
+        let radius = radius.min(rect.w / 2).min(rect.h / 2);
         if radius == 0 {
             self.fill(rect, color);
             return;
         }
+        let r = radius as f32;
+        let inset_at = |row_from_edge: usize| -> usize {
+            let dy = (radius - row_from_edge.min(radius)) as f32 - 0.5;
+            (r - (r * r - dy * dy).max(0.0).sqrt()).round() as usize
+        };
         for y in clip.y..clip.bottom() {
-            // Rows below the corner band are the full width.
-            let row_from_top = y - rect.y;
-            let inset = if row_from_top < radius {
-                // A quarter circle: how far in the row starts at this height.
-                let dy = (radius - row_from_top) as f32 - 0.5;
-                let r = radius as f32;
-                (r - (r * r - dy * dy).max(0.0).sqrt()).round() as usize
+            let from_top = y - rect.y;
+            let from_bottom = rect.bottom() - 1 - y;
+            let left_inset = if corners.0 && from_top < radius {
+                inset_at(from_top)
+            } else if corners.3 && from_bottom < radius {
+                inset_at(from_bottom)
             } else {
                 0
             };
-            let start = y * self.width + clip.x + inset.min(clip.w);
-            let end = y * self.width + clip.right();
+            let right_inset = if corners.1 && from_top < radius {
+                inset_at(from_top)
+            } else if corners.2 && from_bottom < radius {
+                inset_at(from_bottom)
+            } else {
+                0
+            };
+            let start = y * self.width + clip.x + left_inset.min(clip.w);
+            let end = y * self.width + clip.right().saturating_sub(right_inset.min(clip.w));
             if start < end
                 && let Some(row) = self.buffer.get_mut(start..end)
             {
                 row.fill(color);
+            }
+        }
+    }
+
+    /// Fill a circle centred at `(cx, cy)` with `radius`, drawn as scanlines.
+    /// Used for the sidebar status dot and the collapsed rail tiles.
+    pub fn dot(&mut self, center: (usize, usize), radius: usize, color: u32) {
+        if radius == 0 {
+            return;
+        }
+        let (cx, cy) = (center.0 as i64, center.1 as i64);
+        let r = radius as i64;
+        for dy in -r..=r {
+            let y = cy + dy;
+            if y < 0 || y >= self.height as i64 {
+                continue;
+            }
+            // Half-width of the circle at this row.
+            let span = ((r * r - dy * dy).max(0) as f64).sqrt().round() as i64;
+            let x0 = (cx - span).max(0) as usize;
+            let x1 = ((cx + span + 1).min(self.width as i64)).max(0) as usize;
+            if x1 > x0 {
+                let start = y as usize * self.width + x0;
+                let end = y as usize * self.width + x1;
+                if let Some(row) = self.buffer.get_mut(start..end) {
+                    row.fill(color);
+                }
             }
         }
     }
@@ -1291,33 +1346,42 @@ impl<'a> Painter<'a> {
     ) {
         let cell = font.cell();
         let rect = workspace.rect;
-        self.fill(rect, theme.sidebar_bg);
-        if let Some(color) = crate::ui::parse_color(workspace.color.as_deref()) {
-            self.fill(
-                Rect::new(
-                    rect.right().saturating_sub(4),
-                    rect.y + 4,
-                    3,
-                    rect.h.saturating_sub(8),
-                ),
-                color,
-            );
-        }
-        if workspace.active {
-            self.fill(rect, theme.sidebar_active);
-            self.fill(Rect::new(rect.x, rect.y, 3, rect.h), theme.accent);
-        }
+        // The whole sidebar column is already the shell fill, so a row paints
+        // no background of its own unless it is the active pill.
         let marker = match workspace.attention {
             berth_core::Attention::Error => Some(theme.attention_error),
             berth_core::Attention::NeedsInput => Some(theme.attention_input),
             berth_core::Attention::Info => Some(theme.accent),
             berth_core::Attention::None => None,
         };
-        if let Some(color) = marker {
-            self.fill(Rect::new(rect.x + 3, rect.y, 2, rect.h), color);
+        // A rounded pill for the active row, inset from the column edges so it
+        // reads as a chip rather than a full-width band. No thick left border.
+        let pill = Rect::new(
+            rect.x + 6,
+            rect.y + 1,
+            rect.w.saturating_sub(12),
+            rect.h.saturating_sub(2),
+        );
+        if workspace.active {
+            self.fill_rounded(pill, 6, theme.sidebar_active);
         }
-        let inner = rect.inset(1);
-        let x = inner.x + 10;
+        // The status dot at the left of the row: the workspace colour when set,
+        // else the attention colour, else a muted dot.
+        let dot_color = crate::ui::parse_color(workspace.color.as_deref())
+            .or(marker)
+            .unwrap_or(if workspace.active {
+                theme.text_secondary
+            } else {
+                theme.text_tertiary
+            });
+        let dot_radius = (cell.height / 4).max(3);
+        self.dot(
+            (pill.x + 10 + dot_radius, rect.y + rect.h / 2),
+            dot_radius,
+            dot_color,
+        );
+        let inner = rect;
+        let x = pill.x + 10 + dot_radius * 2 + 8;
         let mut y = inner.y + 5;
         let color = if workspace.active {
             theme.text_primary
@@ -1330,7 +1394,7 @@ impl<'a> Painter<'a> {
             &workspace.label,
             TextStyle::BOLD,
             color,
-            inner.w.saturating_sub(24),
+            inner.right().saturating_sub(x + 12),
         );
         y += cell.height;
         if let Some(agent) = &workspace.agent {
@@ -1348,7 +1412,7 @@ impl<'a> Painter<'a> {
                     &format!("{} · ", agent.name),
                     TextStyle::NORMAL,
                     theme.text_secondary,
-                    inner.w.saturating_sub(24),
+                    inner.right().saturating_sub(x + 12),
                 );
             let used = used
                 + self.text(
@@ -1357,7 +1421,7 @@ impl<'a> Painter<'a> {
                     agent.state_label,
                     TextStyle::BOLD,
                     agent.color,
-                    inner.w.saturating_sub(24),
+                    inner.right().saturating_sub(x + 12),
                 );
             if !agent.detail.is_empty() {
                 self.text_elided(
@@ -1366,7 +1430,7 @@ impl<'a> Painter<'a> {
                     &format!(" · {}", agent.detail),
                     TextStyle::NORMAL,
                     theme.text_tertiary,
-                    inner.w.saturating_sub(24),
+                    inner.right().saturating_sub(x + 12),
                 );
             }
         } else if compact {
@@ -1377,7 +1441,7 @@ impl<'a> Painter<'a> {
                 &workspace.detail,
                 TextStyle::NORMAL,
                 theme.text_tertiary,
-                inner.w.saturating_sub(24),
+                inner.right().saturating_sub(x + 12),
             );
         }
         if !compact {
@@ -1388,57 +1452,42 @@ impl<'a> Painter<'a> {
                 &workspace.detail,
                 TextStyle::NORMAL,
                 theme.text_tertiary,
-                inner.w.saturating_sub(24),
+                inner.right().saturating_sub(x + 12),
             );
         }
         if let Some(progress) = workspace.agent.as_ref().and_then(|agent| agent.progress) {
-            let width = (inner.w as f32 * progress.clamp(0.0, 1.0)) as usize;
+            let width = (pill.w as f32 * progress.clamp(0.0, 1.0)) as usize;
             self.fill(
-                Rect::new(inner.x, rect.bottom().saturating_sub(2), width, 2),
+                Rect::new(pill.x, rect.bottom().saturating_sub(2), width, 2),
                 theme.accent,
             );
         }
-        if workspace.unread > 0 || marker.is_some() {
-            let dot = Rect::new(rect.right().saturating_sub(14), rect.y + 14, 6, 6);
-            self.fill(dot, marker.unwrap_or(theme.accent));
+        if workspace.unread > 0 {
+            let dot_radius = (cell.height / 8).max(2);
+            self.dot(
+                (pill.right().saturating_sub(10), rect.y + rect.h / 2),
+                dot_radius,
+                marker.unwrap_or(theme.accent),
+            );
         }
     }
 
-    /// Draw a pane's tab strip: a rounded pill for the active tab, a hover tint
-    /// for the one under the pointer, a hairline between inactive neighbours and
-    /// a close cross.
+    /// Draw a pane's tab strip. The active tab is a pill with rounded top
+    /// corners that meets the terminal canvas below with no seam; inactive tabs
+    /// are plain text on the shell fill; a `+` button follows the last tab.
     pub fn tab_strip(&mut self, font: &mut FontRenderer, pane: &PaneView, theme: Theme) {
         let cell = font.cell();
         self.fill(pane.tab_bar, theme.tab_bar_bg);
-        let radius = (pane.tab_bar.h / 3).max(3);
-        for (index, tab) in pane.tabs.iter().enumerate() {
+        // Round the top corners by roughly 8 logical pixels: the tab height is
+        // scaled, so derive it from that rather than a fixed physical value.
+        let radius = (pane.tab_bar.h * 2 / 7).max(4);
+        for tab in pane.tabs.iter() {
             if tab.active {
-                // Inset the pill by a pixel so two adjacent tabs never merge.
-                let pill = Rect::new(
-                    tab.rect.x + 1,
-                    tab.rect.y + 1,
-                    tab.rect.w.saturating_sub(2),
-                    tab.rect.h.saturating_sub(1),
-                );
-                self.fill_rounded_top(pill, radius, theme.tab_active_bg);
-                // A 2px accent underline hugging the pill's bottom edge.
-                self.fill(
-                    Rect::new(pill.x, pill.bottom().saturating_sub(2), pill.w, 2),
-                    theme.accent,
-                );
-            } else {
-                if tab.hovered {
-                    self.blend(tab.rect, theme.tab_hover_bg, 210);
-                }
-                // A hairline on the left of every inactive tab that follows
-                // another, so a long strip reads as separate tabs rather than a
-                // solid bar.
-                if index > 0 {
-                    self.fill(
-                        Rect::new(tab.rect.x, tab.rect.y + 4, 1, tab.rect.h.saturating_sub(8)),
-                        theme.tab_separator,
-                    );
-                }
+                // The active fill reaches the strip's bottom edge, so it merges
+                // into the shared terminal canvas (both are the same colour).
+                self.fill_rounded_top(tab.rect, radius, theme.tab_active_bg);
+            } else if tab.hovered {
+                self.fill_rounded_top(tab.rect, radius, theme.tab_hover_bg);
             }
             let y = tab.rect.y + (tab.rect.h.saturating_sub(cell.height) / 2);
             let color = if tab.active || tab.hovered {
@@ -1446,13 +1495,27 @@ impl<'a> Painter<'a> {
             } else {
                 theme.tab_text_dim
             };
+            // Shell/process glyph then the compact title.
+            let mut x = tab.rect.x + 10;
+            let used = self.glyph(
+                font,
+                (x, y),
+                crate::ui::TAB_ICON,
+                TextStyle::NORMAL,
+                if tab.active {
+                    theme.tab_text
+                } else {
+                    theme.tab_text_dim
+                },
+            );
+            x += used + 6;
             self.text_elided(
                 font,
-                (tab.rect.x + 10, y),
+                (x, y),
                 &tab.title,
                 TextStyle::NORMAL,
                 color,
-                tab.rect.w.saturating_sub(cell.width * 3),
+                tab.close.x.saturating_sub(x + 4),
             );
             self.text(
                 font,
@@ -1461,17 +1524,23 @@ impl<'a> Painter<'a> {
                 TextStyle::NORMAL,
                 if tab.active {
                     theme.tab_text
-                } else if tab.hovered {
-                    theme.tab_text_dim
                 } else {
-                    theme.tab_separator
+                    theme.tab_text_dim
                 },
                 cell.width,
             );
         }
+        if let Some(rect) = pane.new_tab {
+            let icon = Rect::new(
+                rect.x + rect.w * 2 / 5,
+                rect.y + rect.h * 2 / 5,
+                (rect.w / 5).max(2),
+                (rect.h / 5).max(2),
+            );
+            self.plus_icon(icon, theme.tab_text_dim);
+        }
         if let Some(rect) = pane.overflow {
             self.fill(rect, theme.tab_bar_bg);
-            self.fill(Rect::new(rect.x, rect.y, 1, rect.h), theme.pane_border);
             self.text(
                 font,
                 (
@@ -1776,8 +1845,28 @@ fn can_shape_ltr(cell: &CellView, index: usize, cursor: Option<usize>) -> bool {
         && !cell.contents.is_empty()
         && cell.contents != " "
         && !cell.contents.starts_with('\u{10EEEE}')
-        && first
-            .is_some_and(|character| block_coverage(character).is_none() && !is_rtl_char(character))
+        && first.is_some_and(|character| {
+            block_coverage(character).is_none()
+                && !is_rtl_char(character)
+                // Icons, box drawing and powerline glyphs are fitted to their
+                // cell individually; shaping them into a run would undo that
+                // and let a wide icon overlap the neighbour.
+                && !is_cell_glyph(character)
+        })
+}
+
+/// Characters drawn one-per-cell with cell-fitting: the Nerd Font / Powerline
+/// Private Use Area, box drawing and block elements. They never join a shaped
+/// run, so their per-glyph fit is preserved.
+fn is_cell_glyph(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x2500..=0x257F
+            | 0x2580..=0x259F
+            | 0xE000..=0xF8FF
+            | 0xF0000..=0xFFFFD
+            | 0x100000..=0x10FFFD
+    )
 }
 
 fn same_run_style(first: &CellView, cell: &CellView) -> bool {
@@ -2294,6 +2383,7 @@ mod tests {
             focused: true,
             tabs: Vec::new(),
             tab_bar: Rect::new(0, 0, 0, 0),
+            new_tab: None,
             attention_flash: false,
             overflow: None,
         };
@@ -2317,8 +2407,9 @@ mod tests {
             status: Some(1),
             duration_ms: None,
         }]);
-        // The tick starts two pixels down, so the row's first line is clear.
-        assert!(buffer[..4].iter().all(|pixel| *pixel == 0));
+        // The tick starts two pixels down, so the row's first line is the plain
+        // terminal background, not the tick colour.
+        assert!(buffer[..4].iter().all(|pixel| *pixel == theme.terminal_bg));
         assert!(
             buffer[20..40].contains(&theme.attention_error),
             "the failed prompt was not painted red"
@@ -2340,8 +2431,11 @@ mod tests {
 
     #[test]
     fn given_no_marks_then_the_gutter_stays_empty() {
+        let theme = Theme::default();
         let buffer = paint_gutter(Vec::new());
-        assert!(buffer.iter().all(|pixel| *pixel == 0));
+        // The gutter fills the terminal background, so "empty" means every pixel
+        // is that fill, with no tick colour painted on top.
+        assert!(buffer.iter().all(|pixel| *pixel == theme.terminal_bg));
     }
 
     #[test]

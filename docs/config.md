@@ -432,6 +432,11 @@ settings row is labelled **VT engine (relaunch)**.
 
 - `compactSidebar: true` reduces row height from 62 to 52 points and hides the
   metadata line (workspace name, cwd, git branch, listening ports).
+- The sidebar never collapses to nothing: the collapse toggle in its top row
+  shrinks it to a ~50px icon rail that keeps the expand toggle, the
+  new-workspace `+` and one coloured dot per workspace. `toggleSidebar` switches
+  between the full width and that rail. `sidebarWidth` is the expanded width,
+  clamped to 220–360 points.
 
 ## Selection and search
 

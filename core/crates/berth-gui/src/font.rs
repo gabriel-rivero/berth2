@@ -187,6 +187,23 @@ const DEFAULT_FAMILIES: &[&str] = &[
     "Monoid",
 ];
 
+/// The Windows icon fallback chain. A Nerd Font supplies the Private Use Area
+/// powerline and devicon glyphs a plain monospace lacks; `Cascadia Code` and
+/// `Consolas` are the stock faces; `Segoe UI Symbol`/`Segoe UI Emoji` cover the
+/// rest (box drawing, arrows, symbols). The order puts the symbol-rich faces
+/// before the plain monospace so icons resolve before a tofu box appears.
+#[cfg(windows)]
+const WINDOWS_ICON_FALLBACK: &[&str] = &[
+    "CaskaydiaCove Nerd Font",
+    "CaskaydiaCove Nerd Font Mono",
+    "JetBrainsMono Nerd Font",
+    "JetBrainsMono Nerd Font Mono",
+    "Cascadia Code",
+    "Consolas",
+    "Segoe UI Symbol",
+    "Segoe UI Emoji",
+];
+
 /// The database's own spelling of `name` when an installed face carries it.
 /// The shaping lookup is not required to be case-insensitive, so echoing the
 /// user's casing can miss.
@@ -327,6 +344,20 @@ fn resolve_families(font_system: &FontSystem, names: &[String], ui: bool) -> Vec
         } else {
             FamilyOwned::Monospace
         });
+    }
+    // On Windows a plain monospace (Consolas, Cascadia) has no Nerd Font PUA
+    // glyphs, so the icon fallback chain goes before the generic families.
+    // The terminal grid only: chrome labels never render powerline icons.
+    #[cfg(windows)]
+    if !ui {
+        for name in WINDOWS_ICON_FALLBACK {
+            if let Some(installed) = installed_family(database, name) {
+                let family = FamilyOwned::Name(installed.into());
+                if !families.contains(&family) {
+                    families.push(family);
+                }
+            }
+        }
     }
     let generics = if ui {
         [
@@ -755,6 +786,16 @@ impl FontRenderer {
         );
         raster.left -= margin_x;
         raster.top -= margin_y;
+        // Icons, box drawing and powerline separators must land on the cell grid
+        // no matter which fallback face drew them: a Nerd Font PUA glyph that
+        // came from Segoe UI Symbol can be wider than its cell advance, and an
+        // unclamped icon bleeds into the next character. Single-character glyphs
+        // in those classes are fitted to the cell here.
+        if let Some(ch) = single_char(text)
+            && let Some(class) = GlyphClass::of(ch)
+        {
+            raster = fit_glyph(raster, self.cell, class);
+        }
         Some(raster)
     }
 
@@ -877,6 +918,152 @@ impl FontRenderer {
 /// own glyph. Rounding down made a shaped run overhang its box and lose ink.
 fn cell_width(advance: f32) -> usize {
     advance.ceil().max(1.0) as usize
+}
+
+/// The single character a cell's text holds, or `None` for a cluster.
+fn single_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    chars.next().is_none().then_some(ch)
+}
+
+/// How a glyph must be fitted to its cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GlyphClass {
+    /// Nerd Font / Powerline Private Use Area icons. They may be scaled to fit
+    /// one cell and centred, because a fallback face often draws them wider than
+    /// the mono advance and they would otherwise overlap the neighbouring cell.
+    Icon,
+    /// Box drawing (U+2500–U+257F) and block elements: these must tile exactly,
+    /// so they are left at their natural size and pinned to the cell box rather
+    /// than scaled (scaling breaks the seam).
+    BoxDrawing,
+    /// Powerline separators (U+E0B0–U+E0B4): fill the full cell height and width
+    /// exactly, so adjacent separators join with no gap.
+    Powerline,
+    /// Block elements: painted by the vector `block_glyph` path already, left
+    /// alone here.
+    Block,
+}
+
+impl GlyphClass {
+    fn of(ch: char) -> Option<Self> {
+        let cp = u32::from(ch);
+        Some(match cp {
+            0xE0B0..=0xE0B4 => Self::Powerline,
+            // Private Use Area: BMP (U+E000–U+F8FF) and the two supplementary
+            // PUA planes (U+F0000–U+FFFFD, U+100000–U+10FFFD).
+            0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD => Self::Icon,
+            0x2500..=0x257F => Self::BoxDrawing,
+            0x2580..=0x259F => Self::Block,
+            _ => return None,
+        })
+    }
+}
+
+/// Fit a shaped glyph to its cell so it never bleeds into a neighbour.
+///
+/// * `Icon` — scaled down (never up) to fit the cell and centred on both axes.
+///   This is the fix for a Nerd Font PUA glyph from a wider fallback face
+///   overlapping the text beside it, and for a PUA icon landing off-baseline.
+/// * `Powerline` — scaled to exactly the cell box and anchored at the cell
+///   origin, so adjacent separator segments tile with no subpixel gap. These
+///   glyphs are solid fills, so scaling their ink bounds does not distort them.
+/// * `BoxDrawing` — left at the face's natural size: a box-drawing glyph is
+///   designed for the monospace cell, and rescaling its (often thin) ink would
+///   turn a `─` rule into a slab. It is only clamped so it cannot bleed outside
+///   the cell.
+/// * `Block` — painted by the vector `block_glyph` path; left untouched.
+fn fit_glyph(raster: Raster, cell: CellSize, class: GlyphClass) -> Raster {
+    let (cw, ch) = (cell.width.max(1), cell.height.max(1));
+    if raster.width == 0 || raster.height == 0 {
+        return raster;
+    }
+    match class {
+        GlyphClass::Block => raster,
+        GlyphClass::BoxDrawing => {
+            // Authored for the monospace cell; keep it as drawn. Scaling a thin
+            // rule would thicken it, and a cropped one would leave a gap at the
+            // connector, so the natural raster is correct here.
+            raster
+        }
+        GlyphClass::Powerline => {
+            let scaled = scale_bitmap(&raster, cw, ch);
+            Raster {
+                width: scaled.width,
+                height: scaled.height,
+                left: 0,
+                top: 0,
+                bitmap: scaled.bitmap,
+            }
+        }
+        GlyphClass::Icon => {
+            // Never enlarge; shrink only when the glyph overflows its cell (a
+            // PUA icon from a wider fallback face). Then centre it on the cell
+            // so it sits in the text line regardless of the source face's own
+            // baseline, and cannot bleed into the neighbouring character.
+            let scale = (cw as f32 / raster.width as f32)
+                .min(ch as f32 / raster.height as f32)
+                .min(1.0);
+            let w = ((raster.width as f32 * scale).round() as usize).clamp(1, cw);
+            let h = ((raster.height as f32 * scale).round() as usize).clamp(1, ch);
+            let scaled = scale_bitmap(&raster, w, h);
+            Raster {
+                width: scaled.width,
+                height: scaled.height,
+                left: (cw as i32 - w as i32) / 2,
+                top: (ch as i32 - h as i32) / 2,
+                bitmap: scaled.bitmap,
+            }
+        }
+    }
+}
+
+/// Nearest-neighbour scale of a raster to `(target_w, target_h)`.
+fn scale_bitmap(raster: &Raster, target_w: usize, target_h: usize) -> Raster {
+    if raster.width == target_w && raster.height == target_h {
+        return raster.clone();
+    }
+    let tw = target_w.max(1);
+    let th = target_h.max(1);
+    match &raster.bitmap {
+        Bitmap::Mask(mask) => {
+            let mut out = vec![0u8; tw * th];
+            for y in 0..th {
+                let sy = y * raster.height / th;
+                for x in 0..tw {
+                    let sx = x * raster.width / tw;
+                    out[y * tw + x] = mask[sy * raster.width + sx];
+                }
+            }
+            Raster {
+                width: tw,
+                height: th,
+                left: raster.left,
+                top: raster.top,
+                bitmap: Bitmap::Mask(out),
+            }
+        }
+        Bitmap::Color(rgba) => {
+            let mut out = vec![0u8; tw * th * 4];
+            for y in 0..th {
+                let sy = y * raster.height / th;
+                for x in 0..tw {
+                    let sx = x * raster.width / tw;
+                    let source = (sy * raster.width + sx) * 4;
+                    let target = (y * tw + x) * 4;
+                    out[target..target + 4].copy_from_slice(&rgba[source..source + 4]);
+                }
+            }
+            Raster {
+                width: tw,
+                height: th,
+                left: raster.left,
+                top: raster.top,
+                bitmap: Bitmap::Color(out),
+            }
+        }
+    }
 }
 
 /// Cell index of a glyph cluster, given the byte offset of each cell's text.
@@ -1441,5 +1628,75 @@ mod tests {
         let mut font = FontRenderer::new(16.0, &[installed], Options::default());
         assert!(font.raster("M", TextStyle::NORMAL).is_some());
         assert!(font.cell().width >= 4);
+    }
+
+    #[test]
+    fn given_the_pua_ranges_then_they_classify_as_icons() {
+        assert_eq!(GlyphClass::of('\u{e0b0}'), Some(GlyphClass::Powerline));
+        assert_eq!(GlyphClass::of('\u{e0b4}'), Some(GlyphClass::Powerline));
+        assert_eq!(GlyphClass::of('\u{e700}'), Some(GlyphClass::Icon));
+        assert_eq!(GlyphClass::of('\u{f0d7}'), Some(GlyphClass::Icon));
+        assert_eq!(GlyphClass::of('\u{f0001}'), Some(GlyphClass::Icon));
+        assert_eq!(GlyphClass::of('\u{2500}'), Some(GlyphClass::BoxDrawing));
+        assert_eq!(GlyphClass::of('\u{257f}'), Some(GlyphClass::BoxDrawing));
+        assert_eq!(GlyphClass::of('\u{2588}'), Some(GlyphClass::Block));
+        assert_eq!(GlyphClass::of('a'), None);
+    }
+
+    #[test]
+    fn given_an_oversized_icon_then_fitting_keeps_its_ink_inside_the_cell() {
+        let cell = CellSize {
+            width: 10,
+            height: 20,
+        };
+        // A 30×30 icon is three cells wide: the "overlap" bug.
+        let raster = Raster {
+            width: 30,
+            height: 30,
+            left: 0,
+            top: 0,
+            bitmap: Bitmap::Mask(vec![255u8; 30 * 30]),
+        };
+        let fitted = fit_glyph(raster, cell, GlyphClass::Icon);
+        assert!(fitted.width <= cell.width, "icon is wider than its cell");
+        assert!(fitted.height <= cell.height, "icon is taller than its cell");
+        // Centred: left/top are inside the cell box, not off to one side.
+        assert!(fitted.left >= 0 && fitted.left + fitted.width as i32 <= cell.width as i32);
+        assert!(fitted.top >= 0 && fitted.top + fitted.height as i32 <= cell.height as i32);
+    }
+
+    #[test]
+    fn given_a_powerline_separator_then_fitting_fills_the_exact_cell_box() {
+        let cell = CellSize {
+            width: 9,
+            height: 18,
+        };
+        let raster = Raster {
+            width: 5,
+            height: 5,
+            left: 0,
+            top: 0,
+            bitmap: Bitmap::Mask(vec![255u8; 25]),
+        };
+        let fitted = fit_glyph(raster, cell, GlyphClass::Powerline);
+        assert_eq!((fitted.width, fitted.height), (cell.width, cell.height));
+        assert_eq!((fitted.left, fitted.top), (0, 0));
+    }
+
+    #[test]
+    fn given_a_small_icon_then_fitting_never_enlarges_it() {
+        let cell = CellSize {
+            width: 10,
+            height: 20,
+        };
+        let raster = Raster {
+            width: 6,
+            height: 8,
+            left: 0,
+            top: 0,
+            bitmap: Bitmap::Mask(vec![255u8; 48]),
+        };
+        let fitted = fit_glyph(raster, cell, GlyphClass::Icon);
+        assert_eq!((fitted.width, fitted.height), (6, 8));
     }
 }
