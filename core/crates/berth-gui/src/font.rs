@@ -187,22 +187,49 @@ const DEFAULT_FAMILIES: &[&str] = &[
     "Monoid",
 ];
 
-/// The Windows icon fallback chain. A Nerd Font supplies the Private Use Area
-/// powerline and devicon glyphs a plain monospace lacks; `Cascadia Code` and
-/// `Consolas` are the stock faces; `Segoe UI Symbol`/`Segoe UI Emoji` cover the
-/// rest (box drawing, arrows, symbols). The order puts the symbol-rich faces
-/// before the plain monospace so icons resolve before a tofu box appears.
+/// The Windows symbol fallback used only when no Nerd Font is installed. A Nerd
+/// Font, discovered dynamically, supplies the Private Use Area powerline and
+/// devicon glyphs; failing that, `Segoe UI Symbol`/`Segoe UI Emoji` cover the
+/// box drawing, arrows and symbols, so a machine without a Nerd Font still
+/// resolves icons to a symbol face rather than a tofu box.
 #[cfg(windows)]
-const WINDOWS_ICON_FALLBACK: &[&str] = &[
-    "CaskaydiaCove Nerd Font",
-    "CaskaydiaCove Nerd Font Mono",
-    "JetBrainsMono Nerd Font",
-    "JetBrainsMono Nerd Font Mono",
-    "Cascadia Code",
-    "Consolas",
-    "Segoe UI Symbol",
-    "Segoe UI Emoji",
-];
+const WINDOWS_SYMBOL_FALLBACK: &[&str] = &["Segoe UI Symbol", "Segoe UI Emoji"];
+
+/// Every installed family that is a Nerd Font patch, ordered so a
+/// monospace-variant face comes first (its icons are sized for a single cell),
+/// then the proportional ones. Nerd Font builds name their families
+/// `<prefix> Nerd Font`, `<prefix> Nerd Font Mono`, `<prefix> Nerd Font Propo`,
+/// so matching the `Nerd Font` marker finds whatever build the user has instead
+/// of relying on one hard-coded name.
+fn nerd_icon_families(database: &fontdb::Database) -> Vec<String> {
+    let mut mono: Vec<String> = Vec::new();
+    let mut other: Vec<String> = Vec::new();
+    for face in database.faces() {
+        let Some((name, _)) = face.families.first() else {
+            continue;
+        };
+        if !name.contains("Nerd Font") {
+            continue;
+        }
+        // The "Mono" (and the fixed-pitch "DZ"/"M"/"S" single-width) variants
+        // draw icons sized for one cell; the "Propo" variants are proportional.
+        let target = if name.contains("Propo") {
+            &mut other
+        } else {
+            &mut mono
+        };
+        if !target
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
+        {
+            target.push(name.clone());
+        }
+    }
+    mono.sort_by_key(|name| name.to_lowercase());
+    other.sort_by_key(|name| name.to_lowercase());
+    mono.extend(other);
+    mono
+}
 
 /// The database's own spelling of `name` when an installed face carries it.
 /// The shaping lookup is not required to be case-insensitive, so echoing the
@@ -345,12 +372,24 @@ fn resolve_families(font_system: &FontSystem, names: &[String], ui: bool) -> Vec
             FamilyOwned::Monospace
         });
     }
-    // On Windows a plain monospace (Consolas, Cascadia) has no Nerd Font PUA
-    // glyphs, so the icon fallback chain goes before the generic families.
-    // The terminal grid only: chrome labels never render powerline icons.
-    #[cfg(windows)]
+    // A plain monospace (Consolas, Cascadia) has no Nerd Font PUA glyphs, so
+    // the icon fallback chain goes before the generic families. The chain is
+    // discovered from the installed faces rather than hard-coded: Nerd Font
+    // family names vary by build (`MesloLGS Nerd Font`, `CaskaydiaCove Nerd
+    // Font`, `JetBrainsMono Nerd Font`, …), so a fixed name list misses the one
+    // the user actually installed. The terminal grid only: chrome labels never
+    // render powerline icons.
     if !ui {
-        for name in WINDOWS_ICON_FALLBACK {
+        for name in nerd_icon_families(database) {
+            let family = FamilyOwned::Name(name.into());
+            if !families.contains(&family) {
+                families.push(family);
+            }
+        }
+        // After any Nerd Font, the stock faces cover box drawing and symbols a
+        // mis-encoded or missing icon would otherwise render as tofu.
+        #[cfg(windows)]
+        for name in WINDOWS_SYMBOL_FALLBACK {
             if let Some(installed) = installed_family(database, name) {
                 let family = FamilyOwned::Name(installed.into());
                 if !families.contains(&family) {
@@ -1698,5 +1737,51 @@ mod tests {
         };
         let fitted = fit_glyph(raster, cell, GlyphClass::Icon);
         assert_eq!((fitted.width, fitted.height), (6, 8));
+    }
+
+    /// A machine with no Nerd Font draws a PUA icon from a symbol fallback
+    /// (Segoe UI Symbol), which is often wider than the mono cell. That is the
+    /// reported overlap. This forces the stock-only face list (bypassing the
+    /// dynamic Nerd discovery, which would otherwise re-add the installed Meslo
+    /// Nerd Font on a developer machine) and asserts the fitted raster never
+    /// exceeds the cell.
+    #[test]
+    fn given_no_nerd_font_then_a_pua_icon_is_fitted_to_the_cell() {
+        // Build, then replace the resolved families with stock faces only, so
+        // this test exercises the fallback path regardless of what is installed.
+        let mut font = FontRenderer::new(24.0, &[], Options::default());
+        let mut stock: Vec<FamilyOwned> = Vec::new();
+        for name in ["Consolas", "Segoe UI Symbol"] {
+            if let Some(installed) = installed_family(font.font_system.db(), name) {
+                stock.push(FamilyOwned::Name(installed.into()));
+            }
+        }
+        if stock.is_empty() {
+            return; // no stock symbol face on this machine; nothing to assert
+        }
+        font.families = stock;
+        let cell = font.cell();
+        for ch in ['\u{E0B0}', '\u{E0A0}', '\u{E5FF}', '\u{F126}'] {
+            let mut b = [0u8; 4];
+            let Some(raster) = font.raster(ch.encode_utf8(&mut b), TextStyle::NORMAL) else {
+                // A face may not carry the glyph at all; that is not overlap.
+                continue;
+            };
+            assert!(
+                raster.width <= cell.width,
+                "U+{:04X} raster width {} exceeds cell {}",
+                u32::from(ch),
+                raster.width,
+                cell.width
+            );
+            assert!(
+                raster.left >= 0 && raster.left + raster.width as i32 <= cell.width as i32,
+                "U+{:04X} raster spans [{}, {}] outside cell width {}",
+                u32::from(ch),
+                raster.left,
+                raster.left + raster.width as i32,
+                cell.width
+            );
+        }
     }
 }

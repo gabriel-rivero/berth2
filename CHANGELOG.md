@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Nerd Font and box-drawing glyphs render in the right place and size on
+  Windows.** The 0.27.0 icon fallback named `CaskaydiaCove`/`JetBrainsMono`
+  Nerd Fonts in a fixed list, so a machine running any other Nerd Font build
+  (`MesloLG… Nerd Font` here) matched nothing and fell through to Segoe MDL2 /
+  Segoe UI Symbol, which drew wrong or missing icons. The fallback is now
+  discovered from the installed faces: any family tagged `Nerd Font` is used,
+  monospace variants first. Powerline separators and Private Use Area icons are
+  fitted to the cell so they cannot overlap the neighbouring character.
+- **Box-drawing characters tile seamlessly.** Font box-drawing glyphs can be
+  wider or taller than the cell (a face drew `─` 34px wide in a 29px cell) and
+  their corners sit off the cell centre, so connectors left gaps and junctions
+  were misaligned. `U+2500–U+257F` is now drawn analytically as vector rules that
+  exactly span each cell, so horizontal runs, vertical runs and corners join with
+  no seam — matching what the fallback fonts could not guarantee.
+
 ## 0.27.0 — 2026-12-06
 
 ### Features

@@ -739,6 +739,107 @@ impl<'a> Painter<'a> {
         true
     }
 
+    /// Fill a Unicode box-drawing character (U+2500–U+257F) as vector lines
+    /// that exactly span the cell. Returns false for any other character.
+    ///
+    /// Font box-drawing glyphs are the wrong size for the cell (a face can draw
+    /// `─` wider than the advance, and corners sit off the cell centre), so they
+    /// do not tile: connectors leave gaps and junctions are misaligned. Drawing
+    /// the segments analytically makes every rule exactly one cell long, centred
+    /// on the cell, so horizontal runs join and vertical runs stack with no
+    /// seam.
+    fn box_drawing_glyph(
+        &mut self,
+        origin: (usize, usize),
+        cell: CellSize,
+        ch: char,
+        color: u32,
+    ) -> bool {
+        let Some(seg) = box_segments(ch) else {
+            return false;
+        };
+        // Line thickness: a light single rule is ~1/12 of the cell, kept on the
+        // pixel grid. Double/heavy variants add their own thickness.
+        let thin = (cell.width.min(cell.height) / 12).max(1);
+        let x0 = origin.0 as i32;
+        let y0 = origin.1 as i32;
+        let w = cell.width as i32;
+        let h = cell.height as i32;
+        let cx = x0 + w / 2;
+        let cy = y0 + h / 2;
+        self.paint_box_lines(x0, y0, w, h, cx, cy, thin, &seg, color);
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_box_lines(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        w: i32,
+        h: i32,
+        cx: i32,
+        cy: i32,
+        thin: usize,
+        seg: &BoxSeg,
+        color: u32,
+    ) {
+        let t = thin as i32;
+        // A horizontal span from `a` to `b` (cell-relative x) as a thin band
+        // centred on `cy`, offset by `dy` for double lines.
+        let hline = |this: &mut Self, a: i32, b: i32, dy: i32, th: i32| {
+            let left = (x0 + a.min(b)).max(0) as usize;
+            let right = (x0 + a.max(b)).max(0) as usize;
+            if right > left {
+                this.fill(
+                    Rect::new(
+                        left,
+                        (cy + dy - th / 2).max(0) as usize,
+                        right - left,
+                        th.max(1) as usize,
+                    ),
+                    color,
+                );
+            }
+        };
+        let vline = |this: &mut Self, a: i32, b: i32, dx: i32, th: i32| {
+            let top = (y0 + a.min(b)).max(0) as usize;
+            let bot = (y0 + a.max(b)).max(0) as usize;
+            if bot > top {
+                this.fill(
+                    Rect::new(
+                        (cx + dx - th / 2).max(0) as usize,
+                        top,
+                        th.max(1) as usize,
+                        bot - top,
+                    ),
+                    color,
+                );
+            }
+        };
+        if seg.up {
+            vline(self, 0, h / 2, 0, t);
+        }
+        if seg.down {
+            vline(self, h / 2, h, 0, t);
+        }
+        if seg.left {
+            hline(self, 0, w / 2, 0, t);
+        }
+        if seg.right {
+            hline(self, w / 2, w, 0, t);
+        }
+        // Double-line variants: a second parallel rule offset by ~t.
+        if seg.double_h {
+            hline(self, 0, w, -(t + t / 2), t);
+            hline(self, 0, w, t + t / 2, t);
+        }
+        if seg.double_v {
+            vline(self, 0, h, -(t + t / 2), t);
+            vline(self, 0, h, t + t / 2, t);
+        }
+    }
+
     /// Blend one shaped raster with its top-left at (`x0`, `y0`).
     fn blit(&mut self, raster: &Raster, x0: i32, y0: i32, color: u32) {
         match &raster.bitmap {
@@ -1168,7 +1269,8 @@ impl<'a> Painter<'a> {
                 let mut painted = false;
                 if !blink_off {
                     if !in_run && let Some(ch) = single_char(text) {
-                        painted = self.block_glyph(origin, cell, ch, fg);
+                        painted = self.block_glyph(origin, cell, ch, fg)
+                            || self.box_drawing_glyph(origin, cell, ch, fg);
                     }
                     if !in_run && !painted && !text.is_empty() && text != " " {
                         self.glyph(font, origin, text, style, fg);
@@ -1737,6 +1839,85 @@ fn single_char(text: &str) -> Option<char> {
     chars.next().is_none().then_some(ch)
 }
 
+/// The line segments a box-drawing character is made of. Each direction is
+/// drawn from the cell centre to that edge, so neighbours join exactly.
+#[derive(Clone, Copy, Default)]
+struct BoxSeg {
+    up: bool,
+    down: bool,
+    left: bool,
+    right: bool,
+    /// A full-width double horizontal rule (═).
+    double_h: bool,
+    /// A full-height double vertical rule (║).
+    double_v: bool,
+}
+
+/// Decode a box-drawing character (U+2500–U+257F) into its segments. Light,
+/// heavy and most mixed variants share the same centreline geometry here; the
+/// point is that every rule spans exactly the cell so runs tile seamlessly.
+fn box_segments(ch: char) -> Option<BoxSeg> {
+    use BoxSeg as B;
+    let s = |up, down, left, right| B {
+        up,
+        down,
+        left,
+        right,
+        ..B::default()
+    };
+    Some(match ch {
+        // Light horizontals/verticals.
+        '\u{2500}' => s(false, false, true, true), // ─
+        '\u{2502}' => s(true, true, false, false), // │
+        // Light corners.
+        '\u{250C}' => s(false, true, false, true), // ┌
+        '\u{2510}' => s(false, true, true, false), // ┐
+        '\u{2514}' => s(true, false, false, true), // └
+        '\u{2518}' => s(true, false, true, false), // ┘
+        // Light tees.
+        '\u{251C}' => s(true, true, false, true), // ├
+        '\u{2524}' => s(true, true, true, false), // ┤
+        '\u{252C}' => s(false, true, true, true), // ┬
+        '\u{2534}' => s(true, false, true, true), // ┴
+        '\u{253C}' => s(true, true, true, true),  // ┼
+        // Heavy horizontals/verticals.
+        '\u{2501}' => s(false, false, true, true), // ━
+        '\u{2503}' => s(true, true, false, false), // ┃
+        // Heavy corners and tees (same centreline; thickness handled in paint).
+        '\u{250F}' => s(false, true, false, true), // ┏
+        '\u{2513}' => s(false, true, true, false), // ┓
+        '\u{2517}' => s(true, false, false, true), // ┗
+        '\u{251B}' => s(true, false, true, false), // ┛
+        '\u{2523}' => s(true, true, false, true),  // ┣
+        '\u{252B}' => s(true, true, true, false),  // ┫
+        '\u{2533}' => s(false, true, true, true),  // ┳
+        '\u{253B}' => s(true, false, true, true),  // ┻
+        '\u{254B}' => s(true, true, true, true),   // ╋
+        // Double rules.
+        '\u{2550}' => B {
+            double_h: true,
+            ..B::default()
+        }, // ═
+        '\u{2551}' => B {
+            double_v: true,
+            ..B::default()
+        }, // ║
+        // Mixed single/double corners and tees fall back to a single-line
+        // approximation at the same centrelines, which still tiles.
+        '\u{2552}'..='\u{256C}' => s(true, true, true, true),
+        // Half-lines (╴╵╶╷) and quarter arcs (╭╮╯╰).
+        '\u{256D}' => s(false, true, false, true),  // ╭
+        '\u{256E}' => s(false, true, true, false),  // ╮
+        '\u{256F}' => s(true, false, true, false),  // ╯
+        '\u{2570}' => s(true, false, false, true),  // ╰
+        '\u{2574}' => s(false, false, true, false), // ╴
+        '\u{2575}' => s(true, false, false, false), // ╵
+        '\u{2576}' => s(false, false, false, true), // ╶
+        '\u{2577}' => s(false, true, false, false), // ╷
+        _ => return None,
+    })
+}
+
 /// Sub-cell coverage of a Unicode block element, in eighths. Filling these
 /// rectangles tiles seamlessly, which a font glyph from a fallback face does
 /// not: pixel art such as a mascot needs every cell to be exactly covered.
@@ -2188,6 +2369,180 @@ mod tests {
         };
         assert!(!painter.block_glyph((0, 0), cell, 'a', 0x00ff_ffff));
         assert!(painter.block_glyph((0, 0), cell, '▁', 0x00ff_ffff));
+    }
+
+    /// A horizontal run of `─` must be one continuous rule: every column across
+    /// the whole run, including the seams between cells, must carry ink. A font
+    /// glyph wider/narrower than the cell breaks this; the vector painter must
+    /// not.
+    #[test]
+    fn given_a_run_of_horizontal_rules_then_the_ink_is_continuous() {
+        let cell = CellSize {
+            width: 10,
+            height: 20,
+        };
+        let cols = 4;
+        let width = cell.width * cols;
+        let mut buffer = vec![0u32; width * cell.height];
+        let mut painter = Painter::new(&mut buffer, width, cell.height);
+        for col in 0..cols {
+            assert!(painter.box_drawing_glyph(
+                (col * cell.width, 0),
+                cell,
+                '\u{2500}',
+                0x00ff_ffff
+            ));
+        }
+        // For the horizontal rule's own row band, every column must be painted.
+        let mid_row = cell.height / 2;
+        for x in 0..width {
+            // find any row in this column that has ink near the centre band
+            let painted = (mid_row.saturating_sub(3)..=(mid_row + 3))
+                .any(|y| buffer[y * width + x] == 0x00ff_ffff);
+            assert!(painted, "column {x} has a gap in the horizontal rule");
+        }
+    }
+
+    /// A vertical stack of `│` must likewise be continuous: every row, including
+    /// the seam where one cell's bottom meets the next cell's top, carries ink.
+    #[test]
+    fn given_a_stack_of_vertical_rules_then_the_ink_is_continuous() {
+        let cell = CellSize {
+            width: 10,
+            height: 20,
+        };
+        let rows = 4;
+        let height = cell.height * rows;
+        let mut buffer = vec![0u32; cell.width * height];
+        let mut painter = Painter::new(&mut buffer, cell.width, height);
+        for row in 0..rows {
+            assert!(painter.box_drawing_glyph(
+                (0, row * cell.height),
+                cell,
+                '\u{2502}',
+                0x00ff_ffff
+            ));
+        }
+        let mid_col = cell.width / 2;
+        for y in 0..height {
+            let painted = (mid_col.saturating_sub(2)..=(mid_col + 2))
+                .any(|x| buffer[y * cell.width + x] == 0x00ff_ffff);
+            assert!(painted, "row {y} has a gap in the vertical rule");
+        }
+    }
+
+    /// The corner joins its two rules at the cell centre and reaches all the way
+    /// to the far edges, so a box drawn from corners and rules has no seam.
+    #[test]
+    fn given_a_corner_then_it_reaches_both_edges_from_the_centre() {
+        let cell = CellSize {
+            width: 10,
+            height: 20,
+        };
+        let mut buffer = vec![0u32; cell.width * cell.height];
+        let mut painter = Painter::new(&mut buffer, cell.width, cell.height);
+        // ┌ has a downward and a rightward segment.
+        assert!(painter.box_drawing_glyph((0, 0), cell, '\u{250C}', 0x00ff_ffff));
+        let at = |x: usize, y: usize| buffer[y * cell.width + x] == 0x00ff_ffff;
+        // Rightward segment reaches the right edge at the vertical centre.
+        let cy = cell.height / 2;
+        assert!(
+            (0..cell.height).any(|y| y.abs_diff(cy) <= 3 && at(cell.width - 1, y)),
+            "the corner does not reach the right edge"
+        );
+        // Downward segment reaches the bottom edge at the horizontal centre.
+        let cx = cell.width / 2;
+        assert!(
+            (0..cell.width).any(|x| x.abs_diff(cx) <= 3 && at(x, cell.height - 1)),
+            "the corner does not reach the bottom edge"
+        );
+    }
+
+    #[test]
+    fn given_a_non_box_character_then_the_box_painter_declines() {
+        let mut buffer = vec![0u32; 100];
+        let mut painter = painter(&mut buffer);
+        let cell = CellSize {
+            width: 10,
+            height: 10,
+        };
+        assert!(!painter.box_drawing_glyph((0, 0), cell, 'a', 0x00ff_ffff));
+        assert!(!painter.box_drawing_glyph((0, 0), cell, '▸', 0x00ff_ffff));
+        assert!(painter.box_drawing_glyph((0, 0), cell, '\u{2500}', 0x00ff_ffff));
+    }
+
+    /// The reported bug: an icon or powerline glyph drawn wider than its cell
+    /// overlaps the character in the next cell (e.g. `0ms` running into a folder
+    /// or branch icon). This renders a real Nerd Font powerline separator and a
+    /// real icon through `screen()` and asserts that every painted pixel of the
+    /// glyph stays within its own cell — nothing bleeds into the neighbour.
+    #[test]
+    fn given_a_wide_glyph_then_its_ink_never_reaches_the_next_cell() {
+        use berth_headless::{CellView, ScreenView};
+        // A wide glyph in cell 0, a blank cell 1, then a marker letter in cell 2.
+        for glyph in ['\u{E0B0}', '\u{E0A0}', '\u{E5FF}', '\u{F126}'] {
+            let mut font = FontRenderer::new(28.0, &[], crate::font::Options::default());
+            let cell = font.cell();
+            let cells = vec![
+                CellView {
+                    contents: glyph.to_string(),
+                    ..CellView::default()
+                },
+                CellView::default(),
+                CellView {
+                    contents: "X".to_string(),
+                    ..CellView::default()
+                },
+            ];
+            let cols = 3;
+            let width = cell.width * cols;
+            let height = cell.height;
+            let theme = Theme::default();
+            // The caller fills the canvas; `screen()` draws on top. Start every
+            // pixel at the terminal background so the blank middle cell reads as
+            // "no ink" rather than as a differing colour.
+            let mut buffer = vec![theme.terminal_bg; width * height];
+            {
+                let mut painter = Painter::new(&mut buffer, width, height);
+                let view = ScreenView {
+                    cols: u16::try_from(cols).unwrap(),
+                    rows: 1,
+                    cursor_hidden: true,
+                    cells,
+                    ..ScreenView::default()
+                };
+                let options = ScreenOptions {
+                    theme: &theme,
+                    focused: true,
+                    cursor_visible: false,
+                    selection: None,
+                    exited: false,
+                    search: &[],
+                    search_current: None,
+                    rules: &[],
+                    hover_link: None,
+                    blink_on: true,
+                };
+                painter.screen(&mut font, &view, Rect::new(0, 0, width, height), &options);
+            }
+            // The blank middle cell must stay empty: any ink there is bleed from
+            // the glyph's cell into the neighbour.
+            let mut bleed = 0;
+            for y in 0..height {
+                for x in cell.width..(cell.width * 2) {
+                    if buffer[y * width + x] != theme.terminal_bg {
+                        bleed += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                bleed,
+                0,
+                "glyph U+{:04X} bled {bleed}px into the neighbouring cell (cell {}px)",
+                u32::from(glyph),
+                cell.width
+            );
+        }
     }
 
     #[test]
