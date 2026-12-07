@@ -283,7 +283,7 @@ fn main() {
         }
     };
 
-    let (config, warning) = Config::load();
+    let (mut config, warning) = Config::load();
     if let Some(warning) = warning {
         eprintln!("berth-gui: config skipped: {warning}");
     }
@@ -294,6 +294,17 @@ fn main() {
     }
     let session_log = config.session_log;
     log::init();
+    // A `config.json` outlives the tools it names. Keep the window opening when
+    // the configured shell was uninstalled instead of failing every spawn.
+    if !shells::is_available(&config.shell) {
+        let message = format!(
+            "shell {} is not installed; using the platform default",
+            config.shell.join(" ")
+        );
+        log::line(&format!("config: {message}"));
+        eprintln!("berth-gui: {message}");
+        config.shell.clear();
+    }
     // Read the system font database while the window and shells are being set
     // up; the first frame blocks on it otherwise.
     font::preload();
@@ -401,8 +412,11 @@ fn main() {
     if lock(&state).workspaces.is_empty()
         && let Err(error) = lock(&state).create_workspace(Some("1"), None, None, host.as_ref())
     {
+        // A spawn the OS refuses must not take the window with it: the session
+        // may be recoverable from the palette, but a process that exits without
+        // ever showing a frame looks like the app never started.
+        log::line(&format!("could not create workspace: {error}"));
         eprintln!("berth-gui: could not create workspace: {error}");
-        std::process::exit(1);
     }
 
     let mut server: Option<ServerHandle> = None;

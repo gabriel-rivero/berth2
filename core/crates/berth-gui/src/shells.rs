@@ -191,6 +191,51 @@ fn which(name: &str) -> Option<String> {
         .map(|candidate| candidate.to_string_lossy().into_owned())
 }
 
+#[cfg(windows)]
+fn which(name: &str) -> Option<String> {
+    let path = env::var_os("PATH")?;
+    let extensions = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+    for dir in env::split_paths(&path) {
+        for extension in extensions
+            .split(';')
+            .filter(|extension| !extension.is_empty())
+        {
+            let candidate = dir.join(format!("{name}{extension}"));
+            if is_runnable(&candidate) {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+        let bare = dir.join(name);
+        if is_runnable(&bare) {
+            return Some(bare.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+/// Resolve a configured shell program to something runnable. A path must exist;
+/// a bare name is looked up on `PATH` (through `PATHEXT` on Windows).
+fn resolve(program: &str) -> Option<String> {
+    if program.contains('/') || program.contains('\\') {
+        let path = Path::new(program);
+        return is_runnable(path).then(|| program.to_string());
+    }
+    which(program)
+}
+
+/// Whether a configured `shell` names a program this machine can still run.
+///
+/// A `config.json` outlives the machine's tools: a laptop that once had Git
+/// Bash, MSYS2 or Cygwin keeps the old path after it is uninstalled, and every
+/// new pane would then fail to spawn. An empty argv is the platform default,
+/// which is always available.
+pub fn is_available(argv: &[String]) -> bool {
+    match argv.first() {
+        None => true,
+        Some(program) => resolve(program).is_some(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +267,33 @@ mod tests {
             label_for(&["/does/not/exist/berth-test-shell".into()]),
             "custom"
         );
+    }
+
+    #[test]
+    fn given_an_empty_shell_when_checked_then_it_is_available() {
+        // The platform default is always runnable, so the window never refuses
+        // to open over a `shell` key that is absent.
+        assert!(is_available(&[]));
+    }
+
+    #[test]
+    fn given_a_missing_shell_when_checked_then_it_is_not_available() {
+        // A `config.json` outlives the tool it names: an uninstalled Git Bash
+        // or Cygwin path must be reported, not spawned into a failed pane.
+        let missing = if cfg!(windows) {
+            r"C:\cygwin64\bin\zsh.exe"
+        } else {
+            "/does/not/exist/berth-test-shell"
+        };
+        assert!(!is_available(&[missing.to_string()]));
+        assert!(!is_available(&[missing.to_string(), "-l".to_string()]));
+    }
+
+    #[test]
+    fn given_a_bare_name_when_checked_then_it_is_resolved_on_path() {
+        // `resolve` looks up a name without a path separator, so a shell
+        // installed but named rather than pathed is still accepted.
+        let program = if cfg!(windows) { "cmd.exe" } else { "sh" };
+        assert!(is_available(&[program.to_string()]));
     }
 }
