@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.26.1 — 2026-12-07
+
+### Fixes
+
+- **A stale `shell` no longer stops the window opening.** `config.json` outlives
+  the tools it names, so a machine that once had Git Bash, MSYS2 or Cygwin keeps
+  the old path after it is uninstalled. The portable window then failed to spawn
+  its first pane, treated that as fatal and exited before any window was created:
+  double-clicking the installed app did nothing. A configured shell that no
+  longer resolves (a path that is gone, or a bare name missing from `PATH`
+  through `PATHEXT`) is now reported once and ignored, so new panes run the
+  platform default. A first-workspace spawn that the OS refuses also leaves the
+  window up instead of exiting, so a failure is visible rather than looking like
+  the app never started.
+
 ## 0.26.0 — 2026-12-06
 
 ### Features
