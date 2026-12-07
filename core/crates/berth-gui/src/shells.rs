@@ -1,9 +1,12 @@
 //! Shell discovery for the settings panel.
 //!
-//! A terminal surface with no argv runs the platform default, which on Windows
-//! is `%ComSpec%` (cmd.exe). Nobody installs bash or zsh there by default, but
-//! Git for Windows, MSYS2, Cygwin and WSL each drop one in a predictable place,
-//! so the panel offers what is actually installed instead of asking for a path.
+//! A terminal surface with no argv runs the platform default. On Windows that
+//! default is `%ComSpec%` (cmd.exe) inside `portable-pty`, but PowerShell 7 is
+//! what a modern machine actually expects, so this module resolves the default
+//! to `pwsh` when it is installed. Nobody installs bash or zsh there by default,
+//! but Git for Windows, MSYS2, Cygwin and WSL each drop one in a predictable
+//! place, so the panel offers what is actually installed instead of asking for a
+//! path.
 //!
 //! Probing happens once per process: [`choices`] is called on every settings
 //! redraw.
@@ -76,17 +79,21 @@ fn windows_candidates() -> Vec<(String, String, Vec<String>)> {
     let system_root = env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
     let local_app_data = env::var("LOCALAPPDATA").unwrap_or_default();
 
-    let mut list: Vec<(String, String, Vec<String>)> = vec![
-        (
-            "pwsh".into(),
-            format!(r"{program_files}\PowerShell\7\pwsh.exe"),
-            Vec::new(),
-        ),
-        (
-            "windows powershell".into(),
-            format!(r"{system_root}\System32\WindowsPowerShell\v1.0\powershell.exe"),
-            Vec::new(),
-        ),
+    let mut list: Vec<(String, String, Vec<String>)> = Vec::new();
+    // PowerShell 7 installs to `%ProgramFiles%\PowerShell\7`, but the Microsoft
+    // Store banner puts only an app-execution alias on `PATH`, so probe there
+    // first and fall back to the Program Files path.
+    list.push((
+        "pwsh".into(),
+        which("pwsh").unwrap_or_else(|| format!(r"{program_files}\PowerShell\7\pwsh.exe")),
+        Vec::new(),
+    ));
+    list.push((
+        "windows powershell".into(),
+        format!(r"{system_root}\System32\WindowsPowerShell\v1.0\powershell.exe"),
+        Vec::new(),
+    ));
+    list.extend([
         (
             "git bash".into(),
             format!(r"{program_files}\Git\bin\bash.exe"),
@@ -117,7 +124,7 @@ fn windows_candidates() -> Vec<(String, String, Vec<String>)> {
             format!(r"{system_root}\System32\wsl.exe"),
             Vec::new(),
         ),
-    ];
+    ]);
     if !local_app_data.is_empty() {
         // A per-user Git install, the default for the Git for Windows installer.
         list.push((
@@ -223,6 +230,34 @@ fn resolve(program: &str) -> Option<String> {
     which(program)
 }
 
+/// The argv a new pane should run when the config names no shell.
+///
+/// An empty argv means the platform default, which the core spells `%ComSpec%`
+/// (cmd.exe) on Windows. PowerShell 7 is the modern default on a machine that
+/// has it, so a Windows pane prefers `pwsh` and falls back to `cmd.exe` where it
+/// is not installed. Other platforms keep their own default (`$SHELL`).
+pub fn default_argv() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        if let Some(pwsh) = which("pwsh") {
+            return vec![pwsh];
+        }
+    }
+    Vec::new()
+}
+
+/// The argv the host should run for new panes: the configured value when there
+/// is one, otherwise the platform default. `config`'s `shell` stays untouched,
+/// so the settings row still reads `default` and a save does not write the
+/// resolved program into the file.
+pub fn effective(argv: &[String]) -> Vec<String> {
+    if argv.is_empty() {
+        default_argv()
+    } else {
+        argv.to_vec()
+    }
+}
+
 /// Whether a configured `shell` names a program this machine can still run.
 ///
 /// A `config.json` outlives the machine's tools: a laptop that once had Git
@@ -295,5 +330,33 @@ mod tests {
         // installed but named rather than pathed is still accepted.
         let program = if cfg!(windows) { "cmd.exe" } else { "sh" };
         assert!(is_available(&[program.to_string()]));
+    }
+
+    #[test]
+    fn given_a_configured_shell_when_effective_then_it_is_unchanged() {
+        // An explicit choice is never overridden by the platform default.
+        let configured = if cfg!(windows) {
+            vec!["cmd.exe".to_string()]
+        } else {
+            vec!["/bin/sh".to_string(), "-l".to_string()]
+        };
+        assert_eq!(effective(&configured), configured);
+    }
+
+    #[test]
+    fn given_an_empty_shell_when_effective_then_it_is_the_platform_default() {
+        assert_eq!(effective(&[]), default_argv());
+        // The resolved default must itself be runnable, or a fresh config would
+        // spawn cmd.exe where pwsh exists (Windows) or the shell default (Unix).
+        assert!(is_available(&default_argv()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn given_pwsh_on_path_when_default_then_it_is_preferred() {
+        // PowerShell 7 is the modern Windows default; cmd.exe is the fallback.
+        if let Some(pwsh) = which("pwsh") {
+            assert_eq!(default_argv(), vec![pwsh]);
+        }
     }
 }

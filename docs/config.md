@@ -228,7 +228,9 @@ the macOS shell ignores that key.
 ## Shell
 
 `shell` is the program a new terminal runs. Omit it for the platform default:
-`$SHELL` on Linux and macOS, `%ComSpec%` (cmd.exe) on Windows.
+`$SHELL` on Linux and macOS, and on Windows PowerShell 7 (`pwsh`) when it is
+installed, falling back to `%ComSpec%` (cmd.exe) when it is not. An uninstalled
+program named here is reported once and ignored, so the window still opens.
 
 ```json
 { "shell": "C:\\Program Files\\Git\\bin\\bash.exe" }
@@ -246,7 +248,7 @@ The portable window's settings row cycles through the shells it can find,
 
 | found by probing | Windows | Linux / macOS |
 | --- | --- | --- |
-| `pwsh` | `%ProgramFiles%\PowerShell\7\pwsh.exe` | — |
+| `pwsh` | `pwsh` on `PATH` (Store/MSIX or `%ProgramFiles%\PowerShell\7\pwsh.exe`) | — |
 | `windows powershell` | `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` | — |
 | `git bash` | `%ProgramFiles%\Git\bin\bash.exe`, `%LOCALAPPDATA%\Programs\Git\bin\bash.exe` | — |
 | `msys2 zsh`, `msys2 bash` | `C:\msys64\usr\bin\…` | — |

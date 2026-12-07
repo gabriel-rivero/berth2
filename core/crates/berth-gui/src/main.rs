@@ -353,7 +353,9 @@ fn main() {
         eprintln!("berth-gui: {message}");
     }
     host.set_transport(token.clone(), Some(paths::display(&socket)));
-    host.set_default_shell(config.shell.clone());
+    // An empty `shell` asks for the platform default. On Windows that is
+    // PowerShell 7 when it is installed, and `cmd.exe` otherwise.
+    host.set_default_shell(shells::effective(&config.shell));
 
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(event_loop) => event_loop,
@@ -6617,7 +6619,10 @@ impl Gui {
         }
         if change == settings::Change::Shell {
             // Panes already running keep their program; the next one uses it.
-            self.host.set_default_shell(self.config.shell.clone());
+            // An empty argv still means the platform default, which on Windows
+            // resolves to PowerShell 7 when it is installed.
+            self.host
+                .set_default_shell(shells::effective(&self.config.shell));
         }
         // A rebind changes the chord drawn beside each native menu row.
         #[cfg(windows)]
