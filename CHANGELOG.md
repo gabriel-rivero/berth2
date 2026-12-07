@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.26.2 — 2026-12-07
+
+### Features
+
+- **PowerShell 7 is the default shell on Windows.** A pane with no configured
+  `shell` used to run `%ComSpec%` (cmd.exe), the default `portable-pty` hard-wires;
+  it now runs `pwsh` when PowerShell 7 is installed and falls back to cmd.exe
+  where it is not. pwsh is probed on `PATH` first, so the Microsoft Store/MSIX
+  app-execution alias is found as well as the classic
+  `%ProgramFiles%\PowerShell\7` install, which the settings row previously missed
+  on a Store-only machine. The resolved program is used for new panes only; the
+  `shell` key in `config.json` is left empty, so the settings row still reads
+  `default` and a save does not pin the resolved path.
+
 ## 0.26.1 — 2026-12-07
 
 ### Fixes
