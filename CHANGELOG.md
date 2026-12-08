@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **The window no longer restores off-screen, so a launch always shows a
+  window.** Windows reports a minimized window's position as `-32000,-32000`,
+  and the geometry save wrote that straight into `session.json`; minimizing Berth
+  and quitting then made every later launch create the window at `-32000,-32000`,
+  where it was never visible — the app appeared not to start. Geometry is no
+  longer saved while the window is minimized, and a restore now keeps saved
+  bounds only when they overlap an attached monitor, falling back to a default
+  placement otherwise (which also recovers a session saved against a display
+  that has since been unplugged).
+
 ## 0.28.0 — 2026-12-07
 
 ### Fixes

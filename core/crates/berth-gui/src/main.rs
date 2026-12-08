@@ -2299,15 +2299,21 @@ impl Gui {
         }
         match core.bounds {
             Some(bounds) => {
-                attributes = attributes
-                    .with_position(winit::dpi::LogicalPosition::new(
-                        bounds.x as f64,
-                        bounds.y as f64,
-                    ))
-                    .with_inner_size(LogicalSize::new(
+                if let Some((x, y, width, height)) = clamp_bounds_to_monitors(event_loop, &bounds) {
+                    attributes = attributes
+                        .with_position(winit::dpi::LogicalPosition::new(x, y))
+                        .with_inner_size(LogicalSize::new(width, height));
+                } else {
+                    // Saved bounds land outside every monitor: a window saved
+                    // while minimized (Windows reports -32000,-32000), or a
+                    // display that is no longer attached. Open at the default
+                    // size and let the platform centre it, instead of restoring
+                    // off-screen where the user cannot reach it.
+                    attributes = attributes.with_inner_size(LogicalSize::new(
                         bounds.width.max(320) as f64,
                         bounds.height.max(240) as f64,
                     ));
+                }
             }
             None if is_quick => {
                 attributes = attributes
@@ -2486,6 +2492,13 @@ impl Gui {
         let Some(window) = self.window.clone() else {
             return;
         };
+        // A minimized window reports an outer position of -32000,-32000 on
+        // Windows and no useful size (or a maximized one reports the work area).
+        // Saving either would restore the window off-screen or shrink it, so the
+        // geometry is left as it was until the window is normal again.
+        if window.is_minimized().unwrap_or(false) {
+            return;
+        }
         let size = window.inner_size();
         let position = window
             .outer_position()
@@ -2497,7 +2510,7 @@ impl Gui {
             "y": position.y,
             "width": size.width,
             "height": size.height,
-            "maximized": false,
+            "maximized": window.is_maximized(),
             "scale": scale,
         });
         let mut params = serde_json::json!({
@@ -8339,6 +8352,72 @@ fn format_duration(ms: u64) -> String {
     format!("{}m{:02}s", seconds / 60, seconds % 60)
 }
 
+/// Saved window bounds in logical pixels, but only when the window would be
+/// visible on at least one attached monitor. `None` means the rectangle is off
+/// every display, so the caller should fall back to a default placement.
+fn clamp_bounds_to_monitors(
+    event_loop: &ActiveEventLoop,
+    bounds: &berth_core::model::WindowBounds,
+) -> Option<(f64, f64, f64, f64)> {
+    let monitors: Vec<(i32, i32, i32, i32)> = event_loop
+        .available_monitors()
+        .map(|monitor| {
+            let position = monitor.position();
+            let size = monitor.size();
+            (
+                position.x,
+                position.y,
+                size.width as i32,
+                size.height as i32,
+            )
+        })
+        .collect();
+    visible_bounds(bounds, &monitors)
+}
+
+/// The pure decision behind [`clamp_bounds_to_monitors`]: the window rectangle
+/// when it overlaps at least one `(x, y, width, height)` monitor, else `None`.
+///
+/// Windows reports a minimized window's outer position as `-32000,-32000`; a
+/// session saved while minimized would otherwise restore the window there and
+/// it would never appear. The overlap test also covers a saved display that is
+/// no longer attached.
+fn visible_bounds(
+    bounds: &berth_core::model::WindowBounds,
+    monitors: &[(i32, i32, i32, i32)],
+) -> Option<(f64, f64, f64, f64)> {
+    // The sentinel is far off any real monitor, but treat it explicitly so the
+    // intent is obvious rather than relying on the overlap test alone.
+    const MINIMIZED_SENTINEL: i32 = -30000;
+    if bounds.x <= MINIMIZED_SENTINEL && bounds.y <= MINIMIZED_SENTINEL {
+        return None;
+    }
+    let as_rect = Some((
+        bounds.x as f64,
+        bounds.y as f64,
+        bounds.width as f64,
+        bounds.height as f64,
+    ));
+    if monitors.is_empty() {
+        // No monitor information (some headless or Wayland setups): trust the
+        // saved bounds rather than refusing to place the window.
+        return as_rect;
+    }
+    // Require at least a sliver of the window to overlap a monitor, so a window
+    // dragged mostly off-screen stays put but one stranded past every display
+    // is recovered.
+    let (x, y, w, h) = (
+        bounds.x,
+        bounds.y,
+        bounds.width as i32,
+        bounds.height as i32,
+    );
+    let reachable = monitors
+        .iter()
+        .any(|&(mx, my, mw, mh)| x < mx + mw && mx < x + w && y < my + mh && my < y + h);
+    reachable.then_some(as_rect).flatten()
+}
+
 /// Set the window icon from the packaged PNG. Windows and X11 draw it in the
 /// title bar and taskbar; Wayland and macOS ignore it, where the `.app` or the
 /// `.desktop` file supplies the icon instead.
@@ -8825,5 +8904,71 @@ mod loop_tests {
             let now = started + Duration::from_millis(offset_ms);
             assert!(next_blink_edge(started, now) > now, "offset {offset_ms}");
         }
+    }
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::*;
+    use berth_core::model::WindowBounds;
+
+    fn bounds(x: i32, y: i32, width: u32, height: u32) -> WindowBounds {
+        WindowBounds {
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+            scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn given_bounds_on_a_monitor_then_they_are_kept() {
+        let monitors = [(0, 0, 1920, 1080)];
+        assert_eq!(
+            visible_bounds(&bounds(100, 100, 800, 600), &monitors),
+            Some((100.0, 100.0, 800.0, 600.0))
+        );
+    }
+
+    #[test]
+    fn given_the_minimized_sentinel_then_the_bounds_are_refused() {
+        // Windows reports a minimized window at -32000,-32000; restoring there
+        // is the "window never appears" bug.
+        let monitors = [(0, 0, 1920, 1080)];
+        assert_eq!(
+            visible_bounds(&bounds(-32000, -32000, 640, 300), &monitors),
+            None
+        );
+    }
+
+    #[test]
+    fn given_bounds_past_every_monitor_then_they_are_refused() {
+        // A display that was unplugged leaves the bounds on empty space.
+        let monitors = [(0, 0, 1920, 1080)];
+        assert_eq!(
+            visible_bounds(&bounds(3000, 200, 640, 300), &monitors),
+            None
+        );
+    }
+
+    #[test]
+    fn given_bounds_on_a_secondary_monitor_then_they_are_kept() {
+        // A monitor to the left of the primary has a negative origin that is
+        // not the minimized sentinel: it must still be honoured.
+        let monitors = [(0, 0, 1920, 1080), (-2560, 0, 2560, 1440)];
+        assert_eq!(
+            visible_bounds(&bounds(-2000, 100, 640, 300), &monitors),
+            Some((-2000.0, 100.0, 640.0, 300.0))
+        );
+    }
+
+    #[test]
+    fn given_no_monitor_information_then_the_bounds_are_trusted() {
+        assert_eq!(
+            visible_bounds(&bounds(100, 100, 800, 600), &[]),
+            Some((100.0, 100.0, 800.0, 600.0))
+        );
     }
 }
