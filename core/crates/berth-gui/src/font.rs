@@ -1020,8 +1020,9 @@ enum GlyphClass {
     /// so they are left at their natural size and pinned to the cell box rather
     /// than scaled (scaling breaks the seam).
     BoxDrawing,
-    /// Powerline separators (U+E0B0–U+E0B4): fill the full cell height and width
-    /// exactly, so adjacent separators join with no gap.
+    /// Powerline separators (U+E0B0–U+E0BF: solid triangles plus the rounded
+    /// and connected caps that mirror them): fill the full cell height and width
+    /// exactly, so adjacent segments join with no gap.
     Powerline,
     /// Block elements: painted by the vector `block_glyph` path already, left
     /// alone here.
@@ -1032,7 +1033,15 @@ impl GlyphClass {
     fn of(ch: char) -> Option<Self> {
         let cp = u32::from(ch);
         Some(match cp {
-            0xE0B0..=0xE0B4 => Self::Powerline,
+            // The whole powerline separator block: solid triangles and the
+            // rounded/connected caps that mirror them. All of these are designed
+            // to butt against the neighbouring cell, so they must fill it
+            // exactly. Treating only `E0B0..=E0B4` as separators left the
+            // matching left-hand caps (`E0B5..=E0BF`) to the generic icon path,
+            // which never enlarges a 9px glyph in a 10px cell — a one-pixel
+            // background column between the cap and the solid segment beside it,
+            // the horizontal gap.
+            0xE0B0..=0xE0BF => Self::Powerline,
             // Private Use Area: BMP (U+E000–U+F8FF) and the two supplementary
             // PUA planes (U+F0000–U+FFFFD, U+100000–U+10FFFD).
             0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD => Self::Icon,
@@ -1245,6 +1254,44 @@ mod tests {
             (baseline - own).abs() < 0.5,
             "the text baseline moved from {own} to {baseline}"
         );
+    }
+
+    /// Every powerline separator glyph must fill its cell exactly. A glyph drawn
+    /// narrower than the cell (Meslo's rounded caps are 9px in a 10px cell) and
+    /// centred by the icon path leaves a one-pixel background column between it
+    /// and the solid segment beside it — the horizontal gap between status-line
+    /// segments. The whole `E0B0..=E0BF` block is separators, so all of it is
+    /// fitted to the cell, not just the first five.
+    #[test]
+    fn given_a_powerline_separator_then_it_fills_the_whole_cell() {
+        let mut font = renderer();
+        let cell = font.cell();
+        for cp in 0xE0B0u32..=0xE0BF {
+            let ch = char::from_u32(cp).expect("in range");
+            assert_eq!(
+                GlyphClass::of(ch),
+                Some(GlyphClass::Powerline),
+                "U+{cp:04X} is not classified as a separator"
+            );
+            let Some(raster) = font.raster(&ch.to_string(), TextStyle::NORMAL) else {
+                // A face without the glyph cannot be checked for a gap.
+                continue;
+            };
+            assert_eq!(
+                (raster.width, raster.height),
+                (cell.width, cell.height),
+                "U+{cp:04X} raster {}x{} does not fill the {}x{} cell",
+                raster.width,
+                raster.height,
+                cell.width,
+                cell.height
+            );
+            assert_eq!(
+                (raster.left, raster.top),
+                (0, 0),
+                "U+{cp:04X} is not anchored at the cell origin"
+            );
+        }
     }
 
     #[test]

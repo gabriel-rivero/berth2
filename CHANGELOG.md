@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Powerline status-line segments join with no gap.** Only the first five
+  separator glyphs (`U+E0B0–E0B4`) were fitted to fill their cell; the matching
+  rounded and connected caps (`U+E0B5–E0BF`) fell through to the icon path, which
+  never enlarges a glyph, so Meslo's 9px caps sat in a 10px cell and left a
+  one-pixel background column between each cap and the solid segment beside it.
+  The whole `U+E0B0–E0BF` separator block is now fitted to the cell, so the
+  horizontal gaps between segments are gone.
+
 ## 0.28.1 — 2026-12-07
 
 ### Fixes
