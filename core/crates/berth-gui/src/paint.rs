@@ -2293,23 +2293,19 @@ mod tests {
             &options,
         );
 
-        // The first column of the arrow's cell is its flat base. If the arrow
-        // actually painted, every pixel there must be the bar colour: a
-        // translucent base would mix the next background in and read as the gap.
-        // A machine whose fonts lack the separator paints nothing here, which
-        // is not a seam, so skip that case.
+        // The first column of the arrow's cell is its flat base. Every pixel
+        // there must be exactly the bar colour (a painted row) or exactly the
+        // next background (a row where a shorter glyph, or no glyph at all,
+        // leaves no ink). A translucent base would land between the two, which
+        // is the seam.
         let boundary = cell.width;
-        let arrow_painted =
-            (0..cell.height).any(|y| (boundary..width).any(|x| buffer[y * width + x] == rgb(bar)));
-        if !arrow_painted {
-            return;
-        }
+        let bar_px = rgb(bar);
+        let bg_px = rgb(next_bg);
         for y in 0..cell.height {
             let pixel = buffer[y * width + boundary];
-            assert_eq!(
-                pixel,
-                rgb(bar),
-                "row {y}: background shows through at the bar/arrow boundary (0x{pixel:06X})"
+            assert!(
+                pixel == bar_px || pixel == bg_px,
+                "row {y}: the base column is a blend, neither bar nor background (0x{pixel:06X})"
             );
         }
     }
