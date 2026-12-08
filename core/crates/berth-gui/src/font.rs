@@ -158,6 +158,13 @@ pub struct FontRenderer {
     weight: u16,
     features: FontFeatures,
     metrics_overrides: Vec<(String, FaceMetrics)>,
+    /// The pixel baseline every glyph is drawn against, taken from the primary
+    /// text face. cosmic-text centres a standalone shape using *that glyph's*
+    /// face ascent/descent, so a glyph from a fallback face (an emoji, a CJK
+    /// character, a symbol) would otherwise land on a different row than the
+    /// text beside it — the one-pixel drift. Pinning one baseline for the whole
+    /// grid keeps every glyph on the same line.
+    baseline: f32,
     /// Shaping order: the configured faces that are installed, in order, then
     /// the generic families. Text comes from the first, icons and powerline
     /// glyphs from whichever face actually has them.
@@ -493,6 +500,7 @@ impl FontRenderer {
             weight: options.weight.clamp(100, 900),
             features,
             metrics_overrides: options.metrics,
+            baseline: 0.0,
             families: resolved,
             cache: HashMap::new(),
             advances: HashMap::new(),
@@ -500,6 +508,7 @@ impl FontRenderer {
         };
         renderer.cell = renderer.measure_cell();
         renderer.apply_primary_metrics();
+        renderer.baseline = renderer.measure_baseline();
         // Which face the config actually resolved to; the first thing to check
         // when a window looks like it ignored `fontFamily`.
         crate::log::line(&format!(
@@ -616,6 +625,38 @@ impl FontRenderer {
                 .max(self.metrics.font_size)
                 .max(1.0) as usize,
         }
+    }
+
+    /// The baseline (distance from the top of the shaping box to the text
+    /// baseline) for the primary face. Every glyph on the grid is drawn at this
+    /// baseline, so a character from a fallback face does not sit a pixel higher
+    /// or lower than the text beside it. The value is kept fractional to match
+    /// what cosmic-text would compute for the primary face itself, so ordinary
+    /// text is unchanged; only the faces that would center their own glyphs are
+    /// pulled onto the grid's line.
+    fn measure_baseline(&mut self) -> f32 {
+        let primary = self
+            .families
+            .first()
+            .cloned()
+            .unwrap_or(FamilyOwned::Monospace);
+        let attrs = attrs_for(
+            primary.as_family(),
+            TextStyle::NORMAL,
+            self.weight,
+            &self.features,
+        );
+        self.buffer
+            .set_size(Some(f32::MAX), Some(self.metrics.line_height * 2.0));
+        self.buffer.set_text("Mg", &attrs, Shaping::Advanced, None);
+        self.buffer.shape_until_scroll(&mut self.font_system, false);
+        let baseline = self
+            .buffer
+            .layout_runs()
+            .next()
+            .map(|run| run.line_y)
+            .unwrap_or(self.metrics.line_height * 0.8);
+        baseline.max(1.0)
     }
 
     /// Shaped bitmap for one cell, or `None` when the text has no visible
@@ -764,9 +805,10 @@ impl FontRenderer {
             // family in the list should draw it instead.
             return None;
         }
+        let baseline = self.baseline;
         {
             for glyph in run.glyphs {
-                let physical = glyph.physical((0.0, run.line_y), 1.0);
+                let physical = glyph.physical((0.0, baseline), 1.0);
                 let Some(image) = self
                     .swash
                     .get_image(&mut self.font_system, physical.cache_key)
@@ -884,6 +926,7 @@ impl FontRenderer {
         let mut touched = false;
 
         let cell_width = self.cell.width as f32;
+        let baseline = self.baseline;
         let run = self.buffer.layout_runs().next()?;
         for glyph in run.glyphs {
             // The shaper offsets a glyph from its shaping position plus its own
@@ -894,7 +937,7 @@ impl FontRenderer {
             } else {
                 cell_at(cells, glyph.start) as f32 * cell_width - logical
             };
-            let physical = glyph.physical((snap, run.line_y), 1.0);
+            let physical = glyph.physical((snap, baseline), 1.0);
             let Some(image) = self
                 .swash
                 .get_image(&mut self.font_system, physical.cache_key)
@@ -1163,6 +1206,45 @@ mod tests {
 
     fn renderer() -> FontRenderer {
         FontRenderer::new(16.0, &[], Options::default())
+    }
+
+    /// Every glyph on the grid is drawn at one baseline measured from the
+    /// primary text face, not from the face that happens to carry the glyph.
+    /// cosmic-text centres a standalone shape using *that glyph's* ascent and
+    /// descent, so an emoji, a CJK character or a symbol from a fallback face
+    /// would otherwise land a pixel higher or lower than the text beside it —
+    /// the reported one-pixel drift. Text must be unmoved, so the shared
+    /// baseline equals the primary face's own line.
+    #[test]
+    fn given_the_renderer_then_every_glyph_shares_one_baseline() {
+        let mut font = renderer();
+        let baseline = font.baseline;
+        assert!(baseline >= 1.0, "baseline {baseline} is not on the grid");
+        // Measuring again yields the same value: it depends on the primary face
+        // alone, never on the glyph being shaped.
+        assert_eq!(font.measure_baseline(), baseline);
+        // And it matches what the primary face shapes ordinary text at, so the
+        // fix does not shift the text itself.
+        let primary = font
+            .families
+            .first()
+            .cloned()
+            .unwrap_or(FamilyOwned::Monospace);
+        let attrs = attrs_for(
+            primary.as_family(),
+            TextStyle::NORMAL,
+            font.weight,
+            &font.features,
+        );
+        font.buffer
+            .set_size(Some(f32::MAX), Some(font.metrics.line_height * 2.0));
+        font.buffer.set_text("M", &attrs, Shaping::Advanced, None);
+        font.buffer.shape_until_scroll(&mut font.font_system, false);
+        let own = font.buffer.layout_runs().next().unwrap().line_y;
+        assert!(
+            (baseline - own).abs() < 0.5,
+            "the text baseline moved from {own} to {baseline}"
+        );
     }
 
     #[test]

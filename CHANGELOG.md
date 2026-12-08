@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Every glyph on the grid shares one baseline, so fallback faces no longer
+  drift a pixel up or down.** cosmic-text centres a standalone shape using *that
+  glyph's* own ascent and descent, so an emoji, a CJK character or a symbol
+  drawn from a fallback face landed on a different pixel row than the text
+  beside it — the intermittent one-pixel misalignment on both Windows and macOS.
+  The renderer now measures one baseline from the primary text face and draws
+  every cell and shaped run against it, which leaves ordinary text where it was
+  and pulls the fallback glyphs onto the same line.
+- **The Windows executable carries the real app icon.** `make icon` let
+  ImageMagick rasterise the SVG directly for `packaging/berth.ico`, and
+  ImageMagick's built-in SVG reader does not understand the gradient defs, so
+  every frame came out flat black while the PNG (drawn by `rsvg-convert`) was
+  correct. The `.ico` sizes are now rendered by `rsvg-convert` and only assembled
+  by ImageMagick, so Explorer, the taskbar, the title bar and the tray show the
+  gold chevron and mint cursor the rest of the app uses.
+
 ## 0.27.1 — 2026-12-06
 
 ### Fixes

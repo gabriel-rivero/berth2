@@ -17,17 +17,42 @@ if ! have rsvg-convert; then
   exit 1
 fi
 
+# rsvg-convert renders the SVG's gradients faithfully; ImageMagick's built-in
+# SVG reader does not, and rasterising the .ico straight from the SVG produced a
+# flat black icon (the gold chevron and mint cursor were lost). So every size is
+# rendered by rsvg-convert and ImageMagick only assembles those PNGs into the
+# multi-resolution .ico.
 rsvg-convert -w 256 -h 256 "$SVG" -o "$PNG"
 echo "ok: $PNG"
 
-if have magick; then
-  magick "$SVG" -background none -define icon:auto-resize=256,128,64,48,32,16 "$ICO"
-  echo "ok: $ICO"
-elif have convert; then
-  convert "$SVG" -background none -define icon:auto-resize=256,128,64,48,32,16 "$ICO"
-  echo "ok: $ICO"
+ico_pngs() {
+  work="$(mktemp -d)" || return 1
+  for size in 16 32 48 64 128 256; do
+    rsvg-convert -w "$size" -h "$size" "$SVG" -o "$work/$size.png" || {
+      rm -rf "$work"
+      return 1
+    }
+  done
+  printf '%s\n' "$work"
+}
+
+if work="$(ico_pngs)"; then
+  if have magick; then
+    magick "$work/16.png" "$work/32.png" "$work/48.png" \
+      "$work/64.png" "$work/128.png" "$work/256.png" "$ICO"
+    echo "ok: $ICO"
+  elif have convert; then
+    convert "$work/16.png" "$work/32.png" "$work/48.png" \
+      "$work/64.png" "$work/128.png" "$work/256.png" "$ICO"
+    echo "ok: $ICO"
+  else
+    echo "icon: ImageMagick missing, could not write $ICO (brew install imagemagick)" >&2
+    rm -rf "$work"
+    exit 1
+  fi
+  rm -rf "$work"
 else
-  echo "icon: ImageMagick missing, could not write $ICO (brew install imagemagick)" >&2
+  echo "icon: rsvg-convert failed to render the .ico sizes" >&2
   exit 1
 fi
 
