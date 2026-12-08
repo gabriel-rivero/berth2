@@ -1079,7 +1079,8 @@ fn fit_glyph(raster: Raster, cell: CellSize, class: GlyphClass) -> Raster {
             raster
         }
         GlyphClass::Powerline => {
-            let scaled = scale_bitmap(&raster, cw, ch);
+            let mut scaled = scale_bitmap(&raster, cw, ch);
+            harden_powerline_edges(&mut scaled.bitmap, scaled.width, scaled.height);
             Raster {
                 width: scaled.width,
                 height: scaled.height,
@@ -1105,6 +1106,39 @@ fn fit_glyph(raster: Raster, cell: CellSize, class: GlyphClass) -> Raster {
                 left: (cw as i32 - w as i32) / 2,
                 top: (ch as i32 - h as i32) / 2,
                 bitmap: scaled.bitmap,
+            }
+        }
+    }
+}
+
+/// Force a powerline separator's flat base edge to full opacity.
+///
+/// The font antialiases the flat side that butts against the segment bar, and
+/// the edge column keeps that partial coverage after the glyph is scaled to
+/// fill the cell, so it composites to a faint stripe over the next background.
+/// The base is the edge that spans the cell height; the pointed tip reaches only
+/// a pixel or two. An edge is hardened only past half the height, which leaves
+/// the thin ends of an outlined separator (`E0B1`, `E0B9`) as drawn.
+fn harden_powerline_edges(bitmap: &mut Bitmap, width: usize, height: usize) {
+    let Bitmap::Mask(mask) = bitmap else {
+        // Colour sprites carry no alpha mask to harden.
+        return;
+    };
+    if width == 0 || height == 0 {
+        return;
+    }
+    let coverage = |mask: &[u8], x: usize| -> usize {
+        (0..height).filter(|&y| mask[y * width + x] > 0).count()
+    };
+    let flat = height.div_ceil(2);
+    for x in [0, width - 1] {
+        if coverage(mask, x) < flat {
+            continue;
+        }
+        for y in 0..height {
+            let index = y * width + x;
+            if mask[index] > 0 {
+                mask[index] = 255;
             }
         }
     }
@@ -1910,6 +1944,88 @@ mod tests {
                 raster.left,
                 raster.left + raster.width as i32,
                 cell.width
+            );
+        }
+    }
+
+    /// The hardening rule itself, independent of any installed font: a full
+    /// cell-height edge column becomes opaque, while a tapered edge is left
+    /// alone. This is what closes the antialiased seam against the bar.
+    #[test]
+    fn given_a_synthetic_separator_then_only_its_flat_base_is_hardened() {
+        let (w, h) = (4usize, 6usize);
+        let mut mask = vec![0u8; w * h];
+        // Flat base on the left: a faint-but-covered column.
+        for y in 0..h {
+            mask[y * w] = 100;
+        }
+        // A mirror: flat base on the right, faint.
+        for y in 0..h {
+            mask[y * w + (w - 1)] = 90;
+        }
+        // Tapered tip ends: only the middle rows carry ink.
+        mask[3 * w + 1] = 120;
+        let mut bitmap = Bitmap::Mask(mask);
+        harden_powerline_edges(&mut bitmap, w, h);
+        let Bitmap::Mask(out) = bitmap else {
+            unreachable!("still a mask")
+        };
+        for y in 0..h {
+            assert_eq!(out[y * w], 255, "flat left base row {y} was not hardened");
+            assert_eq!(
+                out[y * w + (w - 1)],
+                255,
+                "flat right base row {y} was not hardened"
+            );
+        }
+        // The tapered middle column stays as drawn.
+        assert_eq!(
+            out[3 * w + 1],
+            120,
+            "a tapered edge column must be left alone"
+        );
+    }
+
+    /// A solid powerline separator's flat base must be fully opaque. The font
+    /// draws that side antialiased, so after scaling to fill the cell its edge
+    /// column keeps partial coverage; composited over the cell background it
+    /// reads as a faint one-pixel stripe against the segment bar beside it. The
+    /// base is the edge column that spans the cell height, and that column must
+    /// end up opaque.
+    #[test]
+    fn given_a_solid_separator_then_its_flat_base_is_fully_opaque() {
+        let mut font = renderer();
+        let cell = font.cell();
+        for cp in 0xE0B0u32..=0xE0BF {
+            let Ok(ch) = char::try_from(cp) else { continue };
+            let Some(raster) = font.raster(&ch.to_string(), TextStyle::NORMAL) else {
+                continue;
+            };
+            let Bitmap::Mask(mask) = &raster.bitmap else {
+                continue;
+            };
+            let column = |x: usize| -> Vec<u8> {
+                (0..raster.height)
+                    .map(|y| mask[y * raster.width + x])
+                    .collect()
+            };
+            let full_height = raster.height;
+            let opaque_rows = |col: &[u8]| col.iter().filter(|&&a| a > 0).count();
+            for x in [0, raster.width - 1] {
+                let col = column(x);
+                // Only the flat base spans the cell; the tapered tip does not.
+                if opaque_rows(&col) < full_height.div_ceil(2) {
+                    continue;
+                }
+                assert!(
+                    col.iter().all(|&a| a == 0 || a == 255),
+                    "U+{cp:04X} base column {x} is not fully opaque: {col:?}"
+                );
+            }
+            assert_eq!(
+                (raster.width, raster.height),
+                (cell.width, cell.height),
+                "U+{cp:04X} no longer fills its cell"
             );
         }
     }

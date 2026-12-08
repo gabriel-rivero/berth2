@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Powerline separators no longer leave a one-pixel gap at the base.** The 0.28.2
+  fix made every `U+E0B0–E0BF` separator fill its cell, but the font's flat base
+  edge stays antialiased after scaling: the boundary column carries only partial
+  coverage (~50% for `U+E0B0`, less for its mirrors), so compositing it over the
+  next cell's background left a faint stripe between the arrow and the coloured
+  segment beside it, the horizontal gap on both sides of a powerline status line.
+  That base column is now made opaque, so it takes the segment's own colour and the
+  two merge. Only edges that span the cell height are hardened, so outlined
+  separators (`U+E0B1`, `U+E0B9`) keep their drawn weight.
+- **The Linux CI test no longer reports the wrong cause.** On the Ubuntu image the
+  default monospace resolves to the bitmap Unifont, which draws an ordinary
+  character (`X`, 21px) wider than its 17px cell. The wide-glyph bleed test put a
+  literal `X` in the cell after the checked one, so that glyph's own overflow was
+  counted as the powerline separator bleeding, failing the Linux job since 0.27.1.
+  The test now leaves both neighbouring cells blank and first confirms the glyph
+  under test actually painted, so it still catches real bleed without blaming the
+  wrong glyph.
+
 ## 0.28.2 — 2026-12-07
 
 ### Fixes
