@@ -1953,18 +1953,15 @@ mod tests {
     /// alone. This is what closes the antialiased seam against the bar.
     #[test]
     fn given_a_synthetic_separator_then_only_its_flat_base_is_hardened() {
+        // A right-pointing separator: the flat base fills the left edge, and
+        // the point tapers away at the right edge over only a couple of rows.
         let (w, h) = (4usize, 6usize);
         let mut mask = vec![0u8; w * h];
-        // Flat base on the left: a faint-but-covered column.
         for y in 0..h {
-            mask[y * w] = 100;
+            mask[y * w] = 100; // flat left base, faint
         }
-        // A mirror: flat base on the right, faint.
-        for y in 0..h {
-            mask[y * w + (w - 1)] = 90;
-        }
-        // Tapered tip ends: only the middle rows carry ink.
-        mask[3 * w + 1] = 120;
+        mask[2 * w + (w - 1)] = 120; // tapered right tip, two rows of ink
+        mask[3 * w + (w - 1)] = 120;
         let mut bitmap = Bitmap::Mask(mask);
         harden_powerline_edges(&mut bitmap, w, h);
         let Bitmap::Mask(out) = bitmap else {
@@ -1972,18 +1969,39 @@ mod tests {
         };
         for y in 0..h {
             assert_eq!(out[y * w], 255, "flat left base row {y} was not hardened");
+        }
+        // The tapered right tip keeps its drawn weight rather than being forced
+        // opaque, because it does not span the cell height.
+        assert_eq!(
+            out[2 * w + (w - 1)],
+            120,
+            "a tapered edge must be left alone"
+        );
+        assert_eq!(
+            out[3 * w + (w - 1)],
+            120,
+            "a tapered edge must be left alone"
+        );
+
+        // The mirror: flat base on the right, tapered tip on the left.
+        let mut mask = vec![0u8; w * h];
+        for y in 0..h {
+            mask[y * w + (w - 1)] = 90;
+        }
+        mask[2 * w] = 110;
+        let mut bitmap = Bitmap::Mask(mask);
+        harden_powerline_edges(&mut bitmap, w, h);
+        let Bitmap::Mask(out) = bitmap else {
+            unreachable!("still a mask")
+        };
+        for y in 0..h {
             assert_eq!(
                 out[y * w + (w - 1)],
                 255,
                 "flat right base row {y} was not hardened"
             );
         }
-        // The tapered middle column stays as drawn.
-        assert_eq!(
-            out[3 * w + 1],
-            120,
-            "a tapered edge column must be left alone"
-        );
+        assert_eq!(out[2 * w], 110, "a tapered edge must be left alone");
     }
 
     /// A solid powerline separator's flat base must be fully opaque. The font
