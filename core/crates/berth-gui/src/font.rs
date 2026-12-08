@@ -1885,6 +1885,46 @@ mod tests {
         assert_eq!((fitted.left, fitted.top), (0, 0));
     }
 
+    /// Fitting a powerline raster must leave its flat base opaque, not just
+    /// cell-sized. A synthetic, cell-sized raster keeps this independent of any
+    /// installed face: the alpha survives the scale, so the fit itself has to
+    /// harden the base column or the seam returns on every platform.
+    #[test]
+    fn given_a_powerline_raster_with_a_faint_base_then_fitting_makes_it_opaque() {
+        let cell = CellSize {
+            width: 8,
+            height: 16,
+        };
+        // A right-pointing separator: full-height flat base at column 0 (faint),
+        // solid body, tapering to the right. Already cell-sized so the scale is
+        // a no-op and only the hardening step can change the base.
+        let mut mask = vec![0u8; cell.width * cell.height];
+        for y in 0..cell.height {
+            let reach = cell.width - y * cell.width / cell.height;
+            for x in 0..reach.max(1) {
+                mask[y * cell.width + x] = if x == 0 { 120 } else { 255 };
+            }
+        }
+        let raster = Raster {
+            width: cell.width,
+            height: cell.height,
+            left: 0,
+            top: 0,
+            bitmap: Bitmap::Mask(mask),
+        };
+        let fitted = fit_glyph(raster, cell, GlyphClass::Powerline);
+        let Bitmap::Mask(out) = &fitted.bitmap else {
+            unreachable!("powerline fit stays a mask")
+        };
+        for y in 0..cell.height {
+            assert_eq!(
+                out[y * cell.width],
+                255,
+                "row {y}: the fitted flat base is still translucent"
+            );
+        }
+    }
+
     #[test]
     fn given_a_small_icon_then_fitting_never_enlarges_it() {
         let cell = CellSize {
