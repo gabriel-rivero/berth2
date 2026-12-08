@@ -2235,79 +2235,62 @@ mod tests {
         );
     }
 
-    /// A status line is a solid coloured bar cell followed by a separator cell
-    /// (`E0B0`) that continues the bar's colour as a triangle over the next
-    /// background. The arrow's flat base sits on the boundary with the bar; if
-    /// that base column is left translucent it composites bar-colour over the
-    /// next background, a faint stripe that reads as the one-pixel gap. After
-    /// the fix the boundary column is the bar's colour exactly.
+    /// A separator over the next background: an opaque flat base composites to
+    /// the bar colour exactly, while a translucent one blends, reading as the
+    /// one-pixel gap. The font tests prove the fit makes the base opaque; this
+    /// pins the compositing with a synthetic raster, so no installed face can
+    /// change the result.
     #[test]
-    fn given_a_bar_beside_a_separator_then_no_background_shows_at_the_boundary() {
-        let mut font = FontRenderer::new(16.0, &[], crate::font::Options::default());
-        let cell = font.cell();
+    fn given_a_separator_base_over_the_next_background_then_an_opaque_base_is_the_bar_colour() {
+        let cell = CellSize {
+            width: 6,
+            height: 12,
+        };
         let bar = [0xffu8, 0x80, 0x00];
         let next_bg = [0x10u8, 0x10, 0x10];
-        let cells = vec![
-            // The segment bar: a space filled with the segment colour.
-            CellView {
-                contents: " ".to_string(),
-                bg: Some(bar),
-                ..CellView::default()
-            },
-            // The separator: the segment colour as its foreground, drawn over
-            // the next segment's background. Its flat base meets the bar.
-            CellView {
-                contents: "\u{E0B0}".to_string(),
-                fg: Some(bar),
-                bg: Some(next_bg),
-                ..CellView::default()
-            },
-        ];
         let width = cell.width * 2;
         let mut buffer = vec![rgb(next_bg); width * cell.height];
-        let view = ScreenView {
-            cols: 2,
-            rows: 1,
-            cursor_hidden: true,
-            cells,
-            ..ScreenView::default()
-        };
-        let theme = Theme::default();
-        let options = ScreenOptions {
-            theme: &theme,
-            focused: true,
-            cursor_visible: false,
-            selection: None,
-            exited: false,
-            search: &[],
-            search_current: None,
-            rules: &[],
-            hover_link: None,
-            blink_on: true,
-        };
         let mut painter = Painter::new(&mut buffer, width, cell.height);
-        painter.screen(
-            &mut font,
-            &view,
-            Rect::new(0, 0, width, cell.height),
-            &options,
-        );
 
-        // The first column of the arrow's cell is its flat base. Every pixel
-        // there must be exactly the bar colour (a painted row) or exactly the
-        // next background (a row where a shorter glyph, or no glyph at all,
-        // leaves no ink). A translucent base would land between the two, which
-        // is the seam.
+        // Builds a right-pointing triangle: full-height flat base at column 0,
+        // tapering to nothing at the right; `alpha` sets the base's opacity.
+        let base_alpha = |alpha: u8| {
+            let mut mask = vec![0u8; cell.width * cell.height];
+            for y in 0..cell.height {
+                let reach = cell.width - y * cell.width / cell.height;
+                for x in 0..reach.max(1) {
+                    mask[y * cell.width + x] = if x == 0 { alpha } else { 255 };
+                }
+            }
+            Raster {
+                width: cell.width,
+                height: cell.height,
+                left: 0,
+                top: 0,
+                bitmap: Bitmap::Mask(mask),
+            }
+        };
+
         let boundary = cell.width;
-        let bar_px = rgb(bar);
-        let bg_px = rgb(next_bg);
+        painter.blit(&base_alpha(255), boundary as i32, 0, rgb(bar));
         for y in 0..cell.height {
-            let pixel = buffer[y * width + boundary];
-            assert!(
-                pixel == bar_px || pixel == bg_px,
-                "row {y}: the base column is a blend, neither bar nor background (0x{pixel:06X})"
+            assert_eq!(
+                buffer[y * width + boundary],
+                rgb(bar),
+                "row {y}: an opaque base must be the bar colour at the boundary"
             );
         }
+
+        let mut buffer = vec![rgb(next_bg); width * cell.height];
+        let mut painter = Painter::new(&mut buffer, width, cell.height);
+        painter.blit(&base_alpha(100), boundary as i32, 0, rgb(bar));
+        assert!(
+            (0..cell.height).any(|y| {
+                let px = buffer[y * width + boundary];
+                px != rgb(bar) && px != rgb(next_bg)
+            }),
+            "a translucent base should blend, but none did"
+        );
     }
 
     #[test]
