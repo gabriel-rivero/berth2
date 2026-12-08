@@ -57,17 +57,18 @@ socket mode is read at launch.
 ## Fonts and displays
 
 - `fontSize` is the terminal point size, clamped to `8…72`.
-- `fontScale` is a per-display multiplier. `0` means automatic:
-  `2 / backingScaleFactor`, so a 1× external monitor gets the same physical
-  glyph size as a 2× Retina panel. Set `1.0` to disable the adjustment, or a
-  value in `0.5…3` to override it manually.
+- `fontScale` scales the size for the current display. `0` is automatic: the
+  portable window converts points to device pixels at the display's DPI
+  (`points × 96/72 × scale`), so one `fontSize` keeps nearly the same physical
+  size on a 1× monitor and a 2× Retina panel. `1.0` is the same as automatic;
+  `0.5…3` multiplies it.
 - Settings → **Display Font Scale** writes this value and applies it to live
   surfaces immediately (`ghostty_surface_update_config`), so no relaunch is
   needed. Each surface re-evaluates when it moves between screens.
 
-The portable window reads `fontSize` and `fontScale` with the same rule,
-rasterises the configured face with cosmic-text, and redraws with the new metrics
-when the window moves to a display with a different scale factor.
+The portable window applies this conversion when it rasterises the configured
+face with cosmic-text, and redraws with the new metrics when the window moves to
+a display with a different scale factor.
 - `fontFamily` takes one name or a list, the shape Ghostty accepts. The first
   installed name draws the text; the rest fill in what it lacks, in order, so a
   Nerd Font later in the list supplies prompt icons and powerline separators.

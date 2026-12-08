@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **The terminal font keeps its physical size when the window moves between
+  displays.** The portable window's automatic scale cancelled itself out: the
+  rule multiplied by `2 / backing` and then by `backing`, so it always produced
+  `2 × points`, a fixed pixel count rather than a point size. A setting that read
+  correctly on a 1× monitor (≈109 ppi) became half that size on a Retina panel
+  (≈254 ppi), which is why every screen needed its own `fontSize`. Points now
+  convert at the display's DPI (`points × 96/72 × scale`), the rule Ghostty
+  uses, so one `fontSize` keeps nearly the same physical size on a 1× monitor, a
+  Retina panel and a Windows display at another scaling percentage. `fontScale`
+  now multiplies that automatic size: `0` is still automatic and `1.0` matches
+  it. After upgrading, set `fontSize` once, because the old value renders smaller
+  on a 1× display.
+
 ## 0.28.3 — 2026-12-08
 
 ### Fixes

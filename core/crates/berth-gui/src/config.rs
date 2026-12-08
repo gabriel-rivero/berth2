@@ -379,7 +379,7 @@ impl Shortcuts {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub font_size: f32,
-    /// `0` means automatic: `2 / backing scale`, clamped to `0.75..=2`.
+    /// Multiplier on the automatic per-display size; `0` means automatic.
     pub font_scale: f32,
     /// Preferred terminal faces, first installed one wins. Empty keeps the
     /// system monospace.
@@ -956,18 +956,18 @@ impl Config {
         options
     }
 
-    /// Pixel size for the terminal font on this display. Mirrors the macOS
-    /// rule: an automatic scale of `2 / backing` keeps the physical glyph size
-    /// stable between Retina and external monitors. `points` is the configured
-    /// size plus any zoom for this session.
-    pub fn font_pixels(&self, points: f32, backing_scale: f64) -> f32 {
-        let backing = backing_scale.max(0.5);
-        let multiplier = if self.font_scale > 0.0 {
+    /// Device pixels for the terminal font: `points × 96/72 × display scale`,
+    /// the rule Ghostty uses. Scaling by the display keeps one `fontSize` at
+    /// nearly the same physical size on a 1× monitor and a Retina panel.
+    /// `points` includes the session zoom.
+    pub fn font_pixels(&self, points: f32, display_scale: f64) -> f32 {
+        let scale = display_scale.max(0.5);
+        let user = if self.font_scale > 0.0 {
             self.font_scale as f64
         } else {
-            (2.0 / backing).clamp(0.75, 2.0)
+            1.0
         };
-        (points as f64 * multiplier * backing) as f32
+        (points as f64 * (96.0 / 72.0) * scale * user) as f32
     }
 
     /// The renderer options this config selects.
@@ -1189,20 +1189,24 @@ mod tests {
     }
 
     #[test]
-    fn given_an_automatic_scale_when_computed_then_retina_and_external_match() {
+    fn given_one_point_size_then_a_retina_panel_gets_twice_the_pixels_of_a_1x_panel() {
         let config = Config::default();
-        let retina = config.font_pixels(config.font_size, 2.0);
-        let external = config.font_pixels(config.font_size, 1.0);
-        assert!((retina - external).abs() < 0.01);
+        let external = config.font_pixels(14.0, 1.0);
+        let retina = config.font_pixels(14.0, 2.0);
+        // Retina doubles the 1× pixel count, so one fontSize keeps its
+        // physical size instead of needing a different value per screen.
+        assert!((external - 14.0 * 96.0 / 72.0).abs() < 0.01);
+        assert!((retina - external * 2.0).abs() < 0.01);
     }
 
     #[test]
-    fn given_a_fixed_scale_when_computed_then_it_overrides_the_automatic_rule() {
+    fn given_a_display_scale_override_then_it_scales_the_automatic_size() {
         let config = Config {
-            font_scale: 1.0,
+            font_scale: 1.5,
             ..Config::default()
         };
-        assert!((config.font_pixels(config.font_size, 2.0) - 28.0).abs() < 0.01);
+        // 14pt at 96dpi on a 2× panel, times the 1.5 override.
+        assert!((config.font_pixels(14.0, 2.0) - 14.0 * 96.0 / 72.0 * 2.0 * 1.5).abs() < 0.01);
     }
 
     #[test]

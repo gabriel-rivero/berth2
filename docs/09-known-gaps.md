@@ -31,8 +31,9 @@ app itself has the gaps listed in
   only once its shell emits a mark. The reader times the gap between the `C` and `D` marks
   itself because no documented dialect puts a duration on `D`; a `D` that carries one is
   honoured as milliseconds.
-- **Font options, ligatures and zoom.** `fontFamily` picks the face at `fontSize` ×
-  `fontScale`; `uiFontFamily` sets the chrome face; `fontWeight`, `lineHeight`,
+- **Font options, ligatures and zoom.** `fontFamily` picks the face at the
+  configured point size (times `fontScale` when set); `uiFontFamily` sets the chrome
+  face; `fontWeight`, `lineHeight`,
   `fontFeatures` and per-face `fontMetrics` tune it. Adjacent cells with the same style are
   shaped as one run, so ligatures render, and the default prefers an installed ligature
   face. Settings → **Font** cycles the installed monospace faces, and **Window font** cycles
