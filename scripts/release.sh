@@ -104,7 +104,7 @@ else
   # the tests see. CI runs them unset.
   (cd core && env -u BERTH_DATA_DIR -u BERTH_SOCKET_PATH -u BERTH_TOKEN \
     -u BERTH_TOKEN_FILE -u BERTH_PROTOCOL -u BERTH_SURFACE_ID \
-    -u BERTH_WORKSPACE_ID cargo test --workspace)
+    -u BERTH_WORKSPACE_ID -u BERTH_AGENT_ID cargo test --workspace)
 
   echo "==> lint"
   (cd core && cargo clippy --workspace --all-targets)

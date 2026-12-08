@@ -31,7 +31,7 @@ SKIPPED=()
 # A Berth pane exports these and `data_dir()` honors them, which changes what
 # the tests see. CI runs them unset.
 BERTH_ENV=(BERTH_DATA_DIR BERTH_SOCKET_PATH BERTH_TOKEN BERTH_TOKEN_FILE
-  BERTH_PROTOCOL BERTH_SURFACE_ID BERTH_WORKSPACE_ID)
+  BERTH_PROTOCOL BERTH_SURFACE_ID BERTH_WORKSPACE_ID BERTH_AGENT_ID)
 
 clean_env() {
   local args=() key
