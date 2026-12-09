@@ -4,12 +4,15 @@
 //! window posts through UNUserNotificationCenter so a click can come back, and
 //! falls back to `osascript` when the process has no bundle.
 
+#[cfg(target_os = "macos")]
 use crate::notice::Route;
 
 /// One banner: its text, and where a click should take the window.
 pub struct Notice<'a> {
     pub title: &'a str,
     pub body: &'a str,
+    /// Only macOS has a click channel back into the window.
+    #[cfg(target_os = "macos")]
     pub route: Option<&'a Route>,
 }
 

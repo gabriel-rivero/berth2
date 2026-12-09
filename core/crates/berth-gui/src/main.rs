@@ -683,6 +683,7 @@ enum UserEvent {
         body: String,
     },
     /// The user clicked a banner: select what raised it.
+    #[cfg(target_os = "macos")]
     NotificationActivated {
         route: Route,
     },
@@ -1700,6 +1701,7 @@ impl ApplicationHandler<UserEvent> for Gui {
             UserEvent::Notify { route, title, body } => {
                 self.show_notification(&route, &title, &body)
             }
+            #[cfg(target_os = "macos")]
             UserEvent::NotificationActivated { route } => self.activate_notification(route),
             UserEvent::HeldSend {
                 surface_id,
@@ -2641,6 +2643,7 @@ impl Gui {
         let notice = desktop::Notice {
             title,
             body,
+            #[cfg(target_os = "macos")]
             route: Some(route),
         };
         if let Err(error) = desktop::notify(&notice) {
@@ -5469,6 +5472,7 @@ impl Gui {
     }
 
     /// A banner was clicked: raise its window and select what raised it.
+    #[cfg(target_os = "macos")]
     fn activate_notification(&mut self, route: Route) {
         self.raise_window_for(route.workspace_id.as_deref());
         if let Some(workspace_id) = route.workspace_id.as_deref() {
@@ -5494,6 +5498,7 @@ impl Gui {
 
     /// Bring forward the window that owns `workspace_id`. A banner is app-wide,
     /// so the click has to find its window before selecting anything.
+    #[cfg(target_os = "macos")]
     fn raise_window_for(&mut self, workspace_id: Option<&str>) {
         let core_id = workspace_id.and_then(|workspace_id| {
             let state = lock(&self.state);

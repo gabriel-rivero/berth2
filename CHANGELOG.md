@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **The notification click channel stays out of the Linux and Windows builds.**
+  `NotificationActivated`, `Notice.route` and the route encoding exist only for
+  macOS, so they are now compiled for it alone instead of tripping clippy's
+  dead-code check on the other two targets.
+
 ## 0.28.6 — 2026-12-09
 
 ### Added

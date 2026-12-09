@@ -14,6 +14,8 @@ pub struct Route {
     pub agent_id: Option<String>,
 }
 
+/// The id encoding is the macOS click channel; tests cover it on every host.
+#[cfg(any(target_os = "macos", test))]
 impl Route {
     /// The text used as a `UNNotificationRequest` identifier, so the macOS side
     /// needs no userInfo dictionary to route a click.
