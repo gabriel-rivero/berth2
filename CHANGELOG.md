@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Each sidebar toggle points the way it acts.** The expanded sidebar's toggle
+  draws `panel-left-close` and the collapsed rail draws `panel-left-open`, so the
+  chevron shows what the click will do instead of one plain panel glyph in both
+  states. A test pins each chevron's column so the two icons cannot drift into
+  each other.
+
 ## 0.28.5 — 2026-12-09
 
 ### Changed

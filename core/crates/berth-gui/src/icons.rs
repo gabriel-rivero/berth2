@@ -12,8 +12,8 @@ pub enum Icon {
     Plus,
     X,
     SlidersHorizontal,
-    PanelLeft,
     PanelLeftClose,
+    PanelLeftOpen,
     FolderPlus,
 }
 
@@ -50,16 +50,6 @@ fn shapes(icon: Icon) -> &'static [Shape] {
             Shape::Path("M8 10v4"),
             Shape::Path("M8 12H3"),
         ],
-        Icon::PanelLeft => &[
-            Shape::Rect {
-                x: 3.0,
-                y: 3.0,
-                w: 18.0,
-                h: 18.0,
-                rx: 2.0,
-            },
-            Shape::Path("M9 3v18"),
-        ],
         Icon::PanelLeftClose => &[
             Shape::Rect {
                 x: 3.0,
@@ -70,6 +60,17 @@ fn shapes(icon: Icon) -> &'static [Shape] {
             },
             Shape::Path("M9 3v18"),
             Shape::Path("m16 15-3-3 3-3"),
+        ],
+        Icon::PanelLeftOpen => &[
+            Shape::Rect {
+                x: 3.0,
+                y: 3.0,
+                w: 18.0,
+                h: 18.0,
+                rx: 2.0,
+            },
+            Shape::Path("M9 3v18"),
+            Shape::Path("m14 9 3 3-3 3"),
         ],
         Icon::FolderPlus => &[
             Shape::Path("M12 10v6"),
@@ -505,8 +506,8 @@ mod tests {
             Icon::Plus,
             Icon::X,
             Icon::SlidersHorizontal,
-            Icon::PanelLeft,
             Icon::PanelLeftClose,
+            Icon::PanelLeftOpen,
             Icon::FolderPlus,
         ] {
             let mask = mask(icon, 32, 32);
@@ -517,8 +518,21 @@ mod tests {
 
     #[test]
     fn given_the_panel_icon_then_the_divider_column_is_inked() {
-        let mask = mask(Icon::PanelLeft, 24, 24);
+        let mask = mask(Icon::PanelLeftClose, 24, 24);
         assert!(mask[12 * 24 + 9] > 120, "the divider at x = 9 is not drawn");
+    }
+
+    /// Each toggle shows what its click does: the rail's chevron points into
+    /// the panel and the expanded sidebar's points out of it.
+    #[test]
+    fn given_the_two_panel_icons_then_their_chevrons_point_opposite_ways() {
+        let open = mask(Icon::PanelLeftOpen, 24, 24);
+        let close = mask(Icon::PanelLeftClose, 24, 24);
+        // The apex columns are 17 for open and 13 for close.
+        assert!(open[12 * 24 + 17] > 60, "the open chevron is missing");
+        assert_eq!(close[12 * 24 + 17], 0, "close points the same way as open");
+        assert!(close[12 * 24 + 13] > 60, "the close chevron is missing");
+        assert_eq!(open[12 * 24 + 13], 0, "open points the same way as close");
     }
 
     #[test]

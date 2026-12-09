@@ -3920,7 +3920,7 @@ impl Gui {
         }
         let toggle = ui::sidebar_toggle_button(area, top_row);
         painter.icon(
-            Icon::PanelLeft,
+            Icon::PanelLeftClose,
             ui::button_icon(toggle),
             theme.text_tertiary,
         );
@@ -3989,7 +3989,7 @@ impl Gui {
         let layout = ui::rail_layout(area, self.scale, workspaces.len());
         // Expand toggle at the top so the sidebar can always be reopened.
         painter.icon(
-            Icon::PanelLeftClose,
+            Icon::PanelLeftOpen,
             ui::button_icon(layout.toggle),
             theme.text_tertiary,
         );
