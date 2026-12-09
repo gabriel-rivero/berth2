@@ -31,22 +31,9 @@ if [[ -x "$CLI" ]]; then
   cp "$CLI" "$APP/Contents/MacOS/berth"
 fi
 
-# A Finder launch has no terminal and no environment, and the macOS app already
-# owns the default socket. The wrapper gives the portable window its own data
-# directory so it can run at the same time, and drops Finder's -psn argument.
-cat > "$APP/Contents/MacOS/BerthGui" <<'LAUNCHER'
-#!/bin/sh
-# Run the portable window with its own endpoint, next to the macOS app.
-if [ -n "${1:-}" ] && [ "$1" != "${1#-psn_}" ]; then shift; fi
-dir="$HOME/Library/Application Support/Berth-Portable"
-mkdir -p "$dir"
-: "${BERTH_DATA_DIR:=$dir}"
-: "${BERTH_SOCKET_PATH:=$dir/berth.sock}"
-export BERTH_DATA_DIR BERTH_SOCKET_PATH
-exec "$(dirname "$0")/berth-gui" "$@"
-LAUNCHER
-chmod +x "$APP/Contents/MacOS/BerthGui"
-
+# The window itself is the bundle executable. A launcher script here would make
+# the running code a nested binary with no bundle identity, and macOS refuses
+# notifications to such a process; the window sets its own data directory.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -56,7 +43,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Berth Portable</string>
   <key>CFBundleIdentifier</key><string>dev.berth.gui</string>
   <key>CFBundleIconFile</key><string>Berth.icns</string>
-  <key>CFBundleExecutable</key><string>BerthGui</string>
+  <key>CFBundleExecutable</key><string>berth-gui</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${BUILD}</string>
@@ -67,6 +54,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "==> ad-hoc signing"
-codesign --force --sign - "$APP"
+# Notifications need a real signing identity: macOS gives an ad-hoc bundle no
+# notification identity, so its banners are dropped and clicks are impossible.
+# Set CODESIGN_IDENTITY to an Apple Development or Developer ID name to sign.
+IDENTITY="${CODESIGN_IDENTITY:-}"
+if [ -n "$IDENTITY" ]; then
+  echo "==> signing as $IDENTITY"
+  codesign --force --deep --sign "$IDENTITY" "$APP"
+else
+  echo "==> ad-hoc signing (no notification identity)"
+  codesign --force --sign - "$APP"
+fi
 echo "ok: $APP ($VERSION)"

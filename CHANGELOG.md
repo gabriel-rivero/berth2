@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- **Clicking an agent banner takes the window to that agent.** On macOS the
+  portable window posts a notification carrying the workspace, surface and agent
+  ids; a click raises the window, selects that workspace, focuses the pane and
+  acknowledges both the notification and the agent's attention, so the sidebar
+  ring clears. macOS only for now; Windows keeps its balloon-to-focus and Linux
+  still has no click channel. It needs a signed bundle: macOS refuses a
+  notification identity to an ad-hoc build, so an unsigned or unbundled window
+  keeps the `osascript` banner. Sign with `CODESIGN_IDENTITY="Apple Development:
+  …" ./scripts/bundle-gui.sh`; a banner for the workspace already on screen is
+  suppressed, matching the AppKit shell.
+
+### Changed
+
+- **The portable bundle's executable is the window itself.** `CFBundleExecutable`
+  used to be a launcher script that `exec`ed `berth-gui`, so the running process
+  had no bundle identity and macOS refused its notifications outright. The window
+  now sets its own `Berth-Portable` data directory and ignores Finder's `-psn_`
+  argument, which is what the script was for.
+
 ### Fixes
 
 - **Each sidebar toggle points the way it acts.** The expanded sidebar's toggle

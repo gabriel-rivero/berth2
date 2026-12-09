@@ -56,6 +56,9 @@ mod log;
 mod macos_menu;
 mod menu;
 mod mouse;
+mod notice;
+#[cfg(target_os = "macos")]
+mod notify_macos;
 mod output_rules;
 mod paint;
 mod panel;
@@ -80,6 +83,7 @@ use font::{CellSize, FontRenderer};
 use icons::Icon;
 use keys::Command;
 use layout::{Divider, Rect};
+use notice::Route;
 use paint::{Painter, ScreenOptions};
 use theme::Theme;
 use ui::{Cell, PaneView, Selection};
@@ -142,6 +146,10 @@ impl Args {
             smoke_png: None,
         };
         while let Some(arg) = args.next() {
+            // Finder passes -psn_<id> when it launches a bundle; it is not ours.
+            if arg.starts_with("-psn_") {
+                continue;
+            }
             match arg.as_str() {
                 "--socket" => {
                     parsed.socket = Some(
@@ -275,8 +283,40 @@ fn register_quick_hotkey(
     Some(manager)
 }
 
+/// A Finder launch carries no environment, and the AppKit app owns the default
+/// data directory, so the portable window takes its own before anything reads a
+/// path. The bundle's executable is the window itself: macOS gives a script
+/// wrapper no notification identity, so its banners could not be posted.
+#[cfg(target_os = "macos")]
+fn portable_data_dir() {
+    use objc2_foundation::NSBundle;
+    if std::env::var_os("BERTH_DATA_DIR").is_some() {
+        return;
+    }
+    let Some(identifier) = NSBundle::mainBundle().bundleIdentifier() else {
+        return;
+    };
+    if identifier.to_string() != "dev.berth.gui" {
+        return;
+    }
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(home).join("Library/Application Support/Berth-Portable");
+    let _ = std::fs::create_dir_all(&dir);
+    // SAFETY: called from main before any thread is spawned.
+    unsafe {
+        std::env::set_var("BERTH_DATA_DIR", &dir);
+        if std::env::var_os("BERTH_SOCKET_PATH").is_none() {
+            std::env::set_var("BERTH_SOCKET_PATH", dir.join("berth.sock"));
+        }
+    }
+}
+
 fn main() {
     console::attach_parent_console();
+    #[cfg(target_os = "macos")]
+    portable_data_dir();
     let args = match Args::parse() {
         Ok(args) => args,
         Err(error) => {
@@ -638,8 +678,13 @@ enum UserEvent {
     Quit,
     /// A banner the core asked the window to show, queued onto this thread.
     Notify {
+        route: Route,
         title: String,
         body: String,
+    },
+    /// The user clicked a banner: select what raised it.
+    NotificationActivated {
+        route: Route,
     },
     /// A text send that arrived while the user was typing in that surface, and
     /// will be retried once the draft settles or the deadline passes.
@@ -1367,6 +1412,12 @@ impl SurfaceOps for GuiOps {
         // already applied it before calling here; the row and the attention ring
         // stay either way.
         let _ = self.proxy.send_event(UserEvent::Notify {
+            route: Route {
+                notification_id: notification.id.clone(),
+                workspace_id: notification.workspace_id.clone(),
+                surface_id: notification.surface_id.clone(),
+                agent_id: notification.agent_id.clone(),
+            },
             title: notification.title.clone(),
             body: notification.body.clone(),
         });
@@ -1382,6 +1433,7 @@ impl ApplicationHandler<UserEvent> for Gui {
         {
             self.refresh_sessions();
             macos_menu::install(&self.proxy, &self.config.shortcuts, &self.sessions);
+            notify_macos::install(&self.proxy);
         }
         // Windows has no application-wide menu: each native window gets one
         // when it is created. The tray icon is process-wide and survives the
@@ -1645,7 +1697,10 @@ impl ApplicationHandler<UserEvent> for Gui {
                 }
             }
             UserEvent::QuickTerminal => self.show_quick_terminal(),
-            UserEvent::Notify { title, body } => self.show_notification(&title, &body),
+            UserEvent::Notify { route, title, body } => {
+                self.show_notification(&route, &title, &body)
+            }
+            UserEvent::NotificationActivated { route } => self.activate_notification(route),
             UserEvent::HeldSend {
                 surface_id,
                 text,
@@ -2573,8 +2628,22 @@ impl Gui {
     }
 
     /// One desktop banner, on the event-loop thread.
-    fn show_notification(&mut self, title: &str, body: &str) {
-        if let Err(error) = desktop::notify(title, body) {
+    fn show_notification(&mut self, route: &Route, title: &str, body: &str) {
+        // A banner for the workspace already on screen would only repeat the
+        // sidebar ring, so it is dropped (the AppKit shell has the same rule).
+        let already_here = self.window_focused && {
+            let state = lock(&self.state);
+            route.workspace_id.is_some() && route.workspace_id == state.selected_workspace
+        };
+        if already_here {
+            return;
+        }
+        let notice = desktop::Notice {
+            title,
+            body,
+            route: Some(route),
+        };
+        if let Err(error) = desktop::notify(&notice) {
             log::line(&format!("desktop notification failed: {error}"));
         }
         // A window behind another one cannot be seen, so the taskbar button
@@ -5396,6 +5465,56 @@ impl Gui {
         let params = serde_json::json!({"agent_id": agent_id});
         if let Err(error) = self.dispatch("agent.ack", params) {
             eprintln!("berth-gui: agent.ack: {error}");
+        }
+    }
+
+    /// A banner was clicked: raise its window and select what raised it.
+    fn activate_notification(&mut self, route: Route) {
+        self.raise_window_for(route.workspace_id.as_deref());
+        if let Some(workspace_id) = route.workspace_id.as_deref() {
+            self.select_workspace(workspace_id);
+        }
+        if let Some(surface_id) = route.surface_id.as_deref() {
+            self.activate(surface_id);
+        }
+        if !route.notification_id.is_empty() {
+            let params = serde_json::json!({"notification_id": route.notification_id});
+            if let Err(error) = self.dispatch("notification.ack", params) {
+                eprintln!("berth-gui: notification.ack: {error}");
+            }
+        }
+        if let Some(agent_id) = route.agent_id.as_deref() {
+            let params = serde_json::json!({"agent_id": agent_id});
+            if let Err(error) = self.dispatch("agent.ack", params) {
+                eprintln!("berth-gui: agent.ack: {error}");
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// Bring forward the window that owns `workspace_id`. A banner is app-wide,
+    /// so the click has to find its window before selecting anything.
+    fn raise_window_for(&mut self, workspace_id: Option<&str>) {
+        let core_id = workspace_id.and_then(|workspace_id| {
+            let state = lock(&self.state);
+            state
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.id == workspace_id)
+                .and_then(|workspace| workspace.window_id.clone())
+        });
+        let native = core_id.and_then(|core_id| {
+            self.core_of
+                .iter()
+                .find(|(_, core)| core.as_str() == core_id)
+                .map(|(native, _)| *native)
+        });
+        if let Some(native) = native {
+            self.switch_window(native);
+        }
+        if let Some(window) = &self.window {
+            window.set_visible(true);
+            window.focus_window();
         }
     }
 

@@ -1,16 +1,31 @@
 //! Desktop notifications for terminal and agent events.
 //!
-//! Each platform has its own one-liner; the window shells out so a missing or
-//! slow notification daemon can never block a frame.
+//! Each platform has its own path and none blocks a frame. On macOS a bundled
+//! window posts through UNUserNotificationCenter so a click can come back, and
+//! falls back to `osascript` when the process has no bundle.
+
+use crate::notice::Route;
+
+/// One banner: its text, and where a click should take the window.
+pub struct Notice<'a> {
+    pub title: &'a str,
+    pub body: &'a str,
+    pub route: Option<&'a Route>,
+}
 
 /// Show a desktop notification. Errors are returned for logging, not retried.
-pub fn notify(title: &str, body: &str) -> std::io::Result<()> {
+pub fn notify(notice: &Notice<'_>) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
+        if let Some(route) = notice.route
+            && crate::notify_macos::show(route, notice.title, notice.body)
+        {
+            return Ok(());
+        }
         let script = format!(
             "display notification {} with title {}",
-            apple_script_string(body),
-            apple_script_string(title)
+            apple_script_string(notice.body),
+            apple_script_string(notice.title)
         );
         std::process::Command::new("osascript")
             .args(["-e", &script])
@@ -20,7 +35,7 @@ pub fn notify(title: &str, body: &str) -> std::io::Result<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         std::process::Command::new("notify-send")
-            .args([title, body])
+            .args([notice.title, notice.body])
             .spawn()
             .map(|_| ())
     }
@@ -29,7 +44,7 @@ pub fn notify(title: &str, body: &str) -> std::io::Result<()> {
         // A shell balloon through the tray icon: the one notification path an
         // unpackaged Windows app can use without a package identity. Windows 10
         // and later show it as a toast and keep it in the Action Center.
-        crate::win32::notify::show(title, body)
+        crate::win32::notify::show(notice.title, notice.body)
     }
 }
 

@@ -260,8 +260,10 @@ show its history.
 - **Notification depth**: filters, bulk acknowledge, dock/taskbar badge, optional sound, a
   macOS menu-bar item, a mute row in Settings, and a notifications entry reachable from
   the sidebar. Activating a banner selects the workspace, pane and surface that raised it:
-  the ids exist on the core notification but are dropped before the shell sees them, and
-  only the Windows balloon has a click handler (it raises the window and stops there).
+  **landed for macOS in the portable window** (workspace, pane, surface and both acks), on a
+  signed bundle only, since macOS gives an ad-hoc build no notification identity. Still
+  open: the Windows balloon raises the window and stops there, and Linux has no click
+  channel.
 - **Accessibility beyond the pane**: sidebar, tabs and panels in the AccessKit tree, and a
   high-contrast mode.
 
