@@ -319,10 +319,10 @@ fn rail_button_side(top_row: usize) -> usize {
     button_size(top_row).min(top_row.max(20)).max(20)
 }
 
-/// The settings cog, pinned to the bottom-right corner of the sidebar column.
-pub fn settings_button(sidebar: Rect) -> Rect {
-    let size = (SIDEBAR_HEADER * 0.9).round() as usize;
-    let size = size.max(20);
+/// The settings button, bottom-right of the sidebar column. It takes the header
+/// buttons' side so its icon matches the collapse toggle, at every display scale.
+pub fn settings_button(sidebar: Rect, top_row: usize) -> Rect {
+    let size = rail_button_side(top_row);
     Rect::new(
         sidebar.right().saturating_sub(size + 8),
         sidebar.bottom().saturating_sub(size + 8),
@@ -333,7 +333,7 @@ pub fn settings_button(sidebar: Rect) -> Rect {
 
 /// The square a header button's icon is drawn inside, centred in the button.
 pub fn button_icon(button: Rect) -> Rect {
-    let side = (button.w.min(button.h) * 2 / 5).max(7);
+    let side = (button.w.min(button.h) / 2).max(7);
     Rect::new(
         button.x + button.w.saturating_sub(side) / 2,
         button.y + button.h.saturating_sub(side) / 2,
@@ -1106,13 +1106,28 @@ mod tests {
     #[test]
     fn given_a_sidebar_then_the_cog_fits_inside_the_footer() {
         let sidebar = Rect::new(0, 0, 240, 700);
-        let cog = settings_button(sidebar);
+        let top_row = sidebar_top_row(1.0);
+        let cog = settings_button(sidebar, top_row);
         assert!(
             sidebar.inset(0).contains(cog.x, cog.y),
             "the cog {cog:?} is outside the sidebar"
         );
         assert_eq!(cog.bottom(), sidebar.bottom() - 8);
         assert!(cog.x + cog.w <= sidebar.w);
+        assert_eq!(
+            cog.w,
+            sidebar_toggle_button(sidebar, top_row).w,
+            "the cog must read at the same weight as the top-row toggle"
+        );
+    }
+
+    /// A Retina display must scale the cog like every other header button.
+    #[test]
+    fn given_a_retina_scale_then_the_cog_grows_with_the_rows() {
+        let sidebar = Rect::new(0, 0, 240, 700);
+        let one = settings_button(sidebar, sidebar_top_row(1.0));
+        let two = settings_button(sidebar, sidebar_top_row(2.0));
+        assert!(two.w > one.w, "the cog did not scale: {one:?} vs {two:?}");
     }
 
     /// The collapse toggle belongs to the top row, right of the search pill, so

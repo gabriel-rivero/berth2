@@ -47,6 +47,7 @@ mod desktop;
 mod drop;
 mod font;
 mod git;
+mod icons;
 mod keys;
 mod layout;
 mod links;
@@ -76,6 +77,7 @@ mod window;
 
 use config::Config;
 use font::{CellSize, FontRenderer};
+use icons::Icon;
 use keys::Command;
 use layout::{Divider, Rect};
 use paint::{Painter, ScreenOptions};
@@ -3917,7 +3919,11 @@ impl Gui {
             );
         }
         let toggle = ui::sidebar_toggle_button(area, top_row);
-        painter.sidebar_icon(ui::button_icon(toggle), theme.text_tertiary);
+        painter.icon(
+            Icon::PanelLeft,
+            ui::button_icon(toggle),
+            theme.text_tertiary,
+        );
         // Section band: `Spaces` label with the group and workspace "+" buttons.
         let section = ui::sidebar_section_row(top_row, header);
         let label_y = section.y + section.h.saturating_sub(cell.height) / 2;
@@ -3930,15 +3936,11 @@ impl Gui {
             area.w.saturating_sub(90),
         );
         let button = ui::new_workspace_button(area, top_row, header);
-        painter.plus_icon(ui::button_icon(button), theme.text_secondary);
+        painter.icon(Icon::Plus, ui::button_icon(button), theme.text_secondary);
         let group_button = ui::new_group_button(area, top_row, header);
-        let icon = ui::button_icon(group_button);
-        painter.plus_icon(icon, theme.text_tertiary);
-        painter.glyph(
-            font,
-            (icon.right() + 1, label_y),
-            "G",
-            font::TextStyle::NORMAL,
+        painter.icon(
+            Icon::FolderPlus,
+            ui::button_icon(group_button),
             theme.text_tertiary,
         );
         for row in rows {
@@ -3947,8 +3949,12 @@ impl Gui {
         // Settings cog, pinned to the bottom corner. It stays in the footer; the
         // collapse toggle lives up in the top row.
         let footer = Rect::new(0, 0, area.w, area.h);
-        let cog = ui::settings_button(footer);
-        painter.sliders_icon(ui::button_icon(cog), theme.text_tertiary);
+        let cog = ui::settings_button(footer, top_row);
+        painter.icon(
+            Icon::SlidersHorizontal,
+            ui::button_icon(cog),
+            theme.text_tertiary,
+        );
         // A single hairline separates the column from the canvas.
         painter.fill(
             Rect::new(area.w.saturating_sub(1), 0, 1, area.h),
@@ -3982,9 +3988,17 @@ impl Gui {
         };
         let layout = ui::rail_layout(area, self.scale, workspaces.len());
         // Expand toggle at the top so the sidebar can always be reopened.
-        painter.sidebar_icon(ui::button_icon(layout.toggle), theme.text_tertiary);
+        painter.icon(
+            Icon::PanelLeftClose,
+            ui::button_icon(layout.toggle),
+            theme.text_tertiary,
+        );
         // New-workspace `+`.
-        painter.plus_icon(ui::button_icon(layout.plus), theme.text_secondary);
+        painter.icon(
+            Icon::Plus,
+            ui::button_icon(layout.plus),
+            theme.text_secondary,
+        );
         // One tile per workspace, the active one filled under its coloured dot.
         for (index, rect) in layout.items.iter().enumerate() {
             let (id, dot_color) = &workspaces[index];
@@ -4655,7 +4669,7 @@ impl Gui {
         // The cog shares the sidebar column footer; the same pure geometry the
         // painter uses decides the hit target.
         let footer = Rect::new(0, 0, nav.sidebar.w, nav.sidebar.h);
-        if ui::settings_button(footer).contains(point.0, point.1) {
+        if ui::settings_button(footer, top_row).contains(point.0, point.1) {
             self.overlay = Some(Overlay::Settings {
                 selected: 0,
                 recording: None,

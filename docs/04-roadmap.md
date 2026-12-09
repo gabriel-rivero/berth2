@@ -48,9 +48,10 @@ Items that did **not** close, and where they went:
 
 ## The 1.0 bar
 
-1. Two consecutive weeks of personal use with no fallback to another terminal. This is
-   M4's acceptance criterion and the only one never recorded as met; it gates 1.0, not a
-   release number.
+1. Two consecutive weeks of personal use with no fallback to another terminal. **Met
+   2026-12-09**, after three weeks of exclusive use, solid since the fixes at the end of
+   the second week. This is M4's acceptance criterion; it gates 1.0, not a release
+   number.
 2. A terminal that passes the protocol floor in §1 of the gap analysis, on both shells.
 3. More than one window, and a pane you can maximise.
 4. Installed by someone other than me, on three platforms, updating itself, with the
@@ -258,7 +259,9 @@ show its history.
   a shell or the daemon does not poll; a graceful snapshot on SIGINT/SIGTERM.
 - **Notification depth**: filters, bulk acknowledge, dock/taskbar badge, optional sound, a
   macOS menu-bar item, a mute row in Settings, and a notifications entry reachable from
-  the sidebar.
+  the sidebar. Activating a banner selects the workspace, pane and surface that raised it:
+  the ids exist on the core notification but are dropped before the shell sees them, and
+  only the Windows balloon has a click handler (it raises the window and stops there).
 - **Accessibility beyond the pane**: sidebar, tabs and panels in the AccessKit tree, and a
   high-contrast mode.
 

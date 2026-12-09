@@ -10,6 +10,7 @@ use berth_headless::style::UnderlineStyle;
 use berth_headless::{CellView, ScreenView};
 
 use crate::font::{Bitmap, CellSize, FontRenderer, Raster, TextStyle};
+use crate::icons::{self, Icon};
 use crate::layout::Rect;
 use crate::search::Span;
 use crate::theme::Theme;
@@ -566,66 +567,28 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// A settings icon: three sliders, each a track with a knob.
-    pub fn sliders_icon(&mut self, rect: Rect, color: u32) {
-        let thickness = (rect.h / 12).max(1);
-        let rows = 3;
-        let gap = (rect.h - thickness * rows) / (rows - 1).max(1);
-        for row in 0..rows {
-            let y = rect.y + row * (thickness + gap);
-            self.fill(Rect::new(rect.x, y, rect.w, thickness), color);
-            // The knob sits a third, a half, two thirds along, so the three
-            // sliders read as different settings rather than one stack.
-            let knob_x = rect.x + rect.w * (row * 2 + 1) / (rows * 2);
-            let knob_h = (thickness * 3).max(3);
-            self.fill(
-                Rect::new(
-                    knob_x.saturating_sub(1),
-                    y.saturating_sub((knob_h - thickness) / 2),
-                    (thickness * 2).max(2),
-                    knob_h,
-                ),
-                color,
-            );
+    /// Draw a Lucide chrome icon, tinted `color`, in `rect`.
+    pub fn icon(&mut self, icon: Icon, rect: Rect, color: u32) {
+        if rect.w == 0 || rect.h == 0 {
+            return;
         }
-    }
-
-    /// A sidebar toggle icon: a framed panel with a divider near the left,
-    /// the sidebar region filled.
-    pub fn sidebar_icon(&mut self, rect: Rect, color: u32) {
-        let thickness = 1;
-        // Frame.
-        self.fill(Rect::new(rect.x, rect.y, rect.w, thickness), color);
-        self.fill(
-            Rect::new(
-                rect.x,
-                rect.bottom().saturating_sub(thickness),
-                rect.w,
-                thickness,
-            ),
-            color,
-        );
-        self.fill(Rect::new(rect.x, rect.y, thickness, rect.h), color);
-        self.fill(
-            Rect::new(
-                rect.right().saturating_sub(thickness),
-                rect.y,
-                thickness,
-                rect.h,
-            ),
-            color,
-        );
-        // The sidebar band, filled to read as "the sidebar".
-        let band = (rect.w * 2 / 5).max(2);
-        self.fill(
-            Rect::new(
-                rect.x + thickness,
-                rect.y + thickness,
-                band,
-                rect.h.saturating_sub(thickness * 2),
-            ),
-            color,
-        );
+        let Some(clip) = rect.intersect(self.bounds()) else {
+            return;
+        };
+        let mask = icons::mask(icon, rect.w, rect.h);
+        let r = ((color >> 16) & 0xff) as u8;
+        let g = ((color >> 8) & 0xff) as u8;
+        let b = (color & 0xff) as u8;
+        for y in clip.y..clip.bottom() {
+            let row = (y - rect.y) * rect.w;
+            for x in clip.x..clip.right() {
+                let alpha = mask[row + (x - rect.x)];
+                if alpha == 0 {
+                    continue;
+                }
+                self.blend_pixel(x, y, r, g, b, alpha);
+            }
+        }
     }
 
     pub fn blend(&mut self, rect: Rect, color: u32, alpha: u8) {
@@ -1619,17 +1582,14 @@ impl<'a> Painter<'a> {
                 color,
                 tab.close.x.saturating_sub(x + 4),
             );
-            self.text(
-                font,
-                (tab.close.x, y),
-                "×",
-                TextStyle::NORMAL,
+            self.icon(
+                Icon::X,
+                tab.close.inset(3),
                 if tab.active {
                     theme.tab_text
                 } else {
                     theme.tab_text_dim
                 },
-                cell.width,
             );
         }
         if let Some(rect) = pane.new_tab {

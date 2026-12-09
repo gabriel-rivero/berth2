@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The chrome draws Lucide icons, and the settings button no longer overpowers the
+  sidebar.** The three hand-plotted header glyphs, the tab close cross and the group
+  button's `+`/`G` pair are replaced by Lucide 1.89.0's `plus`, `x`, `sliders-horizontal`,
+  `panel-left`, `panel-left-close` and `folder-plus`, rasterized from vendored path data as
+  antialiased strokes (ISC, `LICENSES/lucide.txt`); there is no SVG dependency, and a
+  stroke never drops below 1.2 px so a nine-pixel button still reads. The settings button
+  was sized from the whole sidebar header, so its glyph drew 25 px beside a 15 px collapse
+  toggle and stayed that size on a Retina display; it now takes the header buttons' side
+  and scales with the window. Every header icon is drawn at half its button instead of two
+  fifths.
+
 ## 0.28.4 — 2026-12-08
 
 ### Fixes
