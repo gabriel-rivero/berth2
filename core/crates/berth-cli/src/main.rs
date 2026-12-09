@@ -188,6 +188,29 @@ impl Client {
             json!({"types": ["agent.state_changed", "agent.deleted", "agent.report"]}),
         )?;
 
+        // Events are not replayed, so a state that landed between the resolve
+        // above and this subscription would never be seen. Re-read it once.
+        let mut remaining: Vec<String> = targets.clone();
+        let list = self.call("agent.list", json!({}))?;
+        for agent in list["agents"].as_array().into_iter().flatten() {
+            let Some(id) = agent["id"].as_str() else {
+                continue;
+            };
+            if !remaining.iter().any(|target| target == id) {
+                continue;
+            }
+            let reached = agent["state"]
+                .as_str()
+                .is_some_and(|state| until.iter().any(|u| u == state));
+            if reached {
+                println!("{agent}");
+                remaining.retain(|target| target != id);
+            }
+        }
+        if remaining.is_empty() {
+            return Ok(());
+        }
+
         // A watchdog enforces the deadline while the main thread blocks on the
         // socket read, which has no portable read timeout.
         let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -206,7 +229,6 @@ impl Client {
             });
         }
 
-        let mut remaining: Vec<String> = targets.clone();
         loop {
             let mut buf = String::new();
             let n = self.stream.read_line(&mut buf).map_err(|e| e.to_string())?;

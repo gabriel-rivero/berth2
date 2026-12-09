@@ -436,6 +436,51 @@ fn given_a_caller_surface_when_new_tab_runs_then_it_lands_beside_it() {
     server.stop();
 }
 
+/// A state that lands before `wait` subscribes is never replayed, so the verb
+/// has to read it once instead of blocking on an event that is already gone.
+#[test]
+fn given_an_agent_already_done_when_wait_starts_then_it_returns_immediately() {
+    let path = endpoint("wait-early");
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    assert!(
+        berth(server.path(), &["new", "--name", "ws"])
+            .status
+            .success()
+    );
+    let surface = String::from_utf8_lossy(&berth(server.path(), &["new-tab"]).stdout)
+        .trim()
+        .to_string();
+    assert!(
+        berth(
+            server.path(),
+            &["agent-register", &surface, "--id", "agt_early"]
+        )
+        .status
+        .success()
+    );
+    assert!(
+        berth(
+            server.path(),
+            &["agent-set", "agt_early", "--state", "done"]
+        )
+        .status
+        .success()
+    );
+
+    let waiter = berth_child(server.path(), &["wait", "agt_early", "--until", "done"]);
+    let status = wait_child(waiter, 5000).expect("wait returned");
+    assert!(status.success(), "wait exited {status:?}");
+
+    server.stop();
+}
+
 /// Spawn `berth` as a child so a blocking verb can be waited on with a deadline.
 fn berth_child(path: &std::path::Path, args: &[&str]) -> std::process::Child {
     Command::new(env!("CARGO_BIN_EXE_berth"))
