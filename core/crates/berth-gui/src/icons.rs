@@ -244,8 +244,8 @@ fn parse_path(data: &str, out: &mut Vec<Vec<(f32, f32)>>) {
                 current.1 = if relative { current.1 + y } else { y };
                 line.push(current);
             }
-            b'C' | b'S' | b'Q' | b'T' => {
-                let cubic = matches!(command.to_ascii_uppercase(), b'C' | b'S');
+            b'C' | b'Q' => {
+                let cubic = command.eq_ignore_ascii_case(&b'C');
                 let count = if cubic { 3 } else { 2 };
                 let mut points = [(0.0f32, 0.0f32); 3];
                 let mut ok = true;
@@ -487,10 +487,9 @@ mod tests {
     }
 
     #[test]
-    fn given_a_nine_pixel_button_then_the_stroke_still_has_ink() {
+    fn given_a_nine_pixel_button_then_the_stroke_stays_opaque() {
         let mask = mask(Icon::Plus, 9, 9);
-        let peak = mask.iter().copied().max().unwrap_or(0);
-        assert!(peak > 90, "a 9px icon faded to {peak}");
+        assert_eq!(mask[4 * 9 + 4], 255, "the 9px stroke is not fully inked");
     }
 
     #[test]

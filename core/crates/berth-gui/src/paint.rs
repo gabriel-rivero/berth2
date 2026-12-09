@@ -466,9 +466,8 @@ impl<'a> Painter<'a> {
 
     /// Draw a "+" filling `rect`, two bars with a one-cell gap.
     ///
-    /// A vector rather than the glyph: the header button is sized from the
-    /// scaled header, and the "+" has to grow with it instead of staying at the
-    /// chrome font's fixed size.
+    /// A vector rather than the icon mask: the tab strip's new-tab button is a
+    /// few pixels across, too small for a stroke with a rounded cap.
     pub fn plus_icon(&mut self, rect: Rect, color: u32) {
         let thickness = (rect.w / 5).max(1);
         let mid_x = rect.x + rect.w / 2;
