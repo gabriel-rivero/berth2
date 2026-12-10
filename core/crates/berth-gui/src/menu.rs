@@ -124,6 +124,7 @@ const VIEW: &[Entry] = &[
     Entry::Action(Action::ZoomOut),
     Entry::Action(Action::ZoomReset),
     Entry::Separator,
+    Entry::Action(Action::ShowInbox),
     Entry::Action(Action::ShowAttention),
     Entry::Action(Action::JumpAttention),
 ];

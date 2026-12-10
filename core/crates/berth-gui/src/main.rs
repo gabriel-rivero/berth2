@@ -720,6 +720,21 @@ fn native_menus() -> bool {
     cfg!(any(target_os = "macos", windows))
 }
 
+/// The panel lists the newest rows; `agent.inbox` serves the rest.
+const INBOX_PANEL_ROWS: usize = 200;
+
+/// How long ago an inbox entry happened, in the shortest readable form.
+fn age_label(ts_ms: u64, now_ms: u64) -> String {
+    let secs = now_ms.saturating_sub(ts_ms) / 1000;
+    match secs {
+        0..=9 => "just now".to_string(),
+        10..=59 => format!("{secs}s ago"),
+        60..=3599 => format!("{}m ago", secs / 60),
+        3600..=86_399 => format!("{}h ago", secs / 3600),
+        _ => format!("{}d ago", secs / 86_400),
+    }
+}
+
 /// The highest OSC 9;4 progress across one window's workspaces. One build at
 /// 40% and another at 90% means 90% done, not two bars.
 #[cfg(windows)]
@@ -791,6 +806,10 @@ enum Overlay {
     Attention {
         selected: usize,
     },
+    /// The agent inbox: transitions, notifications and usage for this window.
+    Inbox {
+        selected: usize,
+    },
     Settings {
         selected: usize,
         /// The action whose next chord is being captured.
@@ -852,6 +871,7 @@ impl Overlay {
         match self {
             Overlay::Palette { selected, .. }
             | Overlay::Attention { selected }
+            | Overlay::Inbox { selected }
             | Overlay::Settings { selected, .. } => *selected,
             Overlay::ClipboardRead { selected, .. } | Overlay::PasteHistory { selected } => {
                 *selected
@@ -866,6 +886,7 @@ impl Overlay {
         match self {
             Overlay::Palette { selected, .. }
             | Overlay::Attention { selected }
+            | Overlay::Inbox { selected }
             | Overlay::Settings { selected, .. }
             | Overlay::Search { selected, .. }
             | Overlay::ClipboardRead { selected, .. }
@@ -962,6 +983,7 @@ impl PaletteEntry {
                     | config::Action::Search
                     | config::Action::Settings
                     | config::Action::ShowAttention
+                    | config::Action::ShowInbox
                     | config::Action::JumpAttention
                     | config::Action::SidebarFilter
                     | config::Action::ToggleSidebar
@@ -5870,6 +5892,7 @@ impl Gui {
                 })
             }
             Command::ShowAttention => self.overlay = Some(Overlay::Attention { selected: 0 }),
+            Command::ShowInbox => self.overlay = Some(Overlay::Inbox { selected: 0 }),
             Command::Settings => {
                 self.overlay = Some(Overlay::Settings {
                     selected: 0,
@@ -6436,6 +6459,85 @@ impl Gui {
             .collect()
     }
 
+    /// The window's inbox, newest first. Entries outlive the agent they
+    /// describe, so a row still names what happened after a clear or a
+    /// relaunch.
+    fn inbox_entries(&self) -> Vec<(String, String, panel::PanelRow)> {
+        let state = lock(&self.state);
+        let window = self.current_core_window();
+        let now = berth_core::time::now_ms();
+        state
+            .inbox
+            .iter()
+            .rev()
+            .filter(|event| {
+                window.as_deref().is_none_or(|id| {
+                    state
+                        .workspace(&event.workspace_id)
+                        .is_some_and(|workspace| ui::in_window(workspace, Some(id)))
+                })
+            })
+            .take(INBOX_PANEL_ROWS)
+            .map(|event| {
+                use berth_core::agent::AgentState;
+                use berth_core::model::{AgentEventKind, NotifLevel};
+
+                let kind = match event.kind {
+                    AgentEventKind::Created => "started",
+                    AgentEventKind::State => "state",
+                    AgentEventKind::Attention => "acknowledged",
+                    AgentEventKind::Notification => "notification",
+                    AgentEventKind::Usage => "usage",
+                    AgentEventKind::Report => "report",
+                    AgentEventKind::Removed => "cleared",
+                };
+                let mut detail = age_label(event.ts_ms, now);
+                if let Some(level) = event.level {
+                    detail.push_str(match level {
+                        NotifLevel::Info => " · info",
+                        NotifLevel::NeedsInput => " · needs input",
+                        NotifLevel::Error => " · error",
+                    });
+                }
+                if let (Some(from), Some(to)) = (event.from, event.to) {
+                    detail.push_str(&format!(" · {} → {}", from.as_str(), to.as_str()));
+                }
+                if let Some(tokens_in) = event.tokens_in {
+                    detail.push_str(&format!(" · {tokens_in} in"));
+                }
+                if let Some(tokens_out) = event.tokens_out {
+                    detail.push_str(&format!(" / {tokens_out} out"));
+                }
+                if let Some(cost) = event.cost_usd {
+                    detail.push_str(&format!(" · ${cost:.2}"));
+                }
+                if !event.detail.is_empty() {
+                    detail.push_str(" · ");
+                    detail.push_str(&event.detail);
+                }
+                let color = match (event.level, event.to) {
+                    (Some(NotifLevel::Error), _)
+                    | (_, Some(AgentState::Errored | AgentState::Blocked)) => {
+                        Some(self.theme.attention_error)
+                    }
+                    (Some(NotifLevel::NeedsInput), _) | (_, Some(AgentState::WaitingInput)) => {
+                        Some(self.theme.attention_input)
+                    }
+                    _ => None,
+                };
+                (
+                    event.workspace_id.clone(),
+                    event.surface_id.clone(),
+                    panel::PanelRow {
+                        label: format!("{} · {kind}", event.agent_name),
+                        detail,
+                        color,
+                    },
+                )
+            })
+            .collect()
+    }
+
     fn overlay_len(&self) -> usize {
         self.overlay
             .as_ref()
@@ -6448,6 +6550,7 @@ impl Gui {
         match overlay {
             Overlay::Palette { query, .. } => self.palette_entries(query).len(),
             Overlay::Attention { .. } => self.attention_entries().len(),
+            Overlay::Inbox { .. } => self.inbox_entries().len(),
             Overlay::Settings { recording, .. } => settings::rows(
                 &self.config,
                 *recording,
@@ -6549,6 +6652,25 @@ impl Gui {
                         current,
                         -1,
                         self.attention_entries().len(),
+                    ));
+                }
+                _ => {}
+            },
+            Overlay::Inbox { .. } => match &event.logical_key {
+                Key::Named(NamedKey::Escape) => close = true,
+                Key::Named(NamedKey::Enter) => activate = true,
+                Key::Named(NamedKey::ArrowDown) => {
+                    next_selected = Some(panel::move_selection(
+                        current,
+                        1,
+                        self.inbox_entries().len(),
+                    ));
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    next_selected = Some(panel::move_selection(
+                        current,
+                        -1,
+                        self.inbox_entries().len(),
                     ));
                 }
                 _ => {}
@@ -7772,6 +7894,17 @@ impl Gui {
                 hint: "↑↓ move · enter jump and acknowledge · ctrl+a acknowledge all · esc close"
                     .to_string(),
             }),
+            Overlay::Inbox { selected } => Some(PanelContent {
+                title: "Inbox".to_string(),
+                query: None,
+                rows: self
+                    .inbox_entries()
+                    .into_iter()
+                    .map(|(_, _, row)| row)
+                    .collect(),
+                selected: *selected,
+                hint: "↑↓ move · enter jump · esc close".to_string(),
+            }),
             Overlay::Search {
                 panes,
                 query,
@@ -8062,6 +8195,13 @@ impl Gui {
                     if let Some(surface_id) = surface_id {
                         self.activate(surface_id);
                     }
+                }
+            }
+            Some(Overlay::Inbox { selected }) => {
+                let entries = self.inbox_entries();
+                if let Some((workspace_id, surface_id, _)) = entries.get(selected) {
+                    self.select_workspace(workspace_id);
+                    self.activate(surface_id);
                 }
             }
             Some(Overlay::PasteHistory { selected }) => self.paste_history_entry(selected),
@@ -9154,5 +9294,14 @@ mod bounds_tests {
             visible_bounds(&bounds(100, 100, 800, 600), &[]),
             Some((100.0, 100.0, 800.0, 600.0))
         );
+    }
+
+    #[test]
+    fn given_an_entry_time_then_the_age_reads_in_the_shortest_unit() {
+        assert_eq!(age_label(1_000, 5_000), "just now");
+        assert_eq!(age_label(1_000, 25_000), "24s ago");
+        assert_eq!(age_label(1_000, 121_000), "2m ago");
+        assert_eq!(age_label(1_000, 7_201_000), "2h ago");
+        assert_eq!(age_label(1_000, 172_801_000), "2d ago");
     }
 }

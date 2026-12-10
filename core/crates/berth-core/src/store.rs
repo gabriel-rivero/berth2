@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use crate::ids;
 use crate::model::{
-    AgentSurface, Group, Orientation, Pane, PaneNode, Resume, Surface, Window, WindowKind,
-    Workspace,
+    AgentEvent, AgentSurface, Group, Orientation, Pane, PaneNode, Resume, Surface, Window,
+    WindowKind, Workspace,
 };
 use crate::state::AppState;
 use crate::time;
@@ -31,6 +31,9 @@ pub struct WorkspaceSnapshot {
 pub struct Snapshot {
     pub version: u32,
     pub saved_ms: u64,
+    /// The agent inbox, oldest first and capped at `INBOX_LIMIT` entries.
+    #[serde(default)]
+    pub inbox: Vec<AgentEvent>,
     #[serde(default)]
     pub windows: Vec<Window>,
     #[serde(default)]
@@ -102,6 +105,7 @@ impl AppState {
         Snapshot {
             version: SESSION_VERSION,
             saved_ms: time::now_ms(),
+            inbox: self.inbox.clone(),
             windows: self
                 .windows
                 .iter()
@@ -337,6 +341,7 @@ impl Default for Snapshot {
         Self {
             version: SESSION_VERSION,
             saved_ms: 0,
+            inbox: Vec::new(),
             windows: Vec::new(),
             selected_window: None,
             selected_workspace: None,
@@ -394,6 +399,7 @@ pub fn restore_with(
     // with.
     state.reset(ops);
     let Snapshot {
+        inbox,
         windows,
         selected_window,
         selected_workspace,
@@ -402,6 +408,10 @@ pub fn restore_with(
         workspaces,
         ..
     } = snapshot;
+    // The inbox is append-only: it comes back as it was left. Only the cap
+    // applies, and an entry for an agent that is gone still explains the history.
+    let skip = inbox.len().saturating_sub(crate::state::INBOX_LIMIT);
+    state.inbox = inbox[skip..].to_vec();
     state.windows = windows;
     let default_window = state.windows.first().map(|w| w.id.clone());
     let mut restored = 0;
@@ -832,6 +842,52 @@ mod tests {
         assert_eq!(back.workspaces.len(), 2);
         assert_eq!(back.workspaces[1].workspace.name, "two");
         assert!(back.workspaces.iter().any(|w| !w.agents.is_empty()));
+    }
+
+    #[test]
+    fn inbox_survives_a_snapshot_round_trip() {
+        let mut st = seeded();
+        let aid = st.agents.keys().next().unwrap().clone();
+        st.update_agent(
+            &aid,
+            Some(crate::agent::AgentState::Thinking),
+            None,
+            None,
+            None,
+            &NullOps,
+        )
+        .unwrap();
+        let snap = st.snapshot();
+        assert_eq!(snap.inbox.len(), 2);
+
+        let mut fresh = AppState::default();
+        restore(&mut fresh, snap, &NullOps).unwrap();
+        assert_eq!(fresh.inbox, st.inbox);
+        assert_eq!(
+            fresh.inbox.last().unwrap().to,
+            Some(crate::agent::AgentState::Thinking)
+        );
+    }
+
+    #[test]
+    fn a_restored_inbox_keeps_only_the_stored_cap() {
+        let st = seeded();
+        let mut snap = st.snapshot();
+        let extra = snap.inbox[0].clone();
+        for _ in 0..crate::state::INBOX_LIMIT + 5 {
+            snap.inbox.push(extra.clone());
+        }
+
+        let mut fresh = AppState::default();
+        restore(&mut fresh, snap, &NullOps).unwrap();
+        assert_eq!(fresh.inbox.len(), crate::state::INBOX_LIMIT);
+    }
+
+    #[test]
+    fn a_snapshot_without_an_inbox_key_loads_with_an_empty_one() {
+        let snap: Snapshot =
+            serde_json::from_str(r#"{"version":2,"saved_ms":0,"workspaces":[]}"#).unwrap();
+        assert!(snap.inbox.is_empty());
     }
 
     #[test]

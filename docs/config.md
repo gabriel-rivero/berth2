@@ -16,6 +16,7 @@ socket mode is read at launch.
     "palette": "cmd+shift+p",
     "jumpAttention": "cmd+shift+u",
     "showAttention": "cmd+i",
+    "showInbox": "cmd+shift+e",
     "toggleSidebar": "cmd+opt+s",
     "settings": "cmd+,",
     "zoomIn": "cmd+=",
@@ -175,6 +176,7 @@ capture, so the window ships a Ctrl-based default table instead:
 | `palette` | `cmd+shift+p` | `ctrl+shift+p` |
 | `jumpAttention` | `cmd+shift+u` | `ctrl+shift+u` |
 | `showAttention` | `cmd+i` | `ctrl+shift+i` |
+| `showInbox` | `cmd+shift+e` | `ctrl+alt+e` |
 | `toggleSidebar` | `cmd+opt+s` | `ctrl+alt+s` |
 | `settings` | `cmd+,` | `ctrl+,` |
 | `search` | `cmd+f` | `ctrl+shift+f` |

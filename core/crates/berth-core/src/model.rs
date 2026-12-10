@@ -467,6 +467,49 @@ pub struct AgentSurface {
     pub parent: Option<String>,
 }
 
+/// What an inbox entry records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentEventKind {
+    Created,
+    State,
+    /// The user acknowledged the agent's attention.
+    Attention,
+    Notification,
+    Usage,
+    /// The agent reported a message to its parent.
+    Report,
+    Removed,
+}
+
+/// One entry in the agent inbox. Entries are append-only: each carries the
+/// agent's name and surface, so it still reads after the agent is gone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentEvent {
+    pub ts_ms: u64,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub workspace_id: String,
+    pub surface_id: String,
+    pub kind: AgentEventKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<AgentState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<AgentState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attention: Option<Attention>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<NotifLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_in: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_out: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+}
+
 /// How many harnesses are busy, and how many need the user.
 ///
 /// `thinking` and `tool` are the working states, so a harness running its own

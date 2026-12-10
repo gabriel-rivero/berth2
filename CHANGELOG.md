@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **The agent inbox keeps what happened, not only what is happening.** The core
+  records each agent's registration, lifecycle transitions, notifications and their
+  acknowledgements, usage reports and reports to a parent in an inbox that the
+  session snapshot carries, so the history survives a relaunch. `agent.inbox`
+  returns it newest first (filtered by workspace or agent, 1000 kept), `berth inbox`
+  prints it, and the portable window opens it with `Cmd+Shift+E` (`Ctrl+Alt+E`),
+  jumping to the row's workspace and pane. The AppKit shell has no panel yet.
+
 ## 0.28.8 — 2026-12-09
 
 ### Features

@@ -1000,15 +1000,15 @@ fn handle(
         }
         "agent.clear" => {
             let p: AgentIdParam = params(raw)?;
-            let agent = state
-                .agents
-                .remove(&p.agent_id)
-                .ok_or_else(|| CoreError::not_found(format!("no agent {}", p.agent_id)))?;
-            if let Some(s) = state.surface_mut(&agent.surface_id) {
-                s.agent_id = None;
-            }
-            state.emit(names::AGENT_DELETED, json!({"agent_id": agent.id}));
+            state.clear_agent(&p.agent_id)?;
             Ok(json!({}))
+        }
+        "agent.inbox" => {
+            let p: AgentInbox = params(raw)?;
+            let limit = p.limit.unwrap_or(200).min(crate::state::INBOX_LIMIT);
+            let events =
+                state.inbox_events(p.workspace_id.as_deref(), p.agent_id.as_deref(), limit);
+            Ok(json!({"events": events}))
         }
         "agent.resume" => {
             let p: AgentIdParam = params(raw)?;
@@ -1811,6 +1811,15 @@ struct AgentUsage {
     cost_usd: Option<f64>,
 }
 #[derive(Debug, Deserialize)]
+struct AgentInbox {
+    #[serde(default)]
+    workspace_id: Option<String>,
+    #[serde(default)]
+    agent_id: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+#[derive(Debug, Deserialize)]
 struct AgentList {
     #[serde(default)]
     workspace_id: Option<String>,
@@ -1911,6 +1920,7 @@ pub const METHODS: &[&str] = &[
     "agent.update",
     "agent.get",
     "agent.list",
+    "agent.inbox",
     "agent.clear",
     "agent.ack",
     "agent.report",
@@ -2730,6 +2740,85 @@ mod tests {
         );
         assert!(!r.ok);
         assert_eq!(r.error.unwrap().code, ErrorCode::InvalidState);
+    }
+
+    #[test]
+    fn agent_inbox_returns_newest_first_and_filters_by_agent() {
+        let mut st = AppState::default();
+        call(&mut st, "workspace.create", json!({}));
+        let sid = call(&mut st, "surface.list", json!({}))["surfaces"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let aid = call(
+            &mut st,
+            "agent.register",
+            json!({"surface_id": sid, "provider": "claude-code"}),
+        )["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        call(
+            &mut st,
+            "agent.update",
+            json!({"agent_id": aid, "state": "thinking"}),
+        );
+        call(
+            &mut st,
+            "agent.update",
+            json!({"agent_id": aid, "state": "tool", "detail": "pnpm test"}),
+        );
+
+        let recent = call(&mut st, "agent.inbox", json!({"limit": 2}));
+        let events = recent["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["kind"], "state");
+        assert_eq!(events[0]["to"], "tool");
+        assert_eq!(events[0]["detail"], "pnpm test");
+        assert_eq!(events[1]["to"], "thinking");
+
+        let filtered = call(&mut st, "agent.inbox", json!({"agent_id": aid}));
+        assert_eq!(filtered["events"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            filtered["events"][2]["kind"], "created",
+            "the oldest entry is the registration"
+        );
+
+        let none = call(&mut st, "agent.inbox", json!({"agent_id": "agt_missing"}));
+        assert!(none["events"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn agent_inbox_defaults_to_200_and_clamps_to_the_stored_cap() {
+        let mut st = AppState::default();
+        call(&mut st, "workspace.create", json!({}));
+        let sid = call(&mut st, "surface.list", json!({}))["surfaces"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let aid = call(
+            &mut st,
+            "agent.register",
+            json!({"surface_id": sid, "provider": "claude-code"}),
+        )["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for tokens in 0..1005 {
+            call(
+                &mut st,
+                "agent.usage",
+                json!({"agent_id": aid, "tokens_in": tokens}),
+            );
+        }
+
+        let default = call(&mut st, "agent.inbox", json!({}));
+        assert_eq!(default["events"].as_array().unwrap().len(), 200);
+        let clamped = call(&mut st, "agent.inbox", json!({"limit": 5000}));
+        assert_eq!(
+            clamped["events"].as_array().unwrap().len(),
+            crate::state::INBOX_LIMIT
+        );
     }
 
     #[test]

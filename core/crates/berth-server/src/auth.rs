@@ -43,6 +43,7 @@ pub fn is_read_only(method: &str) -> bool {
             | "surface.list"
             | "agent.get"
             | "agent.list"
+            | "agent.inbox"
             | "notification.list"
             | "events.subscribe"
             | "events.unsubscribe"
@@ -145,6 +146,7 @@ mod tests {
     #[test]
     fn read_only_methods_need_no_token() {
         assert!(is_read_only("workspace.list"));
+        assert!(is_read_only("agent.inbox"));
         assert!(is_read_only("window.list"));
         assert!(is_read_only("window.get"));
         assert!(!is_read_only("window.create"));

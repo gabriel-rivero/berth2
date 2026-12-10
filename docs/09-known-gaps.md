@@ -199,6 +199,11 @@ app itself has the gaps listed in
   launch; there is no Settings row. Usage needs a client to report it: `agent.usage`
   exists and the sidebar shows it, but the bundled hooks do not report tokens or cost
   yet.
+- **The inbox is a capped window.** `⌘⇧E` opens the portable window's inbox, and
+  `agent.inbox` serves the same entries over the socket. The core keeps the newest
+  1000 and drops the oldest, and the snapshot carries them, so a relaunch keeps the
+  history. The AppKit shell has no panel. The panel lists the newest 200; `berth
+  inbox --workspace/--agent` filters, and nothing filters by level.
 
 ### Session and lifecycle
 

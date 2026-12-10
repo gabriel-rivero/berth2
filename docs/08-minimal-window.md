@@ -187,17 +187,20 @@ correctly.
 
 **Panels**
 
-- `⌘⇧P` opens the command palette: a fuzzy-matched list of all 34 configurable
+- `⌘⇧P` opens the command palette: a fuzzy-matched list of all 35 configurable
   actions with their current chord, arrow keys to move, Enter to run, Escape to
   close. `Ctrl+Shift+P` outside macOS.
 - `⌘I` opens the attention list: unacknowledged notifications newest first, with
   the level colour, body and workspace. Enter acknowledges the notification,
   selects its workspace and focuses the surface that raised it; `Ctrl+A`
   acknowledges all of them.
+- `⌘⇧E` opens the agent inbox: the window's transitions, notifications and usage
+  newest first, with the age and detail, and Enter jumps to the row's workspace and
+  pane. `Ctrl+Alt+E` outside macOS.
 - `⌘,` opens settings: terminal font, window font, font size, display scale,
   theme, window opacity, wallpaper source and strength, bell, shell, VT engine,
   compact sidebar, close on exit, restore launch flags, Claude bypass, copy on
-  select, hook reinstall, socket mode, and all 34 shortcuts. Arrows adjust or
+  select, hook reinstall, socket mode, and all 35 shortcuts. Arrows adjust or
   cycle a value, Enter toggles or starts recording a chord, Backspace unbinds.
   Every change applies live and is written to `config.json` with the keys the
   window does not own preserved.
@@ -218,7 +221,7 @@ correctly.
 
 **Window actions**
 
-All 34 entries can be rebound in `config.json`. Defaults come from the macOS table
+All 35 entries can be rebound in `config.json`. Defaults come from the macOS table
 on macOS and from a Ctrl+Shift table on Linux and Windows (see
 [docs/config.md](config.md)):
 

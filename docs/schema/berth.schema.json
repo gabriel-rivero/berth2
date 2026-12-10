@@ -293,6 +293,7 @@
     "agent.update",
     "agent.get",
     "agent.list",
+    "agent.inbox",
     "agent.clear",
     "agent.ack",
     "agent.report",
@@ -457,6 +458,135 @@
   "snapshot": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "definitions": {
+      "AgentEvent": {
+        "description": "One entry in the agent inbox. Entries are append-only: each carries the agent's name and surface, so it still reads after the agent is gone.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "attention": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Attention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_usd": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/AgentState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/definitions/AgentEventKind"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/NotifLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "surface_id": {
+            "type": "string"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/AgentState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokens_in": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tokens_out": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ts_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "agent_name",
+          "kind",
+          "surface_id",
+          "ts_ms",
+          "workspace_id"
+        ],
+        "type": "object"
+      },
+      "AgentEventKind": {
+        "description": "What an inbox entry records.",
+        "oneOf": [
+          {
+            "enum": [
+              "created",
+              "state",
+              "notification",
+              "usage",
+              "removed"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "The user acknowledged the agent's attention.",
+            "enum": [
+              "attention"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "The agent reported a message to its parent.",
+            "enum": [
+              "report"
+            ],
+            "type": "string"
+          }
+        ]
+      },
       "AgentState": {
         "enum": [
           "unknown",
@@ -603,6 +733,14 @@
           "name"
         ],
         "type": "object"
+      },
+      "NotifLevel": {
+        "enum": [
+          "info",
+          "needs_input",
+          "error"
+        ],
+        "type": "string"
       },
       "Orientation": {
         "oneOf": [
@@ -1142,6 +1280,14 @@
         },
         "type": "array"
       },
+      "inbox": {
+        "default": [],
+        "description": "The agent inbox, oldest first and capped at `INBOX_LIMIT` entries.",
+        "items": {
+          "$ref": "#/definitions/AgentEvent"
+        },
+        "type": "array"
+      },
       "saved_ms": {
         "format": "uint64",
         "minimum": 0.0,
@@ -1196,5 +1342,5 @@
     "type": "object"
   },
   "title": "Berth protocol v1",
-  "version": "0.26.0"
+  "version": "0.28.8"
 }

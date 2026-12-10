@@ -51,6 +51,7 @@ pub enum Action {
     Palette,
     JumpAttention,
     ShowAttention,
+    ShowInbox,
     ToggleSidebar,
     Settings,
     Search,
@@ -65,7 +66,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 34] = [
+    pub const ALL: [Action; 35] = [
         Action::SplitRight,
         Action::SplitDown,
         Action::NewTab,
@@ -89,6 +90,7 @@ impl Action {
         Action::Palette,
         Action::JumpAttention,
         Action::ShowAttention,
+        Action::ShowInbox,
         Action::ToggleSidebar,
         Action::Settings,
         Action::Search,
@@ -128,6 +130,7 @@ impl Action {
             Action::Palette => "Command Palette",
             Action::JumpAttention => "Jump to Attention",
             Action::ShowAttention => "Attention List",
+            Action::ShowInbox => "Agent Inbox",
             Action::ToggleSidebar => "Toggle Sidebar",
             Action::Settings => "Settings",
             Action::Search => "Search Scrollback",
@@ -168,6 +171,7 @@ impl Action {
             Action::Palette => "palette",
             Action::JumpAttention => "jumpAttention",
             Action::ShowAttention => "showAttention",
+            Action::ShowInbox => "showInbox",
             Action::ToggleSidebar => "toggleSidebar",
             Action::Settings => "settings",
             Action::Search => "search",
@@ -208,6 +212,7 @@ impl Action {
             Action::Palette => "cmd+shift+p",
             Action::JumpAttention => "cmd+shift+u",
             Action::ShowAttention => "cmd+i",
+            Action::ShowInbox => "cmd+shift+e",
             Action::ToggleSidebar => "cmd+opt+s",
             Action::Settings => "cmd+,",
             Action::Search => "cmd+f",
@@ -250,6 +255,7 @@ impl Action {
             Action::Palette => "ctrl+shift+p",
             Action::JumpAttention => "ctrl+shift+u",
             Action::ShowAttention => "ctrl+shift+i",
+            Action::ShowInbox => "ctrl+alt+e",
             Action::ToggleSidebar => "ctrl+alt+s",
             Action::Settings => "ctrl+,",
             Action::Search => "ctrl+shift+f",

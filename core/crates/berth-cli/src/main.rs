@@ -1062,6 +1062,7 @@ usage:
   berth agent-set --surface SURFACE_ID [--state S] [--detail D]
   berth agent-ack AGENT_ID       # clear attention + acknowledge notifications
   berth agent-usage AGENT_ID [--tokens-in N] [--tokens-out N] [--cost USD]
+  berth inbox [--workspace ID] [--agent ID] [--limit N]   # newest first
   berth report MESSAGE [--agent ID]   # deliver a child's report into its parent's pane
   berth wait AGENT_OR_SURFACE [--until a,b] [--children all] [--timeout MS]
                                 # block until the agent reaches a state (or the timeout)
@@ -1085,6 +1086,27 @@ env:
   BERTH_TOKEN         socket token (defaults to the token file)
   BERTH_VERBOSE       print unclaimed events to stderr
 ";
+
+/// One inbox row: time, agent, what happened, and the detail.
+fn format_inbox_event(event: &Value) -> String {
+    let ts = event["ts_ms"].as_u64().unwrap_or(0);
+    let clock = berth_core::time::rfc3339(ts);
+    let name = event["agent_name"].as_str().unwrap_or("?");
+    let kind = event["kind"].as_str().unwrap_or("?");
+    let mut line = format!("{} {name:<20} {kind}", &clock[11..19]);
+    if let (Some(from), Some(to)) = (event["from"].as_str(), event["to"].as_str()) {
+        line.push_str(&format!(" {from}->{to}"));
+    }
+    if let Some(level) = event["level"].as_str() {
+        line.push_str(&format!(" {level}"));
+    }
+    if let Some(detail) = event["detail"].as_str()
+        && !detail.is_empty()
+    {
+        line.push_str(&format!("  {detail}"));
+    }
+    line
+}
 
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1728,6 +1750,27 @@ fn run() -> Result<(), String> {
             c.call("agent.ack", json!({"agent_id": aid}))?;
         }
 
+        "inbox" => {
+            let mut params = json!({});
+            if let Some(id) = arg_after(rest, "--workspace") {
+                params["workspace_id"] = json!(id);
+            }
+            if let Some(id) = arg_after(rest, "--agent") {
+                params["agent_id"] = json!(id);
+            }
+            if let Some(value) = arg_after(rest, "--limit") {
+                params["limit"] = json!(
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| "inbox: --limit must be a number")?
+                );
+            }
+            let v = c.call("agent.inbox", params)?;
+            for event in v["events"].as_array().into_iter().flatten() {
+                println!("{}", format_inbox_event(event));
+            }
+        }
+
         "hook" => {
             let provider = rest.first().map(String::as_str).unwrap_or_default();
             match provider {
@@ -1965,6 +2008,33 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inbox_rows_read_time_agent_transition_and_detail() {
+        let event = json!({
+            "ts_ms": 1_700_000_000_000u64,
+            "agent_name": "fix-auth",
+            "kind": "state",
+            "from": "thinking",
+            "to": "tool",
+            "detail": "pnpm test",
+        });
+        assert_eq!(
+            format_inbox_event(&event),
+            "22:13:20 fix-auth             state thinking->tool  pnpm test"
+        );
+
+        let level = json!({
+            "ts_ms": 0,
+            "agent_name": "a",
+            "kind": "notification",
+            "level": "error",
+        });
+        assert_eq!(
+            format_inbox_event(&level),
+            "00:00:00 a                    notification error"
+        );
+    }
 
     #[test]
     fn hello_protocol_mismatch_is_refused() {

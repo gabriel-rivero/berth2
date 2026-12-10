@@ -165,6 +165,7 @@ Layouts are in memory for the session. `surface.create` also takes `label`, so a
 | `agent.update` | `{agent_id, state?, detail?, progress?, clear_progress?, session_ref?, meta?}` | `{agent:Agent}` |
 | `agent.get` | `{agent_id}` | `{agent:Agent}` |
 | `agent.list` | `{workspace_id?, state?, parent?}` | `{agents:[Agent]}` |
+| `agent.inbox` | `{workspace_id?, agent_id?, limit?}` | `{events:[AgentEvent]}` — newest first |
 | `agent.clear` | `{agent_id}` | `{}` |
 | `agent.ack` | `{agent_id}` | `{agent}` — clears derived attention and acks its notifications |
 | `agent.report` | `{agent_id, message}` | `{agent}` — types `[child] message` + Enter into the parent's pane |
@@ -200,6 +201,14 @@ provider's session id, without re-registering or losing the saved argv, and
 fills the payload when the agent had none. A shell that saved no command
 captures the live foreground argv at that moment, so launch flags such as
 `--allow-dangerously-skip-permissions` survive a restore.
+
+**The inbox is append-only, not a live view.** Each entry carries the agent's
+name and surface as well as its ids, so a row still explains what happened after
+the agent was cleared or the app relaunched. The core records registration and
+detection, lifecycle transitions, notifications and their acks, usage reports
+and reports to a parent; the newest 1000 entries are kept, and the session
+snapshot carries them so they survive a relaunch. `limit` defaults to 200 and
+cannot exceed the stored cap. An entry's `detail` is truncated to 160 characters.
 
 **Status the program reports.** A program can say what it is doing through
 **OSC 7501**, the Program Status Protocol:
@@ -380,6 +389,7 @@ berth notify "text" [--level needs_input] [--body B]
 berth agent-register SURFACE_ID [--provider P] [--name N] [--id AGENT_ID]
 berth agent-set AGENT_ID [--state S] [--detail D] [--progress 0.4] [--clear-progress] [--session-ref ID]
 berth agent-set --surface SURFACE_ID [--state S] [--detail D]
+berth inbox [--workspace ID] [--agent ID] [--limit N]
 berth working [--workspace W] [--json] # agents working, and agents needing you
 berth hooks install [claude|opencode|copilot|cmd|all]  # idempotent; embeds this binary's path
 berth hooks print [claude|opencode|copilot|cmd|all]    # recipes without writing

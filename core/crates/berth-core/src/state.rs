@@ -8,8 +8,8 @@ use serde_json::Value;
 use crate::agent::{self, AgentState, Attention};
 use crate::ids;
 use crate::model::{
-    AgentSurface, Group, NotifLevel, Notification, Orientation, Pane, PaneNode, Resume, Surface,
-    SurfaceKind, Window, WindowKind, Workspace,
+    AgentEvent, AgentEventKind, AgentSurface, Group, NotifLevel, Notification, Orientation, Pane,
+    PaneNode, Resume, Surface, SurfaceKind, Window, WindowKind, Workspace,
 };
 use crate::protocol::{Event, names};
 use crate::time;
@@ -37,6 +37,9 @@ pub struct AppState {
     pub recent_launches: crate::launch::Recent,
     /// Repositories the user saved with `layout.save`, by name.
     pub layouts: std::collections::BTreeMap<String, crate::launch::SavedLayout>,
+    /// The agent inbox, oldest first. Capped, and persisted with the session
+    /// snapshot.
+    pub inbox: Vec<AgentEvent>,
     /// Minted lazily; identifies this app run in `system.hello`.
     pub instance: String,
     /// First activity timestamp, used by `system.ping` uptime.
@@ -57,7 +60,36 @@ pub struct AgentRegistration<'a> {
     pub parent: Option<&'a str>,
 }
 
+/// Older entries fall off the front when the cap is reached.
+pub const INBOX_LIMIT: usize = 1000;
+
 impl AppState {
+    fn record_event(&mut self, mut event: AgentEvent) {
+        event.detail = event.detail.chars().take(160).collect();
+        self.inbox.push(event);
+        if self.inbox.len() > INBOX_LIMIT {
+            let drop = self.inbox.len() - INBOX_LIMIT;
+            self.inbox.drain(..drop);
+        }
+    }
+
+    /// Inbox entries, newest first, filtered by workspace and agent.
+    pub fn inbox_events(
+        &self,
+        workspace_id: Option<&str>,
+        agent_id: Option<&str>,
+        limit: usize,
+    ) -> Vec<AgentEvent> {
+        self.inbox
+            .iter()
+            .rev()
+            .filter(|event| workspace_id.is_none_or(|id| event.workspace_id == id))
+            .filter(|event| agent_id.is_none_or(|id| event.agent_id == id))
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
     pub fn instance(&mut self) -> String {
         if self.started_ms == 0 {
             self.started_ms = time::now_ms();
@@ -96,6 +128,7 @@ impl AppState {
         self.surfaces.clear();
         self.agents.clear();
         self.notifications.clear();
+        self.inbox.clear();
         self.selected_window = None;
         self.selected_workspace = None;
         self.selected_surface = None;
@@ -1272,7 +1305,7 @@ impl AppState {
             ));
         }
 
-        let mut agent = match self.agent_for_surface(surface_id).cloned() {
+        let (mut agent, is_new) = match self.agent_for_surface(surface_id).cloned() {
             Some(mut existing) => {
                 if let Some(p) = provider {
                     existing.provider = p.to_string();
@@ -1287,7 +1320,7 @@ impl AppState {
                     existing.parent = Some(parent.to_string());
                 }
                 existing.last_seen_ms = time::now_ms();
-                existing
+                (existing, false)
             }
             None => {
                 let detected = ops
@@ -1302,7 +1335,7 @@ impl AppState {
                     .map(str::to_string)
                     .unwrap_or_else(|| ids::mint(ids::AGENT));
                 let now = time::now_ms();
-                AgentSurface {
+                let agent = AgentSurface {
                     id: id.clone(),
                     surface_id: surface_id.to_string(),
                     workspace_id: surface.workspace_id.clone(),
@@ -1322,7 +1355,8 @@ impl AppState {
                     resume,
                     meta,
                     parent: parent.map(str::to_string),
-                }
+                };
+                (agent, true)
             }
         };
 
@@ -1330,6 +1364,9 @@ impl AppState {
         self.agents.insert(agent.id.clone(), agent.clone());
         if let Some(s) = self.surface_mut(surface_id) {
             s.agent_id = Some(agent.id.clone());
+        }
+        if is_new {
+            self.record_event(event_for(&agent, AgentEventKind::Created));
         }
         self.emit(names::AGENT_CREATED, serde_json::json!(agent));
         Ok(agent)
@@ -1380,6 +1417,7 @@ impl AppState {
         if let Some(s) = self.surface_mut(surface_id) {
             s.agent_id = Some(id);
         }
+        self.record_event(event_for(&agent, AgentEventKind::Created));
         self.emit(names::AGENT_CREATED, serde_json::json!(agent));
         Ok(Some(agent))
     }
@@ -1437,6 +1475,11 @@ impl AppState {
 
         self.agents.insert(agent.id.clone(), agent.clone());
         if new_state.map(|s| s != from).unwrap_or(false) {
+            let mut event = event_for(&agent, AgentEventKind::State);
+            event.from = Some(from);
+            event.to = Some(agent.state);
+            event.detail = agent.detail.clone();
+            self.record_event(event);
             self.emit(
                 names::AGENT_STATE_CHANGED,
                 serde_json::json!({
@@ -1475,6 +1518,11 @@ impl AppState {
             agent.progress = None;
         }
         let snapshot = self.agents.get(&id)?.clone();
+        let mut event = event_for(&snapshot, AgentEventKind::State);
+        event.from = Some(from);
+        event.to = Some(AgentState::Errored);
+        event.detail = snapshot.detail.clone();
+        self.record_event(event);
         self.emit(
             names::AGENT_STATE_CHANGED,
             serde_json::json!({
@@ -1515,6 +1563,10 @@ impl AppState {
         agent.attention = Attention::None;
         let snapshot = agent.clone();
         if changed {
+            let mut event = event_for(&snapshot, AgentEventKind::Attention);
+            event.attention = Some(Attention::None);
+            event.detail = "acknowledged".to_string();
+            self.record_event(event);
             self.emit(
                 names::AGENT_ATTENTION_CHANGED,
                 serde_json::json!({
@@ -1555,6 +1607,32 @@ impl AppState {
         }
         agent.last_seen_ms = time::now_ms();
         self.agents.insert(agent.id.clone(), agent.clone());
+        let mut event = event_for(&agent, AgentEventKind::Usage);
+        event.tokens_in = tokens_in;
+        event.tokens_out = tokens_out;
+        event.cost_usd = cost_usd;
+        self.record_event(event);
+        Ok(agent)
+    }
+
+    /// Remove one agent and record it in the inbox. Its notifications stay, so
+    /// the attention list still names what happened; the surface stops pointing
+    /// at it.
+    pub fn clear_agent(&mut self, agent_id: &str) -> Result<AgentSurface, CoreError> {
+        let agent = self
+            .agents
+            .remove(agent_id)
+            .ok_or_else(|| CoreError::not_found(format!("no agent {agent_id}")))?;
+        if let Some(s) = self.surface_mut(&agent.surface_id) {
+            s.agent_id = None;
+        }
+        let mut event = event_for(&agent, AgentEventKind::Removed);
+        event.detail = "cleared".to_string();
+        self.record_event(event);
+        self.emit(
+            names::AGENT_DELETED,
+            serde_json::json!({"agent_id": agent.id}),
+        );
         Ok(agent)
     }
 
@@ -1635,6 +1713,9 @@ impl AppState {
         let line = message.replace(['\r', '\n'], " ");
         ops.send_text(&target, &format!("[{}] {line}", child.name))?;
         ops.send_key(&target, "enter", &[])?;
+        let mut event = event_for(&child, AgentEventKind::Report);
+        event.detail = line.clone();
+        self.record_event(event);
         self.emit(
             names::AGENT_REPORT,
             serde_json::json!({
@@ -1682,6 +1763,10 @@ impl AppState {
             acked: false,
         };
         self.notifications.push(n.clone());
+        let mut event = event_for(agent, AgentEventKind::Notification);
+        event.level = Some(level);
+        event.detail = agent.detail.clone();
+        self.record_event(event);
         self.emit(names::NOTIFICATION_CREATED, serde_json::json!(n));
         // The in-app ladder is primary, but attention must still reach the OS
         // when the user is in another workspace (M3 acceptance). A muted
@@ -1712,6 +1797,11 @@ impl AppState {
                 agent.detail = format!("no update for {}s", ttl_ms / 1000);
                 (from, agent.clone())
             };
+            let mut event = event_for(&snapshot, AgentEventKind::State);
+            event.from = Some(from);
+            event.to = Some(AgentState::Blocked);
+            event.detail = snapshot.detail.clone();
+            self.record_event(event);
             self.emit(
                 names::AGENT_STATE_CHANGED,
                 serde_json::json!({
@@ -1751,6 +1841,12 @@ impl AppState {
             acked: false,
         };
         self.notifications.push(n.clone());
+        if let Some(agent) = n.agent_id.as_deref().and_then(|id| self.agents.get(id)) {
+            let mut event = event_for(agent, AgentEventKind::Notification);
+            event.level = Some(level);
+            event.detail = body.unwrap_or_default().to_string();
+            self.record_event(event);
+        }
         self.emit(names::NOTIFICATION_CREATED, serde_json::json!(n));
         // OS delivery is best effort; the in-app ladder does not depend on it.
         let _ = ops.notify_os(&n);
@@ -1758,17 +1854,47 @@ impl AppState {
     }
 
     pub fn ack_notification(&mut self, id: &str) -> Result<(), CoreError> {
-        let n = self
-            .notifications
-            .iter_mut()
-            .find(|n| n.id == id)
-            .ok_or_else(|| CoreError::not_found(format!("no notification {id}")))?;
-        n.acked = true;
+        let (agent_id, level) = {
+            let n = self
+                .notifications
+                .iter_mut()
+                .find(|n| n.id == id)
+                .ok_or_else(|| CoreError::not_found(format!("no notification {id}")))?;
+            n.acked = true;
+            (n.agent_id.clone(), n.level)
+        };
+        if let Some(agent) = agent_id.and_then(|id| self.agents.get(&id).cloned()) {
+            let mut event = event_for(&agent, AgentEventKind::Attention);
+            event.attention = Some(Attention::None);
+            event.level = Some(level);
+            event.detail = "notification acknowledged".to_string();
+            self.record_event(event);
+        }
         self.emit(
             names::NOTIFICATION_ACKED,
             serde_json::json!({"notification_id": id}),
         );
         Ok(())
+    }
+}
+
+/// Start an inbox entry for an agent; the caller fills in what the kind needs.
+fn event_for(agent: &AgentSurface, kind: AgentEventKind) -> AgentEvent {
+    AgentEvent {
+        ts_ms: time::now_ms(),
+        agent_id: agent.id.clone(),
+        agent_name: agent.name.clone(),
+        workspace_id: agent.workspace_id.clone(),
+        surface_id: agent.surface_id.clone(),
+        kind,
+        detail: String::new(),
+        from: None,
+        to: None,
+        attention: None,
+        level: None,
+        tokens_in: None,
+        tokens_out: None,
+        cost_usd: None,
     }
 }
 
@@ -1911,5 +2037,412 @@ mod tests {
         let resume = updated.resume.unwrap();
         assert_eq!(resume.argv, vec!["/opt/claude", "--model", "opus"]);
         assert_eq!(resume.cwd, "/saved");
+    }
+
+    #[test]
+    fn given_an_agent_when_it_transitions_then_the_inbox_records_each_step() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("claude-code"),
+                Some("fix-auth"),
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.update_agent(
+            &agent.id,
+            Some(AgentState::Thinking),
+            Some("reading".into()),
+            None,
+            None,
+            &NullOps,
+        )
+        .unwrap();
+        st.update_agent(
+            &agent.id,
+            Some(AgentState::Tool),
+            Some("pnpm test".into()),
+            None,
+            None,
+            &NullOps,
+        )
+        .unwrap();
+        st.set_agent_usage(&agent.id, Some(10), Some(20), Some(0.5))
+            .unwrap();
+
+        let events = st.inbox_events(None, None, 10);
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[0].kind, AgentEventKind::Usage);
+        assert_eq!(events[0].tokens_in, Some(10));
+        assert_eq!(events[0].cost_usd, Some(0.5));
+        assert_eq!(events[1].kind, AgentEventKind::State);
+        assert_eq!(events[1].from, Some(AgentState::Thinking));
+        assert_eq!(events[1].to, Some(AgentState::Tool));
+        assert_eq!(events[1].detail, "pnpm test");
+        assert_eq!(events[1].agent_name, "fix-auth");
+        assert_eq!(events[3].kind, AgentEventKind::Created);
+    }
+
+    #[test]
+    fn given_a_notification_ack_then_the_inbox_records_it() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("claude-code"),
+                None,
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.update_agent(
+            &agent.id,
+            Some(AgentState::Blocked),
+            Some("permission prompt".into()),
+            None,
+            None,
+            &NullOps,
+        )
+        .unwrap();
+        let notification = st.notifications.last().expect("notification").id.clone();
+        st.ack_notification(&notification).unwrap();
+
+        let events = st.inbox_events(None, Some(&agent.id), 1);
+        assert_eq!(events[0].kind, AgentEventKind::Attention);
+        assert_eq!(events[0].attention, Some(Attention::None));
+        assert_eq!(events[0].level, Some(NotifLevel::Error));
+        assert_eq!(events[0].detail, "notification acknowledged");
+    }
+
+    #[test]
+    fn given_a_rebound_agent_then_the_inbox_records_one_registration() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        st.register_agent(
+            &sid,
+            Some("claude-code"),
+            Some("first-name"),
+            None,
+            serde_json::json!({}),
+            &NullOps,
+        )
+        .unwrap();
+        st.register_agent(
+            &sid,
+            Some("claude-code"),
+            Some("second-name"),
+            None,
+            serde_json::json!({}),
+            &NullOps,
+        )
+        .unwrap();
+
+        let events = st.inbox_events(None, None, 10);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, AgentEventKind::Created);
+    }
+
+    #[test]
+    fn given_attention_then_the_inbox_records_the_notification_and_the_ack() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("claude-code"),
+                Some("fix-auth"),
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.update_agent(
+            &agent.id,
+            Some(AgentState::Blocked),
+            Some("permission prompt".into()),
+            None,
+            None,
+            &NullOps,
+        )
+        .unwrap();
+
+        let blocked = st.inbox_events(None, None, 10);
+        assert_eq!(blocked[0].kind, AgentEventKind::Notification);
+        assert_eq!(blocked[0].level, Some(NotifLevel::Error));
+        assert_eq!(blocked[0].detail, "permission prompt");
+
+        st.ack_agent_attention(&agent.id).unwrap();
+        let acked = st.inbox_events(None, None, 1);
+        assert_eq!(acked[0].kind, AgentEventKind::Attention);
+        assert_eq!(acked[0].attention, Some(Attention::None));
+    }
+
+    #[test]
+    fn given_process_exit_then_the_inbox_records_errored() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("claude-code"),
+                None,
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.mark_agent_exited(&sid, &NullOps).unwrap();
+
+        let events = st.inbox_events(None, Some(&agent.id), 2);
+        assert_eq!(events[0].kind, AgentEventKind::Notification);
+        assert_eq!(events[1].kind, AgentEventKind::State);
+        assert_eq!(events[1].from, Some(AgentState::Idle));
+        assert_eq!(events[1].to, Some(AgentState::Errored));
+        assert_eq!(events[1].detail, "process exited");
+    }
+
+    #[test]
+    fn given_a_silent_agent_then_the_sweep_records_blocked() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("claude-code"),
+                None,
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.update_agent(
+            &agent.id,
+            Some(AgentState::Thinking),
+            None,
+            None,
+            None,
+            &NullOps,
+        )
+        .unwrap();
+        let now = st.agents[&agent.id].last_seen_ms + 10_000;
+        st.sweep_stale(now, 1_000, &NullOps);
+
+        let events = st.inbox_events(None, Some(&agent.id), 2);
+        assert_eq!(events[0].kind, AgentEventKind::Notification);
+        assert_eq!(events[1].kind, AgentEventKind::State);
+        assert_eq!(events[1].from, Some(AgentState::Thinking));
+        assert_eq!(events[1].to, Some(AgentState::Blocked));
+        assert_eq!(events[1].detail, "no update for 1s");
+    }
+
+    #[test]
+    fn given_a_child_report_then_the_inbox_records_it() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let parent_sid = st.surfaces.keys().next().unwrap().clone();
+        let parent = st
+            .register_agent(
+                &parent_sid,
+                Some("claude-code"),
+                Some("parent"),
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        let (child_surface, _) = st
+            .split_surface(
+                &parent_sid,
+                Orientation::Horizontal,
+                false,
+                SpawnRequest::default(),
+                false,
+                &NullOps,
+            )
+            .unwrap();
+        let child = st
+            .register_agent_with_id(
+                AgentRegistration {
+                    surface_id: &child_surface.id,
+                    id: None,
+                    provider: Some("claude-code"),
+                    name: Some("child"),
+                    resume: None,
+                    meta: serde_json::json!({}),
+                    parent: Some(&parent.id),
+                },
+                &NullOps,
+            )
+            .unwrap();
+        st.report_to_parent(&child.id, "done\nnow", &NullOps)
+            .unwrap();
+
+        let events = st.inbox_events(None, Some(&child.id), 1);
+        assert_eq!(events[0].kind, AgentEventKind::Report);
+        assert_eq!(events[0].detail, "done now");
+    }
+
+    #[test]
+    fn given_a_notification_with_a_body_then_the_inbox_records_it() {
+        let mut st = AppState::default();
+        let workspace = st
+            .create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("claude-code"),
+                None,
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.add_notification(
+            NotifLevel::NeedsInput,
+            "title",
+            Some("permission prompt"),
+            Some(workspace.id),
+            Some(sid),
+            &NullOps,
+        );
+
+        let events = st.inbox_events(None, Some(&agent.id), 1);
+        assert_eq!(events[0].kind, AgentEventKind::Notification);
+        assert_eq!(events[0].level, Some(NotifLevel::NeedsInput));
+        assert_eq!(events[0].detail, "permission prompt");
+    }
+
+    #[test]
+    fn given_a_provider_process_then_detection_records_created() {
+        let ops = PidOps(vec!["/usr/local/bin/claude".into()]);
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &ops)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st.detect_agent(&sid, &ops).unwrap().expect("detected");
+
+        let events = st.inbox_events(None, Some(&agent.id), 1);
+        assert_eq!(events[0].kind, AgentEventKind::Created);
+    }
+
+    #[test]
+    fn given_a_cleared_agent_then_the_inbox_still_explains_it() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("claude-code"),
+                Some("fix-auth"),
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.clear_agent(&agent.id).unwrap();
+
+        assert!(st.agents.is_empty());
+        let events = st.inbox_events(None, Some(&agent.id), 1);
+        assert_eq!(events[0].kind, AgentEventKind::Removed);
+        assert_eq!(events[0].agent_name, "fix-auth");
+        assert_eq!(events[0].surface_id, sid);
+    }
+
+    #[test]
+    fn given_many_entries_then_the_inbox_keeps_only_the_newest() {
+        let mut st = AppState::default();
+        st.create_workspace(Some("main"), Some("/work"), None, &NullOps)
+            .unwrap();
+        let sid = st.surfaces.keys().next().unwrap().clone();
+        let agent = st
+            .register_agent(
+                &sid,
+                Some("claude-code"),
+                None,
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        for tokens in 0..INBOX_LIMIT as u64 + 5 {
+            st.set_agent_usage(&agent.id, Some(tokens), None, None)
+                .unwrap();
+        }
+        assert_eq!(st.inbox.len(), INBOX_LIMIT);
+        assert_ne!(st.inbox[0].kind, AgentEventKind::Created);
+        assert_eq!(
+            st.inbox.last().unwrap().tokens_in,
+            Some(INBOX_LIMIT as u64 + 4)
+        );
+    }
+
+    #[test]
+    fn given_two_workspaces_then_the_inbox_filters_by_workspace_and_agent() {
+        let mut st = AppState::default();
+        let first = st
+            .create_workspace(Some("one"), Some("/tmp"), None, &NullOps)
+            .unwrap();
+        let second = st
+            .create_workspace(Some("two"), Some("/tmp"), None, &NullOps)
+            .unwrap();
+        let first_surface = st
+            .surfaces
+            .values()
+            .find(|surface| surface.workspace_id == first.id)
+            .expect("first workspace has a surface")
+            .id
+            .clone();
+        let second_surface = st
+            .surfaces
+            .values()
+            .find(|surface| surface.workspace_id == second.id)
+            .expect("second workspace has a surface")
+            .id
+            .clone();
+        let a = st
+            .register_agent(
+                &first_surface,
+                Some("claude-code"),
+                None,
+                None,
+                serde_json::json!({}),
+                &NullOps,
+            )
+            .unwrap();
+        st.register_agent(
+            &second_surface,
+            Some("codex"),
+            None,
+            None,
+            serde_json::json!({}),
+            &NullOps,
+        )
+        .unwrap();
+
+        assert_eq!(st.inbox_events(Some(&second.id), None, 10).len(), 1);
+        assert_eq!(st.inbox_events(None, Some(&a.id), 10).len(), 1);
     }
 }

@@ -237,6 +237,12 @@ show its history.
   [docs/13-herdr-teardown.md](13-herdr-teardown.md) §4.
 - **Agent inbox**: persist the per-agent timeline (state transitions, notifications,
   cost) and show it in a panel; the events already exist, this is storage and UI.
+  **Landed in 0.29.0** for the portable window: the core records registration,
+  transitions, notifications and acks, usage reports and reports to a parent in a
+  capped inbox, the session snapshot carries it, `agent.inbox` returns it newest
+  first, and `cmd+shift+e` (`ctrl+alt+e`) opens the Inbox panel with a jump to the
+  workspace and pane. Older entries fall off at 1000. The AppKit shell has no panel
+  yet; see [the Swift table](#not-implemented-in-the-swift-appkit-shell).
 - **Cost and token meter** per workspace, from `agent.usage`.
 - **Provider coverage**: add the providers that hook without per-project configuration
   (Gemini CLI, Cursor CLI, Amp) to the current four, and detect a provider behind a
@@ -268,7 +274,9 @@ show its history.
   high-contrast mode.
 
 **Done when:** relaunching or updating the app leaves agent sessions alive, and a
-workspace's inbox shows every transition since it was created.
+workspace's inbox shows every transition since it was created, up to the 1000-entry
+cap. The inbox half holds in the portable window as of 0.29.0; the durability half is
+still open.
 
 ## 1.0 — Distribution and the macOS shell (≈2 weeks)
 
@@ -340,7 +348,8 @@ not an oversight.
 | Broadcast input, geometric focus | 0.16 |
 | Menus, status bar, divider cursor, right-click menus, RTL chrome | 0.16 |
 | Window geometry, single-instance handoff, sidebar filter and pickers, per-agent rows | 0.16 |
-| Agent inbox, cost meter, provider coverage and detection, mute row | 0.18 |
+| Agent inbox | 0.18, landed 0.29.0 (portable window) |
+| Cost meter, provider coverage and detection, mute row | 0.18 |
 | Harness skills for the remaining providers | 0.18 |
 | Notification filters, sound | 0.18 |
 | Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18 |
@@ -440,6 +449,13 @@ longer listed here.
 | Copy mode has no `vi` operator-pending grammar (`d`/`c`), no block selection and no in-mode `/` search | After 1.0 |
 | Copy mode captures its buffer on entry, so output that arrives mid-session is not selectable | 0.18 |
 
+## Known gaps after 0.29.0
+
+| Gap | Where it goes |
+| --- | --- |
+| The inbox panel is portable-only; the AppKit shell has no inbox view | 1.0 AppKit parity |
+| The inbox keeps the newest 1000 entries and drops the oldest, so a long session is a window rather than a complete history | Accepted cap, documented in [09-known-gaps.md](09-known-gaps.md) |
+
 ## Not implemented in the Swift (AppKit) shell
 
 The Swift shell in `app/` is the macOS-native front end; it drives Ghostty for the grid
@@ -451,6 +467,7 @@ they are the 1.0 AppKit parity work, recorded here so the gap is visible in one 
 | Area | Portable window | Swift (AppKit) shell |
 | --- | --- | --- |
 | Prompt gutter | Draws a per-prompt tick, red on failure, plus the output mark, and shows the command's timing on a jump | No gutter and no status bar; inherits Ghostty's marks and `jump_to_prompt` |
+| Agent inbox | `command+shift+e` opens the persisted inbox with a jump to the row's workspace and pane | No panel; `agent.inbox` is readable over the socket |
 | Paste history | `pasteHistory` picker over the last twelve clipboards | Not read; `Cmd+Shift+V` pastes through Ghostty |
 | Profiles and commands | `profiles`/`commands` indexed in the palette and openable | Pushed to the core with `launch.configure`, but there is no menu or picker to open one |
 | Named layouts | `layout.save`/`layout.open` from the palette and CLI | No menu entry or picker |
