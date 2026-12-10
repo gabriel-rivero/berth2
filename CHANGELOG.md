@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **The sidebar names each workspace's chord while the modifier is held.** On the
+  portable window, holding `⌘` (`Ctrl` on Linux and Windows) paints each
+  workspace's number on its row, and on the collapsed rail's tiles, so a row that
+  floated up under attention can still be found by its chord. The number is the
+  workspace's place in the core's list for that window, not its row position, so
+  it travels with the workspace when pinned and attention rows reorder the list.
+
+### Fixes
+
+- **`⌘1…9` no longer reaches into another window.** The chord resolved against
+  the session-wide workspace list, so a multi-window session could select a
+  workspace whose row this window does not show. It now uses the same per-window
+  list the sidebar paints, which is also what the numbers name.
+
 ## 0.28.7 — 2026-12-09
 
 ### Fixes

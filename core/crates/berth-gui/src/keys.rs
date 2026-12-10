@@ -256,6 +256,12 @@ fn key_matches(binding: &Binding, chord: &str) -> bool {
     unshift(ch).is_some_and(|unshifted| binding.key == unshifted.to_string())
 }
 
+/// The modifier that prefixes the fixed workspace chords: Command everywhere,
+/// plus Ctrl on Linux and Windows where Super belongs to the desktop.
+pub fn primary_held(modifiers: ModifiersState) -> bool {
+    modifiers.super_key() || (!cfg!(target_os = "macos") && modifiers.control_key())
+}
+
 /// Resolve a key press into a window command, or `None` when it belongs to the
 /// shell. `repeat` is ignored for app commands, so holding a chord does not
 /// open dozens of tabs.
@@ -275,10 +281,8 @@ pub fn resolve(
     }
 
     // Fixed bindings, the way macOS keeps ⌘1…⌘9 and ⌘Q out of the settings
-    // table. Super on every platform; Ctrl works on Linux and Windows where
-    // Super belongs to the desktop.
-    let primary = modifiers.super_key() || (!cfg!(target_os = "macos") && modifiers.control_key());
-    if primary
+    // table.
+    if primary_held(modifiers)
         && !modifiers.alt_key()
         && let Key::Character(text) = key
         && !modifiers.shift_key()

@@ -1599,7 +1599,12 @@ impl ApplicationHandler<UserEvent> for Gui {
             }
             WindowEvent::Ime(ime) => self.ime(ime),
             WindowEvent::ModifiersChanged(modifiers) => {
+                let was = keys::primary_held(self.modifiers);
                 self.modifiers = modifiers.state();
+                // Holding the chord modifier paints each workspace's number.
+                if was != keys::primary_held(self.modifiers) {
+                    self.request_redraw();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = (position.x, position.y);
@@ -3974,6 +3979,12 @@ impl Gui {
         } else {
             ("Search or run".to_string(), theme.text_tertiary)
         };
+        // While the chord modifier is held, every workspace row shows the number
+        // that selects it, so a row that moved is still findable by its chord.
+        let numbers = keys::primary_held(self.modifiers).then(|| {
+            let state = lock(&self.state);
+            ui::numbered_workspaces(&state, self.current_core_window().as_deref())
+        });
         let font = self.chrome_font();
         let cell = font.cell();
         // Top band: the `Search or run` pill on the left, the collapse toggle on
@@ -4017,6 +4028,12 @@ impl Gui {
         );
         for row in rows {
             painter.sidebar_row(font, row, theme, compact);
+            if let Some(numbered) = numbers.as_deref()
+                && let ui::RowKind::Workspace(workspace) = &row.kind
+                && let Some(number) = ui::workspace_number(numbered, &workspace.id)
+            {
+                painter.number_badge(font, row.rect, number, theme);
+            }
         }
         // Settings cog, pinned to the bottom corner. It stays in the footer; the
         // collapse toggle lives up in the top row.
@@ -4058,7 +4075,8 @@ impl Gui {
             }
             (list, active)
         };
-        let layout = ui::rail_layout(area, self.scale, workspaces.len());
+        let scale = self.scale;
+        let layout = ui::rail_layout(area, scale, workspaces.len());
         // Expand toggle at the top so the sidebar can always be reopened.
         painter.icon(
             Icon::PanelLeftOpen,
@@ -4071,13 +4089,39 @@ impl Gui {
             ui::button_icon(layout.plus),
             theme.text_secondary,
         );
+        // Held chord modifier: the tiles show shortcut numbers instead of dots,
+        // so a rail scrambled by attention still names each workspace.
+        let numbers = keys::primary_held(self.modifiers).then(|| {
+            let state = lock(&self.state);
+            ui::numbered_workspaces(&state, self.current_core_window().as_deref())
+        });
+        let font = self.chrome_font();
+        let cell = font.cell();
         // One tile per workspace, the active one filled under its coloured dot.
         for (index, rect) in layout.items.iter().enumerate() {
             let (id, dot_color) = &workspaces[index];
             let active = active_id.as_deref() == Some(id.as_str());
-            let radius = (8.0 * self.scale).round() as usize;
+            let radius = (8.0 * scale).round() as usize;
             if active {
                 painter.fill_rounded(*rect, radius, theme.sidebar_active);
+            }
+            if let Some(numbered) = numbers.as_deref()
+                && let Some(number) = ui::workspace_number(numbered, id)
+            {
+                let text = number.to_string();
+                let advance = font.advance(&text, font::TextStyle::BOLD);
+                painter.text(
+                    font,
+                    (
+                        rect.x + rect.w.saturating_sub(advance) / 2,
+                        rect.y + rect.h.saturating_sub(cell.height) / 2,
+                    ),
+                    &text,
+                    font::TextStyle::BOLD,
+                    theme.text_primary,
+                    rect.w,
+                );
+                continue;
             }
             let dot_radius = (rect.w / 6).max(3);
             painter.dot(
@@ -5425,11 +5469,13 @@ impl Gui {
 
     fn select_workspace_index(&mut self, index: usize) {
         let id = {
+            let scope = self.current_core_window();
             let state = lock(&self.state);
-            state
-                .workspaces
+            // The same list the sidebar numbers: this window's workspaces in
+            // the core's order.
+            ui::numbered_workspaces(&state, scope.as_deref())
                 .get(index.saturating_sub(1))
-                .map(|w| w.id.clone())
+                .cloned()
         };
         if let Some(id) = id {
             self.select_workspace(&id);

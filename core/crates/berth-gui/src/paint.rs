@@ -1401,6 +1401,42 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The shortcut number painted over a workspace row while the modifier that
+    /// prefixes the workspace chords is held: a keycap at the row's right edge.
+    pub fn number_badge(
+        &mut self,
+        font: &mut FontRenderer,
+        row: Rect,
+        number: usize,
+        theme: Theme,
+    ) {
+        let cell = font.cell();
+        let text = number.to_string();
+        let advance = font.advance(&text, TextStyle::BOLD);
+        let pad = (cell.height / 3).max(3);
+        let width = (advance + pad * 2).max(cell.height);
+        let height = cell.height + pad;
+        let chip = Rect::new(
+            row.right().saturating_sub(width + 8),
+            row.y + row.h.saturating_sub(height) / 2,
+            width,
+            height,
+        );
+        self.fill_rounded(chip, (height / 4).max(3), theme.sidebar_active);
+        self.stroke(chip, theme.pane_border);
+        self.text(
+            font,
+            (
+                chip.x + chip.w.saturating_sub(advance) / 2,
+                chip.y + chip.h.saturating_sub(cell.height) / 2,
+            ),
+            &text,
+            TextStyle::BOLD,
+            theme.text_primary,
+            chip.w,
+        );
+    }
+
     fn workspace_row(
         &mut self,
         font: &mut FontRenderer,
@@ -3060,6 +3096,31 @@ mod tests {
         assert_eq!(buffer[11], 0x00ff_ffff);
         assert_eq!(buffer[6 * 10 + 6], 0x00ff_ffff);
         assert_eq!(buffer[4 * 10 + 4], 0);
+    }
+
+    /// The number hint overlays a workspace row, so it has to stay at the right
+    /// edge and inside the row instead of painting across the label.
+    #[test]
+    fn given_a_workspace_row_when_the_number_badge_is_drawn_then_it_stays_in_the_right_edge() {
+        let mut font = FontRenderer::new(16.0, &[], crate::font::Options::default());
+        let cell = font.cell();
+        let row = Rect::new(0, 0, cell.width * 20, cell.height * 3);
+        let mut buffer = vec![0u32; row.w * row.h];
+        let mut painter = Painter::new(&mut buffer, row.w, row.h);
+
+        painter.number_badge(&mut font, row, 3, Theme::default());
+
+        let left_half_clear = buffer
+            .chunks(row.w)
+            .all(|line| line[..row.w / 2].iter().all(|pixel| *pixel == 0));
+        assert!(
+            left_half_clear,
+            "the badge painted across the row instead of its right edge"
+        );
+        assert!(
+            buffer.iter().any(|pixel| *pixel != 0),
+            "the badge drew nothing"
+        );
     }
 }
 

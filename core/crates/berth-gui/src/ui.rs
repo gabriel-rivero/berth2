@@ -528,6 +528,24 @@ pub fn ordered_workspaces(state: &AppState, ids: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Workspaces in the order the fixed chords address them: the core's order for
+/// one window. The sidebar's display order differs (pinned and attention rows
+/// float up), so a row's number is not its position.
+pub fn numbered_workspaces(state: &AppState, window_id: Option<&str>) -> Vec<String> {
+    state
+        .workspaces
+        .iter()
+        .filter(|workspace| in_window(workspace, window_id))
+        .map(|workspace| workspace.id.clone())
+        .collect()
+}
+
+/// The chord number a workspace answers to: one-based, and only the first nine.
+pub fn workspace_number(numbered: &[String], workspace_id: &str) -> Option<usize> {
+    let index = numbered.iter().position(|id| id == workspace_id)?;
+    (index < 9).then_some(index + 1)
+}
+
 /// The agent a sidebar row reports: the active surface's, else the first.
 pub fn workspace_agent<'a>(state: &'a AppState, workspace_id: &str) -> Option<&'a AgentSurface> {
     let active = state.active_surface_of_workspace(workspace_id);
@@ -1801,6 +1819,80 @@ mod tests {
             .collect();
         assert_eq!(ids.first().map(String::as_str), Some(pinned.id.as_str()));
         assert_eq!(ids.last().map(String::as_str), Some(plain.id.as_str()));
+    }
+
+    /// The chord number is stable while the row moves: a pinned workspace leads
+    /// the sidebar but keeps the number it had in the core's order.
+    #[test]
+    fn given_a_pinned_workspace_when_numbered_then_it_keeps_its_core_number() {
+        let mut state = AppState::default();
+        let first = state
+            .create_workspace(Some("first"), None, None, &berth_core::NullOps)
+            .unwrap();
+        let second = state
+            .create_workspace(Some("second"), None, None, &berth_core::NullOps)
+            .unwrap();
+        if let Some(workspace) = state.workspace_mut(&second.id) {
+            workspace.pinned = true;
+        }
+
+        let numbered = numbered_workspaces(&state, None);
+        assert_eq!(workspace_number(&numbered, &first.id), Some(1));
+        assert_eq!(
+            workspace_number(&numbered, &second.id),
+            Some(2),
+            "the pinned row leads the sidebar, so its position is 1 but its chord is 2"
+        );
+    }
+
+    #[test]
+    fn given_ten_workspaces_when_numbered_then_only_the_first_nine_have_chords() {
+        let mut state = AppState::default();
+        let ids: Vec<String> = (0..10)
+            .map(|i| {
+                state
+                    .create_workspace(Some(&format!("ws{i}")), None, None, &berth_core::NullOps)
+                    .unwrap()
+                    .id
+            })
+            .collect();
+
+        let numbered = numbered_workspaces(&state, None);
+        assert_eq!(workspace_number(&numbered, &ids[8]), Some(9));
+        assert_eq!(workspace_number(&numbered, &ids[9]), None);
+    }
+
+    #[test]
+    fn given_two_windows_when_numbered_then_a_window_counts_only_its_own() {
+        let mut state = AppState::default();
+        let first_window = state.create_window(Some("first"));
+        let second_window = state.create_window(Some("second"));
+        let mine = state
+            .create_workspace_in(
+                Some(&first_window.id),
+                Some("mine"),
+                None,
+                None,
+                &berth_core::NullOps,
+            )
+            .unwrap();
+        let theirs = state
+            .create_workspace_in(
+                Some(&second_window.id),
+                Some("theirs"),
+                None,
+                None,
+                &berth_core::NullOps,
+            )
+            .unwrap();
+
+        let numbered = numbered_workspaces(&state, Some(&first_window.id));
+        assert_eq!(numbered, vec![mine.id.clone()]);
+        assert_eq!(
+            workspace_number(&numbered, &theirs.id),
+            None,
+            "another window's workspace is not reachable by this window's chord"
+        );
     }
 
     #[test]

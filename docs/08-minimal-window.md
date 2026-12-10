@@ -66,6 +66,11 @@ correctly.
   empty space create a workspace; middle-click closes a workspace or tab.
 - The sidebar scrolls with the wheel, and dragging a row reorders workspaces
   live through `workspace.move`.
+- Holding `⌘` (`Ctrl` on Linux and Windows) overlays each workspace's number on
+  its row, and on the collapsed rail's tiles, so a row that floated up under
+  attention can still be found by its chord. The number is the workspace's place
+  in the core's list for that window, not its row position, so it travels with
+  the workspace when pinned and attention rows reorder the list.
 - `--smoke-ms` and `--smoke-png` render for headless checks; the PNG flag is the
   visual diff tool used while closing the gap, and CI runs `scripts/gui-smoke.sh`
   under Xvfb and uploads the frame.
@@ -222,7 +227,8 @@ pane left/right/up/down, new workspace, new window, next window, zoom pane, broa
 input, duplicate tab, restart tab, filter sidebar, palette, jump to attention,
 attention list, toggle sidebar, settings, search, previous/next prompt, copy mode,
 paste history, quick terminal, and zoom in/out/reset. `Super+1…9` always selects a
-workspace, and `Super+C`/`Super+V` copy and paste.
+workspace — this window's, numbered in the core's order — and `Super+C`/`Super+V`
+copy and paste. Hold the modifier to see those numbers on the sidebar.
 
 ## Run it
 
