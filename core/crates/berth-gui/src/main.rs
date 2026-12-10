@@ -3990,7 +3990,7 @@ impl Gui {
         // Top band: the `Search or run` pill on the left, the collapse toggle on
         // the right.
         if let Some(pill) = ui::sidebar_search_pill(area, top_row) {
-            painter.fill_rounded(pill, (8.0 * scale).round() as usize, 0x0018_191e);
+            painter.fill_rounded(pill, (8.0 * scale).round() as usize, theme.field_bg);
             let ty = pill.y + pill.h.saturating_sub(cell.height) / 2;
             painter.text_elided(
                 font,

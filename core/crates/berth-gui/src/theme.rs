@@ -25,6 +25,8 @@ pub struct Theme {
     pub tab_text_dim: u32,
     pub sidebar_bg: u32,
     pub sidebar_active: u32,
+    /// Text fields on the chrome, such as the sidebar's `Search or run` pill.
+    pub field_bg: u32,
     pub text_primary: u32,
     pub text_secondary: u32,
     pub text_tertiary: u32,
@@ -55,6 +57,7 @@ impl Default for Theme {
             tab_text_dim: 0x007d_828d,
             sidebar_bg: 0x000c_0d10,
             sidebar_active: 0x0022_242a,
+            field_bg: 0x0018_191e,
             text_primary: 0x00f2_f2f7,
             text_secondary: 0x00b8_b8c8,
             text_tertiary: 0x007d_828d,
@@ -112,6 +115,7 @@ impl Theme {
             tab_text_dim: 0x0072_747e,
             sidebar_bg: 0x00ee_f0f4,
             sidebar_active: 0x00e0_e2ea,
+            field_bg: 0x00e6_e8ee,
             text_primary: 0x0014_171d,
             text_secondary: 0x0048_4c56,
             text_tertiary: 0x0080_868f,
@@ -247,6 +251,10 @@ mod tests {
         assert!(luminance(light.terminal_bg) > luminance(Theme::default().terminal_bg));
         assert!(luminance(light.text_primary) < luminance(light.terminal_bg));
         assert!(luminance(Theme::default().text_primary) > luminance(Theme::default().terminal_bg));
+        assert!(
+            luminance(light.field_bg) > luminance(Theme::default().field_bg),
+            "the search pill must follow the palette instead of staying dark"
+        );
     }
 
     fn luminance(color: u32) -> u32 {
