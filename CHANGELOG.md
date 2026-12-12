@@ -1,5 +1,61 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **A workspace's cost and tokens sit in the status line.** `agent.usage_summary`
+  sums what every agent in a workspace (or all of them) has reported, the
+  portable window prints `$1.20 · 13k tok` beside the working chip, and
+  `berth usage [--workspace] [--json]` answers the same question from a pane.
+  Agents that have reported nothing are counted but shown as unreported, so a
+  zero never reads as "spent nothing".
+- **Three more agent CLIs are recognised.** Gemini CLI (`gemini`), Cursor CLI
+  (`cursor-agent`, never the `cursor` editor) and Amp (`amp`) join the provider
+  table with their own sidebar glyphs, so a pane running one is typed instead of
+  sitting as a generic shell. No resume command or bypass flag is guessed: a
+  wrong spelling would restore the wrong conversation, so both stay empty until
+  the provider's own flags are pinned, and `berth run --bypass` refuses them
+  rather than starting a sibling that would stall.
+- **Saved layouts survive a quit and can be edited by hand.** `layout.save`
+  writes `layouts.json` in the data directory, the window reloads it before the
+  palette or `layout.open` reads it, and a corrupt file is reported and left on
+  disk instead of being overwritten. A layout now captures each pane's
+  environment as well as its cwd and argv, and reopening one normalises its
+  weights, so a hand-made tree no longer jumps on the first resize.
+- **The attention panel filters by level.** `f` cycles all / needs you / errors,
+  shown in the panel title and its hint, so a burst of banners can be read by the
+  ones that need an answer.
+- **Agent banners have a Settings row.** The new **Agent banners** row mutes
+  every provider through `agent.mute` without a relaunch, and unmuting restores
+  them; a per-provider list still works in `config.json`.
+- **The accessibility tree covers the sidebar and tabs.** Workspace rows are a
+  `List` with each row's name and agent state, each tab of the focused pane is a
+  `Tab` node with its selected state, and the tree republishes when either
+  changes instead of only when the grid does.
+- **The harness skill teaches `berth wait` and reporting back.**
+  `berth-terminal-control` now blocks on `berth wait` instead of telling an agent
+  to poll `berth read` on a timer, and covers `berth report` and `berth inbox` so
+  a child can tell its parent where it got to.
+
+### Tests
+
+- **The protocol acceptance runs with no window.** `scripts/m2-acceptance.sh`
+  starts `berth-headless` on a private socket when no app answers, so CI proves
+  create, type, read and the two-client event replay without a display.
+- **A benchmark with fixed workloads.** `scripts/bench.sh` opens N panes, runs an
+  idle, spinner or agent workload and samples the process once a second, printing
+  CPU and RSS so the 161 MB / ~0 % budget has a repeatable runner. It uses only
+  bash builtins and `ps`/PowerShell, because under MSYS a bare `sort` or `awk`
+  resolves to the Windows binaries.
+
+### Docs
+
+- **The journal decision is written down.** `docs/03-protocol.md` states that the
+  crash journal keeps whole snapshots rather than replayable events, because a
+  PTY cannot be reconstructed from structural events, and describes where layouts
+  are stored.
+
 ## 0.29.0 — 2026-12-10
 
 ### Features

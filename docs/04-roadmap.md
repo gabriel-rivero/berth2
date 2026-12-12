@@ -243,14 +243,22 @@ show its history.
   first, and `cmd+shift+e` (`ctrl+alt+e`) opens the Inbox panel with a jump to the
   workspace and pane. Older entries fall off at 1000. The AppKit shell has no panel
   yet; see [the Swift table](#not-implemented-in-the-swift-appkit-shell).
-- **Cost and token meter** per workspace, from `agent.usage`.
+- **Cost and token meter** per workspace, from `agent.usage`. **Landed in 0.30.0**:
+  `agent.usage_summary` sums the agents in one workspace (or all of them) and the
+  portable window prints `$1.20 · 13k tok` beside the working chip, refreshed from the
+  same state the sidebar reads. `berth usage [--workspace]` answers the same question
+  from a pane; the sidebar row still shows one agent's own numbers.
 - **Provider coverage**: add the providers that hook without per-project configuration
   (Gemini CLI, Cursor CLI, Amp) to the current four, and detect a provider behind a
   wrapper script or a renamed argv. Alongside the table, ingest **OSC program status**
   (herdr's 7501) and **program resume** (7577) as additional *sources* into the existing
   typed states, so a script or an unknown CLI reports `thinking`/`waiting_input`/`done`/
   `errored` with no hook at all. The OSC dispatcher already exists in
-  `berth-headless`; this is a mapping, not a new model.
+  `berth-headless`; this is a mapping, not a new model. **Detection landed in 0.30.0**:
+  the three are in the provider table with their own glyphs, so a Gemini, Cursor-agent
+  or Amp pane is recognised and typed. Their hook files are not written yet, and no
+  resume argv or bypass flag is guessed: a wrong spelling would restore the wrong
+  conversation, so those stay out until pinned. The OSC sources landed in 0.26.0.
 - **Harness skills for the new providers.** `berth skills install` ships a
   `berth-terminal-control` skill for Claude Code, opencode, Copilot and Command
   Code. Extend it to Gemini CLI, Cursor CLI and Amp as they arrive, and cover it
@@ -259,24 +267,38 @@ show its history.
   a helper, block on it, and have the helper's report delivered into the parent's pane
   instead of the user copying between windows.
 - **Journal**: replayable structural events, or an explicit decision to keep snapshots
-  and say why in the protocol doc.
+  and say why in the protocol doc. **Decided in 0.30.0**: snapshots stay, and
+  [03-protocol.md](03-protocol.md#session) states why (a PTY cannot be recreated from
+  structural events), so the journal is a bounded crash tail rather than a replay log.
 - **Headless app-test loop** for the real GUI, so acceptance runs on CI (M5 carryover).
+  **Landed in 0.30.0** for the protocol: `scripts/m2-acceptance.sh` starts
+  `berth-headless` on a private socket when no app answers, so the whole create-type-read
+  contract runs with no display. The GUI itself still has only the frame smokes.
 - **Push instead of polling**: `SurfaceOps.surface_exited` and a screen-meta callback, so
-  a shell or the daemon does not poll; a graceful snapshot on SIGINT/SIGTERM.
+  a shell or the daemon does not poll; a graceful snapshot on SIGINT/SIGTERM. Left to the
+  durability work: it is the same seam a detached PTY host reshapes.
 - **Notification depth**: filters, bulk acknowledge, dock/taskbar badge, optional sound, a
   macOS menu-bar item, a mute row in Settings, and a notifications entry reachable from
   the sidebar. Activating a banner selects the workspace, pane and surface that raised it:
   **landed for macOS in the portable window** (workspace, pane, surface and both acks), on a
   signed bundle only, since macOS gives an ad-hoc build no notification identity. Still
   open: the Windows balloon raises the window and stops there, and Linux has no click
-  channel.
+  channel. **Filters and the mute row landed in 0.30.0**: `f` in the attention panel
+  cycles all / needs you / errors, and Settings gains an **Agent banners** row that mutes
+  every provider through `agent.mute` without a relaunch. Still open: the macOS dock badge
+  and menu-bar item, and the Windows and Linux banner-click gaps above.
 - **Accessibility beyond the pane**: sidebar, tabs and panels in the AccessKit tree, and a
-  high-contrast mode.
+  high-contrast mode. **Sidebar and tabs landed in 0.30.0**: workspace rows carry their
+  name and agent state, each tab is a `Tab` node with its selected state, and the tree
+  republishes when either changes, not only when the grid does. Panels and high-contrast
+  mode are still open.
 
 **Done when:** relaunching or updating the app leaves agent sessions alive, and a
 workspace's inbox shows every transition since it was created, up to the 1000-entry
-cap. The inbox half holds in the portable window as of 0.29.0; the durability half is
-still open.
+cap. The inbox half and every other bullet except live process durability are in as of
+0.30.0, with three named remainders: hook files for Gemini CLI, Cursor CLI and Amp; the
+macOS dock badge and menu-bar item; high-contrast mode. The durability half is still
+open.
 
 ## 1.0 — Distribution and the macOS shell (≈2 weeks)
 
@@ -349,20 +371,20 @@ not an oversight.
 | Menus, status bar, divider cursor, right-click menus, RTL chrome | 0.16 |
 | Window geometry, single-instance handoff, sidebar filter and pickers, per-agent rows | 0.16 |
 | Agent inbox | 0.18, landed 0.29.0 (portable window) |
-| Cost meter, provider coverage and detection, mute row | 0.18 |
-| Harness skills for the remaining providers | 0.18 |
-| Notification filters, sound | 0.18 |
-| Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18 |
-| Accessibility beyond the pane, high contrast | 0.18 |
+| Cost meter, provider coverage and detection, mute row | 0.18, landed 0.30.0 |
+| Harness skills for the remaining providers | 0.18 (skill body updated 0.30.0; targets still four) |
+| Notification filters, sound | 0.18, filters landed 0.30.0; sound open |
+| Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18, journal + headless acceptance 0.30.0; push callbacks with durability |
+| Accessibility beyond the pane, high contrast | 0.18, sidebar + tabs 0.30.0; panels + high contrast open |
 | Live process durability (detached PTY host or tmux attach) | 0.18 |
 | Herdr: a kept core recovers with a fresh shell and never reruns the task; last screen optional | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
 | Herdr: OSC 7501 program status and OSC 7577 program resume as sources into the typed model | **0.26.0** (7577 carried, unverified) |
 | Herdr: `berth wait`, parent/child links, report-back into the parent's pane | **0.26.0** |
 | Herdr: draft-aware `surface.send_text`, held until quiet and capped | **0.26.0** (`sendHoldMs`) |
-| Herdr: layouts on disk with hot reload, last-good-on-error, config `AGENTS.md` | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
+| Herdr: layouts on disk with hot reload, last-good-on-error, config `AGENTS.md` | **0.30.0** for `layouts.json`; `AGENTS.md` open |
 | Herdr: peek overlay, short clickable terminal addresses, done→idle once looked at | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
 | Herdr: settings cog, sidebar toggle, shaped tabs with hover | **0.26.0**, portable window |
-| Herdr: bench script with fixed workloads and a Ghostty comparison | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
+| Herdr: bench script with fixed workloads and a Ghostty comparison | **0.30.0**, `scripts/bench.sh` |
 | Notarization, Sparkle, Homebrew, AppImage or Flatpak, AUR, Windows package, autostart | 1.0 |
 | AppKit parity (search, rename/reorder/overflow, groups, geometric focus, a11y, socket, config keys) | 1.0 |
 | Protocol freeze, typed clients, socket lock, client identity and audit, rate limit, negotiation | 1.0 |
@@ -432,9 +454,9 @@ longer listed here.
 | Scrollback restore is portable-only and captured at clean exit, so a crash restores the previous screen or none | 1.0 AppKit parity |
 | Output rules and session logging are portable-only; the AppKit shell reads neither key | 1.0 AppKit parity |
 | Output rules tint a row but cannot match across a wrapped line, and cannot rewrite text (no capture-group substitution) | 0.18 |
-| A saved layout captures only each pane's active tab, not every tab, and drops per-pane `env` | 0.18 |
-| `layout.open` leaves a saved layout's weights unnormalised, so a hand-made layout can jump on the first resize | 0.18 |
-| Saved layouts live in memory for the session; nothing writes them to disk or to `config.json` | 0.18 |
+| A saved layout captures only each pane's active tab, not every tab | 0.18 follow-up; per-pane `env` captured 0.30.0 |
+| `layout.open` leaves a saved layout's weights unnormalised, so a hand-made layout can jump on the first resize | **Closed 0.30.0**: `open_layout` normalises the tree it rebuilds |
+| Saved layouts live in memory for the session; nothing writes them to disk or to `config.json` | **Closed 0.30.0**: `layouts.json` in the data directory, reloaded before a palette or `layout.open` read |
 | Quick terminal registers no OS-wide hotkey in the AppKit shell; it is menu- and shortcut-only | 1.0 AppKit parity |
 | The quick terminal has one display placement, not a per-display dropdown, and is not positioned inside the work area's menu-bar/dock insets | 0.18 |
 | A global `quickHotkey` colliding with an in-app binding is not detected; the OS takes the key silently | 0.18 |
@@ -455,6 +477,19 @@ longer listed here.
 | --- | --- |
 | The inbox panel is portable-only; the AppKit shell has no inbox view | 1.0 AppKit parity |
 | The inbox keeps the newest 1000 entries and drops the oldest, so a long session is a window rather than a complete history | Accepted cap, documented in [09-known-gaps.md](09-known-gaps.md) |
+
+## Known gaps after 0.30.0
+
+| Gap | Where it goes |
+| --- | --- |
+| Gemini CLI, Cursor CLI and Amp are detected but install no hooks and have no pinned resume argv or bypass flag | 0.18 remainder; each needs its hook file and flags verified before it is written |
+| `berth skills install` still targets the four original harnesses | 0.18 remainder, with the hooks above |
+| The attention panel filters by level only; there is no per-workspace grouping | 0.18 follow-up |
+| macOS still has no dock badge or menu-bar item; Windows banners raise the window and stop; Linux has no click channel | 0.18 remainder |
+| Panels are not in the AccessKit tree and there is no high-contrast mode | 0.18 remainder |
+| `layouts.json` is portable-only; the AppKit shell reads no layouts | 1.0 AppKit parity |
+| A saved layout still captures only each pane's active tab | 0.18 follow-up |
+| `scripts/bench.sh` measures the headless core; the GUI's own numbers still come from the Instruments trace | 1.0 platform coverage |
 
 ## Not implemented in the Swift (AppKit) shell
 

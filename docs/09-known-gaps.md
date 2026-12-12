@@ -68,15 +68,16 @@ app itself has the gaps listed in
 
 ### Input and clipboard
 
-- **Accessibility covers the terminal only.** The focused pane is a `Terminal`
-  node with its text; the sidebar, tabs and panels are not in the tree, and there
-  is no high-contrast mode.
+- **Accessibility covers the terminal, the sidebar and tabs.** The focused pane is a
+  `Terminal` node with its text, the sidebar is a `List` of workspace rows carrying
+  their agent state, and the focused pane's tabs are `Tab` nodes with their selected
+  state. The panels are not in the tree, and there is no high-contrast mode.
 - **Settings covers appearance, launches and shortcuts — not everything.** The `⌘,` panel
   edits terminal and window font, font size, display scale, theme, opacity, wallpaper,
-  bell, shell, VT engine, sidebar density and width, exit/restore, copy-on-select, hook
-  reinstall, socket mode and every shortcut. `fontWeight`, `lineHeight`, `fontFeatures`,
-  `fontMetrics`, profiles, commands, output rules, session logging, mute providers and
-  `quickHotkey` stay in `config.json`.
+  bell, shell, VT engine, sidebar density and width, exit/restore, copy-on-select, agent
+  banners, hook reinstall, socket mode and every shortcut. `fontWeight`, `lineHeight`,
+  `fontFeatures`, `fontMetrics`, profiles, commands, output rules, session logging, a
+  per-provider mute list and `quickHotkey` stay in `config.json`.
 - **The quick terminal is portable-only for the OS-wide chord.** `quickHotkey` is
   registered globally by `berth-gui`; the AppKit shell opens the same window from the
   Terminal menu and the `quickTerminal` shortcut but registers no system-wide hotkey.
@@ -184,8 +185,9 @@ app itself has the gaps listed in
   foreground process name and argv; an agent whose CLI name changed, or one
   running through a wrapper script, is not detected.
 - **Notifications are only in the attention list.** `⌘I` lists unacknowledged
-  notifications (Enter jumps and acknowledges, `Ctrl+A` acknowledges all); there is
-  no filter or grouping, and the list is not reachable from the sidebar.
+  notifications (Enter jumps and acknowledges, `Ctrl+A` acknowledges all, `f` cycles
+  all / needs you / errors). There is no grouping beyond that level filter, and the
+  list is not reachable from the sidebar.
 - **Banners, a badge and a jump list are per platform.** Every notification the core
   emits reaches the desktop through `SurfaceOps::notify_os`, so an agent that needs
   input banners on macOS, Linux and Windows. Windows uses a tray balloon
@@ -195,10 +197,12 @@ app itself has the gaps listed in
   `notify-send` and macOS to `osascript`. There is no dock badge on macOS, no sound
   cue beyond the bell, and a tray icon on Windows carries Show, Quick Terminal, New
   Window and Quit; `notify_os` in the headless shell still prints to stderr.
-- **Mute is config-only.** `muteProviders` silences desktop notifications at
-  launch; there is no Settings row. Usage needs a client to report it: `agent.usage`
-  exists and the sidebar shows it, but the bundled hooks do not report tokens or cost
-  yet.
+- **Mute has a Settings row.** `muteProviders` silences desktop notifications, and the
+  **Agent banners** row toggles it for every provider through `agent.mute` without a
+  relaunch; a per-provider list is still hand-written in `config.json`. Usage needs a
+  client to report it: `agent.usage` exists, the sidebar shows one agent's numbers, and
+  `agent.usage_summary` / `berth usage` sum a workspace, but the bundled hooks do not
+  report tokens or cost yet.
 - **The inbox is a capped window.** `⌘⇧E` opens the portable window's inbox, and
   `agent.inbox` serves the same entries over the socket. The core keeps the newest
   1000 and drops the oldest, and the snapshot carries them, so a relaunch keeps the
@@ -212,6 +216,10 @@ app itself has the gaps listed in
   crash restores the previous screen or none. The AppKit shell does not read the key.
 - **A relaunch respawns each terminal from its saved cwd and argv.** The buffer it had
   on screen is gone unless `scrollbackRestore` captured it.
+- **Saved layouts live in `layouts.json`.** `layout.save` writes the file and the
+  portable window reloads it before a palette or `layout.open` read, so a hand edit
+  applies without a relaunch; a corrupt file is reported and left on disk. A layout
+  still captures each pane's active tab only, and the AppKit shell reads no layouts.
 - **Autosave is debounced.** A change is written 500 ms after the last event, and
   the same snapshot is appended to `journal.ndjson` (five kept). A crash inside
   the debounce loses the last interaction; a corrupt newest entry falls back to
@@ -311,9 +319,11 @@ UniFFI. Known gaps already tracked in the macOS docs:
 - Agent mute and multi-agent workspace rows are incomplete; banners have no
   per-provider mute.
 - Journal stores whole snapshots, not replayable structural events; a crash can
-  lose the last ~500 ms.
-- No headless app-test loop for the real GUI; `scripts/m2-acceptance.sh` needs
-  the app window.
+  lose the last ~500 ms. This is a decision now, not a gap: a PTY cannot be rebuilt
+  from structural events, and `docs/03-protocol.md#session` says so.
+- Protocol acceptance runs without a window: `scripts/m2-acceptance.sh` starts
+  `berth-headless` when no app answers. The GUI itself still has only the frame
+  smokes, so window-level interaction is not scripted.
 - No terminal accessibility model; VoiceOver sees the sidebar and panels only.
 - Socket hardening: peer-uid and the token file are in the core and portable
   path, not in this shell's own `SocketServer.swift`, so the Swift app still
