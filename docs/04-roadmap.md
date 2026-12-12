@@ -338,6 +338,32 @@ app updates itself, and an editor plugin can be written against a frozen schema.
    profile switching** per directory, only if a tool or workflow needs them.
 5. **Browser pane**, **SSH workspaces**, **remote tmux mirror** — only if the above is
    boring and stable.
+6. **GPU backend for the portable window** — `wgpu` + `glyphon` behind a `gpu` feature,
+   `softbuffer` staying the default until the numbers say otherwise. The shaping runs
+   `cosmic-text` already computes become glyph-atlas quads, and the image paint pass
+   ([10-graphics.md](10-graphics.md) step 3) stops scaling pixels on the CPU every frame.
+   Gate to flip the default: idle CPU and 10k-line scrollback frame time improve at least
+   2x on the reference machine with no change to `terminalBackend` behaviour.
+7. **Published numbers** — `scripts/bench.sh --json` already reports startup, CPU and RSS
+   per pane against Ghostty; add a present-to-present frame-time probe for the window, and
+   let the README link a table generated from both. A measured claim ages better than an
+   adjective.
+8. **Distribution surface** — Show HN, awesome-rust, This Week in Rust, lib.rs. Nothing to
+   build; it is the cheapest reach available and it is a task, not a milestone.
+
+## The Swift/AppKit shell — parked (2026-12-12)
+
+The AppKit shell did its job: it proved the workspace shape, the agent layer and the
+protocol against real use, and it is where Ghostty's renderer is proven. It is now in
+**maintenance**: bug fixes, security and anything that keeps it building, no new
+features. The portable window is where features land. The disposition options, the exact
+gate before the shell is deleted, and what a reader loses are in
+[14-swift-shell-parked.md](14-swift-shell-parked.md).
+
+**Why not delete it now:** it is the only macOS build with Ghostty-grade VT, and deleting
+it removes the comparison that keeps the portable window honest. **Why not keep growing
+it:** two shells divide every feature and every bug, which is exactly the mistake the
+single-framework competitor avoided.
 
 ## Explicitly deferred
 
@@ -391,6 +417,9 @@ not an oversight.
 | Windows 11 default-terminal handoff, elevated instance | 1.0, design in [12-windows-default-terminal.md](12-windows-default-terminal.md) |
 | Mixed-DPI hotplug and Windows/macOS window CI | 1.0 |
 | Session search, editor shim, remote clients, kitty graphics depth, automatic profiles | After 1.0 |
+| GPU backend (`wgpu` + `glyphon`) behind a flag, `softbuffer` fallback | After 1.0 |
+| Published numbers: startup, ms/frame at 10k lines, RSS per pane, `berth wait` latency | After 1.0 (`scripts/bench.sh` from 0.18) |
+| Swift/AppKit shell in maintenance: fixes only, no new features | Decision 2026-12-12, [14-swift-shell-parked.md](14-swift-shell-parked.md) |
 | Browser pane, SSH, remote tmux, webview, iOS, cloud, teams, plugins, TUI | Deferred by design |
 | Command blocks, agent hibernation, task manager, Far/DOSBox | Deferred by design |
 
@@ -407,6 +436,10 @@ Stop or re-scope if any holds after 0.16:
 - The terminal floor forces replacing the portable window's shaping or buffer model
   rather than extending it: reflow plus ligatures plus OSC 8 must fit in 0.15–0.16, or
   the portable window becomes a thin client of the macOS core instead.
+- `scripts/bench.sh` shows the CPU renderer above 8 ms/frame at 10k lines of scrollback on
+  the reference machine: that moves the GPU backend ahead of 1.0 instead of after it.
+- The parked AppKit shell needs more than one fix a month: parking failed, and the honest
+  options become finish the parity list or delete the shell outright.
 
 ## Known gaps after 0.16.1
 
