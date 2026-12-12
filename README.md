@@ -2,7 +2,8 @@
 
 A native macOS terminal workspace for running coding agents side by side — built on Ghostty's renderer, with a typed agent lifecycle and a push-based protocol.
 
-Status: 0.26.0. Agents can now announce themselves: a program that emits OSC 7501
+Status: 0.30.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md), and the document
+map is [docs/README.md](docs/README.md). Agents can now announce themselves: a program that emits OSC 7501
 reports `working`, `blocked`, `done` or `idle` and appears in the sidebar with no hook, so a
 script or an unknown CLI is a first-class agent. `berth wait` blocks until an agent reaches a
 state, `berth report` types a child's result into the pane that started it, and `berth send`
@@ -69,6 +70,8 @@ cmux proved the shape (sidebar of workspaces next to a split grid of terminals) 
 | [docs/11-competitive-gaps.md](docs/11-competitive-gaps.md) | Feature matrix against cmux, Ghostty, iTerm2, WezTerm, kitty, Warp, with sources |
 | [docs/12-windows-default-terminal.md](docs/12-windows-default-terminal.md) | Windows 11 default-terminal handoff: contract, design, effort |
 | [docs/13-herdr-teardown.md](docs/13-herdr-teardown.md) | Herdr: what it is, the side-by-side, and the behaviours worth taking |
+| [docs/14-swift-shell-parked.md](docs/14-swift-shell-parked.md) | Why the AppKit shell is in maintenance, and the gate before it is deleted |
+| [docs/README.md](docs/README.md) | The document map, if you do not know which one to open |
 | [docs/config.md](docs/config.md) | `config.json`, font/display scale, sidebar density, socket and env vars, logs |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes for every version |
 
@@ -95,3 +98,16 @@ docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04
 
 Browser panes, SSH, iOS, cloud VMs, teams, plugins, TUI. Windows and Linux builds are no
 longer a non-goal: the portable window is the third shell and ships archives for both.
+
+## Licensing
+
+Berth is MIT ([LICENSE](LICENSE)). The release binaries statically link Rust crates that are
+Apache-2.0, BSD, ISC, Zlib, MPL-2.0 and Unicode-3.0, and bundle the Ghostty engine, so a
+redistributor needs more than `LICENSE`:
+
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — every dependency and the license it is
+  used under, generated from `core/Cargo.lock` by `make notices`.
+- [LICENSES/](LICENSES/) — the verbatim text of each license family in use.
+- `deny.toml` — the allow list CI enforces; a GPL/AGPL-only dependency fails the build.
+
+Contributions are MIT in, MIT out; see [CONTRIBUTING.md](CONTRIBUTING.md).
