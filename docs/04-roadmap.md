@@ -365,6 +365,46 @@ it removes the comparison that keeps the portable window honest. **Why not keep 
 it:** two shells divide every feature and every bug, which is exactly the mistake the
 single-framework competitor avoided.
 
+## Documentation and licensing (running list)
+
+Not a milestone: it is the work that keeps the tree legible to someone who is not its author.
+Recorded so it resumes from this file. The tag is what the item needs — **[A]** text or a
+script anywhere, **[B]** a `cargo` build, **[C]** macOS and the app running.
+
+### Landed 2026-12-12
+
+| Item | Where it lives |
+| --- | --- |
+| Document map, so a reader knows which file answers what | [README.md](README.md) in this directory |
+| How to build, what CI runs, commit style, inbound=outbound MIT | [../CONTRIBUTING.md](../CONTRIBUTING.md) |
+| Attack surface in order of severity and the private report path | [../SECURITY.md](../SECURITY.md) |
+| Issue forms (version, shell, reproduction) and a PR template that asks what was not tested | [../.github/](../.github/) |
+| Third-party notices generated from the lockfile, plus `LICENSES/` with verified texts | [../THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), `make notices` |
+| `cargo-deny` gate: no GPL/AGPL-only dependency, no undeclared license, two known git sources | `deny.toml`, CI job `license` |
+| Schema freshness gate, so a committed contract cannot drift from the code | CI step `schema is current` |
+
+At that point `LICENSES/` held only the Lucide icons while a release linked 561 crates and
+bundled Ghostty — Apache-2.0 section 4 was not satisfied by a distributed `.app`, MSI or `.deb`.
+Three crates declare a copyleft option and all three are dual-licensed, so the notices name the
+permissive option used; none is copyleft-only.
+
+### Remaining, in the order worth doing
+
+| Item | Need | Note |
+| --- | --- | --- |
+| Release artifacts carry `LICENSE` and `THIRD-PARTY-NOTICES.md` | [A] | The `.deb` and PKGBUILD already install `LICENSE`; `scripts/release.sh` (dmg/MSI) does not, so two of the four artifacts are incomplete |
+| CLI reference for the 20+ subcommands | [B] | `docs/cli.md` generated from `--help` with one real example per command; the protocol is the product and its CLI is undocumented |
+| `config.md` coverage test | [B] | Serialize the config struct, compare against the table, fail on drift; 78 keys are documented by hand today |
+| Release process document | [A] | `scripts/release.sh`, notarization, the manual `CHANGELOG.md` section, the version bump order |
+| Re-audit `09-known-gaps.md` and `11-competitive-gaps.md` | [B] | Both say "audited 2026-11-26 at 0.21.3"; the tree is 0.30.0, and the matrix predates the Warp comparison |
+| Protocol changelog | [A] | `03-protocol.md` is still "v1 draft" while the schema moved; a client cannot tell what breaks where |
+| README opens with a product image and a one-line pitch | [C] | Needs the app running and a clean capture; the changelog paragraph belongs in `CHANGELOG.md` |
+| Man page and shell completions | [B] | `clap` emits all three; `packaging/debian` installs them |
+| ADR index | [A] | `02-architecture.md` refers to ADRs that are scattered across the docs |
+| Licenses panel in the app | [C] | The About box or settings, fed from the notices file |
+| SPDX header policy | [A] | Zero files carry one: either add them in one pass or state that the root `LICENSE` covers the tree |
+| Trademark note | [A] | "Ghostty" is someone else's mark and appears in the README as if it were ours |
+
 ## Explicitly deferred
 
 Webview panes; iOS; cloud VMs; teams; plugin system; TUI; telemetry; browser automation;
@@ -420,6 +460,7 @@ not an oversight.
 | GPU backend (`wgpu` + `glyphon`) behind a flag, `softbuffer` fallback | After 1.0 |
 | Published numbers: startup, ms/frame at 10k lines, RSS per pane, `berth wait` latency | After 1.0 (`scripts/bench.sh` from 0.18) |
 | Swift/AppKit shell in maintenance: fixes only, no new features | Decision 2026-12-12, [14-swift-shell-parked.md](14-swift-shell-parked.md) |
+| Documentation and licensing remainder: artifact notices, CLI reference, config coverage, release doc, re-audit, protocol changelog, man page, ADR index, SPDX policy, trademarks | [Documentation and licensing (running list)](#documentation-and-licensing-running-list) above |
 | Browser pane, SSH, remote tmux, webview, iOS, cloud, teams, plugins, TUI | Deferred by design |
 | Command blocks, agent hibernation, task manager, Far/DOSBox | Deferred by design |
 
