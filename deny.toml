@@ -1,0 +1,75 @@
+# cargo-deny configuration.
+#
+# Purpose: the release ships binaries, so every crate that is linked has to be
+# redistributable under terms the project can satisfy. MIT and Apache-2.0 are the
+# bulk; the rest of the allow list is the permissive tail that already exists in
+# the lock file (Zlib, ISC, BSD, BSL-1.0, NCSA, MPL for uniffi).
+#
+# Run: cargo deny --manifest-path core/Cargo.toml check
+# Update the allow list only with a reason in the commit message.
+
+[graph]
+targets = [
+  { triple = "x86_64-unknown-linux-gnu" },
+  { triple = "aarch64-apple-darwin" },
+  { triple = "x86_64-pc-windows-msvc" },
+]
+
+[advisories]
+# The advisory database is fetched at run time; in CI this is a warning, because a
+# network blip must not fail a release. A real advisory still fails `bans`/`licenses`.
+version = 2
+yanked = "warn"
+ignore = []
+
+[licenses]
+version = 2
+# A crate whose license cannot be determined fails the check: "unknown" is the
+# state that turns into a legal question after a release, not before one.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "CC0-1.0",
+  "Unlicense",
+  "WTFPL",
+  "BSL-1.0",
+  "NCSA",
+  "MPL-2.0",          # uniffi: file-level copyleft, used unmodified
+  "Unicode-3.0",      # unicode-ident and friends
+  "Unicode-DFS-2016",
+  "CDLA-Permissive-2.0",
+  "OpenSSL",
+]
+# Copyleft that must never appear: these would poison the MIT distribution.
+deny = [
+  "GPL-1.0-only",
+  "GPL-2.0-only",
+  "GPL-3.0-only",
+  "AGPL-3.0-only",
+  "SSPL-1.0",
+  "BUSL-1.1",
+]
+confidence-threshold = 0.9
+exceptions = []
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# The portable VT engine is a workspace git dependency pinned by commit; it is the
+# only source outside crates.io that may be linked.
+allow-git = [
+  "https://github.com/wezterm/wezterm",
+  "https://github.com/wez/finl_unicode",
+]

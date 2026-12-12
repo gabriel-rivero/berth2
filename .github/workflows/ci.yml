@@ -76,6 +76,27 @@ jobs:
           ./scripts/bindings.sh
           git diff --exit-code -- app/Sources/BerthCore app/Sources/berth_ffiFFI
 
+      # The published contract is a committed file, so a protocol change that
+      # forgets to regenerate it would ship a schema that describes nothing.
+      - name: schema is current
+        if: runner.os == 'Linux'
+        run: |
+          make schema
+          git diff --exit-code -- docs/schema
+
+  # Every crate that links into a release has to be redistributable under the
+  # terms in deny.toml. This is a legal gate, not a style gate: it fails on a
+  # GPL/AGPL-only dependency and on a crate with no declared license.
+  license:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: core/Cargo.toml
+          command: check
+          arguments: --config deny.toml
+
   # The portable window, packaged per platform and attached to tagged releases.
   portable:
     name: portable (${{ matrix.target }})
