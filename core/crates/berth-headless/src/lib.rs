@@ -1543,6 +1543,81 @@ pub fn save_session(state: &Arc<Mutex<AppState>>) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+// ---- saved layouts ------------------------------------------------------
+
+/// Where `layout.save` writes. A hand-editable file beside the session, so a
+/// layout survives the process and can be shared, not just the session.
+pub fn layouts_path() -> PathBuf {
+    berth_core::paths::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("layouts.json")
+}
+
+/// The layouts file's shape. A version is recorded so a later change can
+/// migrate instead of guessing at the meaning of the fields.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct LayoutsFile {
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub layouts: std::collections::BTreeMap<String, berth_core::launch::SavedLayout>,
+}
+
+pub const LAYOUTS_VERSION: u32 = 1;
+
+/// Load the saved layouts, with the problem when the file could not be read.
+///
+/// A missing file is simply empty. A corrupt file is *not* rewritten: the
+/// caller keeps the error, so the user's file stays on disk to repair and the
+/// next save is the last good state, not a truncated one.
+pub fn load_layouts() -> (
+    std::collections::BTreeMap<String, berth_core::launch::SavedLayout>,
+    Option<String>,
+) {
+    load_layouts_in(&layouts_path())
+}
+
+pub fn load_layouts_in(
+    path: &Path,
+) -> (
+    std::collections::BTreeMap<String, berth_core::launch::SavedLayout>,
+    Option<String>,
+) {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Default::default(),
+        Err(error) => {
+            return (
+                Default::default(),
+                Some(format!("{}: {error}", path.display())),
+            );
+        }
+    };
+    match serde_json::from_str::<LayoutsFile>(&text) {
+        Ok(file) => (file.layouts, None),
+        Err(error) => (
+            Default::default(),
+            Some(format!("{} is not a layouts file: {error}", path.display())),
+        ),
+    }
+}
+
+/// Write the layouts atomically, 0600 on Unix. The directory is created, so a
+/// first save after a fresh install works.
+pub fn save_layouts(
+    layouts: &std::collections::BTreeMap<String, berth_core::launch::SavedLayout>,
+) -> io::Result<PathBuf> {
+    let path = layouts_path();
+    let file = LayoutsFile {
+        version: LAYOUTS_VERSION,
+        layouts: layouts.clone(),
+    };
+    let bytes = serde_json::to_vec_pretty(&file)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    write_atomic(&path, &bytes)?;
+    Ok(path)
+}
+
 /// Journals kept before the oldest is dropped.
 const JOURNAL_LINES: usize = 5;
 
@@ -2500,6 +2575,73 @@ mod meta_tests {
     #[test]
     fn given_a_percent_encoded_url_when_decoded_then_utf8_survives() {
         assert_eq!(percent_decode("/caf%C3%A9"), "/café");
+    }
+}
+
+#[cfg(test)]
+mod layouts_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "berth-layouts-{tag}-{}-{}",
+            std::process::id(),
+            berth_core::time::now_ms()
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn layout(name: &str) -> berth_core::launch::SavedLayout {
+        let mut cwd = std::collections::BTreeMap::new();
+        cwd.insert("pane_1".to_string(), "/tmp".to_string());
+        berth_core::launch::SavedLayout {
+            name: name.to_string(),
+            root: berth_core::model::PaneNode::leaf("pane_1"),
+            cwd,
+            argv: Default::default(),
+            env: Default::default(),
+            saved_ms: 7,
+        }
+    }
+
+    #[test]
+    fn given_a_saved_layout_when_written_then_the_next_load_returns_it() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("layouts.json");
+        let mut layouts = std::collections::BTreeMap::new();
+        layouts.insert("two-up".to_string(), layout("two-up"));
+        let serialised = LayoutsFile {
+            version: LAYOUTS_VERSION,
+            layouts: layouts.clone(),
+        };
+        fs::write(&path, serde_json::to_string_pretty(&serialised).unwrap()).unwrap();
+        let (loaded, problem) = load_layouts_in(&path);
+        assert!(problem.is_none(), "{problem:?}");
+        assert_eq!(loaded, layouts);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn given_a_missing_file_then_the_load_is_empty_and_not_an_error() {
+        let dir = temp_dir("missing");
+        let (loaded, problem) = load_layouts_in(&dir.join("layouts.json"));
+        assert!(loaded.is_empty());
+        assert!(problem.is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn given_a_corrupt_file_then_it_is_reported_and_left_on_disk() {
+        let dir = temp_dir("corrupt");
+        let path = dir.join("layouts.json");
+        fs::write(&path, "{not json").unwrap();
+        let (loaded, problem) = load_layouts_in(&path);
+        assert!(loaded.is_empty());
+        assert!(problem.is_some(), "a corrupt file must be reported");
+        // Last good on error: the user's file is still there to repair.
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{not json");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

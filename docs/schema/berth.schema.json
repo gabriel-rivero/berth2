@@ -299,6 +299,7 @@
     "agent.report",
     "agent.mute",
     "agent.usage",
+    "agent.usage_summary",
     "agent.resume",
     "notification.create",
     "notification.list",

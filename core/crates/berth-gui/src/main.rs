@@ -434,6 +434,14 @@ fn main() {
         drafts: Arc::default(),
     });
     lock(&state).launches = config.launches.clone();
+    // Saved layouts live in a file, not the session, so they survive a quit and
+    // can be edited by hand. A corrupt file is reported once and left alone.
+    let (layouts, layouts_problem) = berth_headless::load_layouts();
+    if let Some(problem) = layouts_problem {
+        log::line(&format!("layouts: {problem}"));
+        eprintln!("berth-gui: layouts: {problem}");
+    }
+    lock(&state).layouts = layouts;
     if !args.no_restore {
         match restore_session_with(
             &state,
@@ -579,6 +587,8 @@ fn main() {
         a11y: None,
         a11y_active: false,
         a11y_text: String::new(),
+        a11y_signature: String::new(),
+        attention_filter: AttentionFilter::default(),
         proxy: proxy.clone(),
         wake: Arc::clone(&wake),
         blink_shown: true,
@@ -795,6 +805,43 @@ struct SearchMarks {
     /// Hits per surface, so each pane tints only its own rows.
     by_surface: HashMap<String, Vec<search::Span>>,
     current: Option<SearchHighlight>,
+}
+
+/// Which notifications the attention panel lists. Cycle with `f`; `all` is
+/// the default so a new user never misses one because a filter stuck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum AttentionFilter {
+    #[default]
+    All,
+    NeedsInput,
+    Errors,
+}
+
+impl AttentionFilter {
+    fn next(self) -> Self {
+        match self {
+            Self::All => Self::NeedsInput,
+            Self::NeedsInput => Self::Errors,
+            Self::Errors => Self::All,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::NeedsInput => "needs you",
+            Self::Errors => "errors",
+        }
+    }
+
+    fn matches(self, level: berth_core::model::NotifLevel) -> bool {
+        use berth_core::model::NotifLevel;
+        match self {
+            Self::All => true,
+            Self::NeedsInput => level == NotifLevel::NeedsInput,
+            Self::Errors => level == NotifLevel::Error,
+        }
+    }
 }
 
 /// A modal panel over the window. Both variants are lists driven by the core.
@@ -1181,6 +1228,10 @@ struct Gui {
     a11y: Option<accesskit_winit::Adapter>,
     a11y_active: bool,
     a11y_text: String,
+    /// Sidebar and tab names the last published tree carried.
+    a11y_signature: String,
+    /// The attention panel's level filter; survives switching windows.
+    attention_filter: AttentionFilter,
     proxy: EventLoopProxy<UserEvent>,
     wake: Arc<Wake>,
     /// Blink phase of the last frame, so a phase flip is what schedules a
@@ -1320,6 +1371,7 @@ struct WinStash {
     a11y: Option<accesskit_winit::Adapter>,
     a11y_active: bool,
     a11y_text: String,
+    a11y_signature: String,
     tab_scroll: HashMap<String, usize>,
     sidebar_filter: String,
     sidebar_filter_active: bool,
@@ -2477,6 +2529,7 @@ impl Gui {
         self.window_focused = false;
         self.a11y_active = false;
         self.a11y_text.clear();
+        self.a11y_signature.clear();
         self.tab_scroll.clear();
         self.context = Some(context);
         self.surface = Some(surface);
@@ -2514,6 +2567,7 @@ impl Gui {
             a11y: self.a11y.take(),
             a11y_active: self.a11y_active,
             a11y_text: std::mem::take(&mut self.a11y_text),
+            a11y_signature: std::mem::take(&mut self.a11y_signature),
             tab_scroll: std::mem::take(&mut self.tab_scroll),
             sidebar_filter: std::mem::take(&mut self.sidebar_filter),
             sidebar_filter_active: self.sidebar_filter_active,
@@ -2546,6 +2600,7 @@ impl Gui {
         self.a11y = stash.a11y;
         self.a11y_active = stash.a11y_active;
         self.a11y_text = stash.a11y_text;
+        self.a11y_signature = stash.a11y_signature;
         self.tab_scroll = stash.tab_scroll;
         self.sidebar_filter = stash.sidebar_filter;
         self.sidebar_filter_active = stash.sidebar_filter_active;
@@ -2999,7 +3054,11 @@ impl Gui {
                 .and_then(|id| {
                     let counts =
                         berth_core::model::working_counts(state.agents.values(), Some(&id));
-                    counts.label()
+                    let usage = state.workspace_usage(Some(&id));
+                    match (counts.label(), crate::ui::usage_label(&usage)) {
+                        (Some(label), Some(cost)) => Some(format!("{label} · {cost}")),
+                        (label, cost) => label.or(cost),
+                    }
                 });
             (broadcast, index, workspace, agents)
         };
@@ -5886,6 +5945,9 @@ impl Gui {
                 }
             }
             Command::Palette => {
+                // One read per open, not per repaint: a hand edit to
+                // layouts.json shows up the next time the palette is opened.
+                self.reload_layouts();
                 self.overlay = Some(Overlay::Palette {
                     query: String::new(),
                     selected: 0,
@@ -6388,7 +6450,8 @@ impl Gui {
         state.workspace(&id).map(|workspace| workspace.name.clone())
     }
 
-    /// Layout names the core knows about.
+    /// Layout names the core knows about. The palette reloads the file when it
+    /// opens, so the list is not a per-frame disk read.
     fn saved_layouts(&self) -> Vec<String> {
         lock(&self.state).layouts.keys().cloned().collect()
     }
@@ -6427,6 +6490,7 @@ impl Gui {
             .iter()
             .rev()
             .filter(|notification| !notification.acked)
+            .filter(|notification| self.attention_filter.matches(notification.level))
             .map(|notification| {
                 let workspace = notification
                     .workspace_id
@@ -6639,6 +6703,15 @@ impl Gui {
                     if text.eq_ignore_ascii_case("a") && self.modifiers.control_key() =>
                 {
                     self.ack_all_notifications();
+                }
+                Key::Character(text)
+                    if text.eq_ignore_ascii_case("f")
+                        && !self.modifiers.control_key()
+                        && !self.modifiers.super_key()
+                        && !self.modifiers.alt_key() =>
+                {
+                    self.attention_filter = self.attention_filter.next();
+                    next_selected = Some(0);
                 }
                 Key::Named(NamedKey::ArrowDown) => {
                     next_selected = Some(panel::move_selection(
@@ -7078,6 +7151,15 @@ impl Gui {
         {
             win32::menu::install(window, &self.proxy, &self.config.shortcuts, &self.sessions);
         }
+        if change == settings::Change::View {
+            // The core decides whether to banner, and it reads its muted set
+            // from here; re-apply after any view change so the Agent banners
+            // row takes effect without a relaunch.
+            let params = serde_json::json!({"providers": self.config.mute_providers});
+            if let Err(error) = self.dispatch("agent.mute", params) {
+                log::line(&format!("agent.mute: {error}"));
+            }
+        }
         if let Err(error) = settings::save(&self.config) {
             log::line(&format!("settings save failed: {error}"));
             eprintln!("berth-gui: settings: {error}");
@@ -7428,12 +7510,36 @@ impl Gui {
             params["workspace_id"] = serde_json::json!(workspace_id);
         }
         match self.dispatch("layout.save", params) {
-            Ok(_) => self.request_redraw(),
+            Ok(_) => {
+                // Persist immediately: a layout that only lives in memory is
+                // gone at the next quit, which is what this file exists to fix.
+                let layouts = lock(&self.state).layouts.clone();
+                if let Err(error) = berth_headless::save_layouts(&layouts) {
+                    eprintln!("berth-gui: layouts: {error}");
+                }
+                self.request_redraw();
+            }
             Err(error) => eprintln!("berth-gui: layout.save: {error}"),
         }
     }
 
+    /// Re-read the layouts file before using it, so a hand edit applies without
+    /// a relaunch. A missing file leaves the in-memory set alone: a save that
+    /// failed must not be mistaken for a user who deleted everything.
+    fn reload_layouts(&self) {
+        if !berth_headless::layouts_path().exists() {
+            return;
+        }
+        let (layouts, problem) = berth_headless::load_layouts();
+        if let Some(problem) = problem {
+            eprintln!("berth-gui: layouts: {problem}");
+            return;
+        }
+        lock(&self.state).layouts = layouts;
+    }
+
     fn open_layout(&mut self, name: &str) {
+        self.reload_layouts();
         match self.dispatch("layout.open", serde_json::json!({"name": name})) {
             Ok(_) => self.request_redraw(),
             Err(error) => eprintln!("berth-gui: layout.open: {error}"),
@@ -7883,7 +7989,7 @@ impl Gui {
                 hint: "↑↓ move · enter run · esc close".to_string(),
             }),
             Overlay::Attention { selected } => Some(PanelContent {
-                title: "Attention".to_string(),
+                title: format!("Attention · {}", self.attention_filter.label()),
                 query: None,
                 rows: self
                     .attention_entries()
@@ -7891,7 +7997,7 @@ impl Gui {
                     .map(|(_, _, _, row)| row)
                     .collect(),
                 selected: *selected,
-                hint: "↑↓ move · enter jump and acknowledge · ctrl+a acknowledge all · esc close"
+                hint: "↑↓ move · enter jump and acknowledge · ctrl+a acknowledge all · f filter · esc close"
                     .to_string(),
             }),
             Overlay::Inbox { selected } => Some(PanelContent {
@@ -8309,18 +8415,66 @@ impl Gui {
         let Ok(read) = self.host.read_text(&surface_id, ReadScope::Screen, 1 << 20) else {
             return;
         };
-        if read.text == self.a11y_text {
+        let scope = self.current_core_window();
+        // Sidebar and tabs are part of the same tree, so a rename, a state
+        // change or a tab switch has to republish even when the grid did not.
+        let (title, sidebar, tabs, signature) = {
+            let state = lock(&self.state);
+            let active_ws = ui::active_workspace_in(&state, scope.as_deref());
+            let title = active_ws
+                .as_deref()
+                .and_then(|id| state.workspace(id))
+                .map(|workspace| format!("Berth — {}", workspace.name))
+                .unwrap_or_else(|| "Berth".to_string());
+            let sidebar: Vec<a11y::SidebarRow> = state
+                .workspaces
+                .iter()
+                .filter(|workspace| ui::in_window(workspace, scope.as_deref()))
+                .map(|workspace| a11y::SidebarRow {
+                    name: workspace.name.clone(),
+                    selected: active_ws.as_deref() == Some(workspace.id.as_str()),
+                    state_label: ui::workspace_agent(&state, &workspace.id).map(|agent| {
+                        crate::theme::Theme::agent_state_label(agent.state.as_str()).to_string()
+                    }),
+                })
+                .collect();
+            let mut tabs = Vec::new();
+            if let Some(workspace) = active_ws.as_deref().and_then(|id| state.workspace(id)) {
+                for pane_id in workspace.root.leaves() {
+                    let Some(pane) = state.panes.get(pane_id) else {
+                        continue;
+                    };
+                    if !pane.surfaces.iter().any(|id| id == &surface_id) {
+                        continue;
+                    }
+                    for (index, id) in pane.surfaces.iter().enumerate() {
+                        if let Some(surface) = state.surface(id) {
+                            tabs.push(a11y::TabRow {
+                                title: ui::tab_title(surface, index),
+                                active: id == &surface_id,
+                            });
+                        }
+                    }
+                }
+            }
+            let mut signature = title.clone();
+            for row in &sidebar {
+                signature.push_str(&row.name);
+                signature.push_str(row.state_label.as_deref().unwrap_or(""));
+                signature.push(if row.selected { '1' } else { '0' });
+            }
+            for tab in &tabs {
+                signature.push_str(&tab.title);
+                signature.push(if tab.active { '1' } else { '0' });
+            }
+            (title, sidebar, tabs, signature)
+        };
+        if read.text == self.a11y_text && signature == self.a11y_signature {
             return;
         }
         self.a11y_text = read.text.clone();
-        let title = {
-            let state = lock(&self.state);
-            ui::active_workspace(&state)
-                .and_then(|id| state.workspace(&id).map(|workspace| workspace.name.clone()))
-                .map(|name| format!("Berth — {name}"))
-                .unwrap_or_else(|| "Berth".to_string())
-        };
-        let update = a11y::tree(&title, &read.text);
+        self.a11y_signature = signature;
+        let update = a11y::tree(&title, &read.text, &sidebar, &tabs);
         if let Some(adapter) = self.a11y.as_mut() {
             adapter.update_if_active(|| update);
         }

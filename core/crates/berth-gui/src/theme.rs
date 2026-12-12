@@ -157,6 +157,9 @@ impl Theme {
             "codex" => "⌬",
             "opencode" => "◇",
             "command-code" => "⌘",
+            "gemini" => "✧",
+            "cursor" => "▷",
+            "amp" => "⚡",
             _ => "•",
         }
     }

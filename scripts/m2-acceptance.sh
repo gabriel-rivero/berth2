@@ -38,7 +38,42 @@ fail() {
 }
 
 command -v "$CLI" >/dev/null || fail "berth CLI not found (set BERTH_CLI)"
-"$CLI" ping >/dev/null || fail "cannot reach Berth; start the app first"
+
+# CI has no window and no running app. When no app answers, start the headless
+# shell on a private socket and drive that: the protocol is the same one the
+# GUI serves, so the acceptance runs end to end without a display. Set
+# BERTH_ACCEPTANCE_NO_HEADLESS=1 to require an app the caller started.
+headless=""
+if ! "$CLI" ping >/dev/null 2>&1; then
+    if [[ -n "${BERTH_ACCEPTANCE_NO_HEADLESS:-}" ]]; then
+        fail "cannot reach Berth; start the app first"
+    fi
+    if [[ -n "${BERTH_HEADLESS_BIN:-}" ]]; then
+        headless=$BERTH_HEADLESS_BIN
+    elif [[ -x "$root/core/target/release/berth-headless" ]]; then
+        headless="$root/core/target/release/berth-headless"
+    fi
+    [[ -n "$headless" ]] || fail "cannot reach Berth and no berth-headless build (make headless)"
+    export BERTH_SOCKET_PATH="$work/headless.sock"
+    # `trusted` is same-user only and needs no token; `off` denies every
+    # method, including the ping this script waits on.
+    "$headless" --socket "$BERTH_SOCKET_PATH" --mode trusted --no-restore \
+        >"$work/headless.log" 2>&1 &
+    pids+=("$!")
+    ready=""
+    for _ in $(seq 1 50); do
+        if "$CLI" ping >/dev/null 2>&1; then
+            ready=1
+            break
+        fi
+        sleep 0.1
+    done
+    [[ -n "$ready" ]] || {
+        cat "$work/headless.log" >&2 || true
+        fail "the headless shell did not answer"
+    }
+    echo "acceptance: driving berth-headless on $BERTH_SOCKET_PATH"
+fi
 
 # Two independent clients, both replaying from sequence zero.
 "$CLI" events --since 0 >"$work/events-a.ndjson" &

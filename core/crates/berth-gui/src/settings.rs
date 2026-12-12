@@ -34,6 +34,8 @@ pub enum Field {
     RestoreLaunchFlags,
     ClaudeBypass,
     CopyOnSelect,
+    /// Mute the OS banners for every provider, leaving in-app attention alone.
+    MuteNotifications,
     ReinstallHooks,
     ReinstallSkills,
     SocketMode,
@@ -185,6 +187,16 @@ pub fn rows(
             field: Field::CopyOnSelect,
             label: "Copy on select".into(),
             value: if config.copy_on_select { "on" } else { "off" }.to_string(),
+        },
+        Row {
+            field: Field::MuteNotifications,
+            label: "Agent banners".into(),
+            value: if config.mute_providers.is_empty() {
+                "on"
+            } else {
+                "muted"
+            }
+            .to_string(),
         },
         Row {
             field: Field::ReinstallHooks,
@@ -557,6 +569,7 @@ pub fn adjust(config: &mut Config, field: Field, delta: i32) -> Change {
         | Field::RestoreLaunchFlags
         | Field::ClaudeBypass
         | Field::CopyOnSelect
+        | Field::MuteNotifications
         | Field::ReinstallHooks
         | Field::ReinstallSkills
         | Field::WallpaperChoose
@@ -585,6 +598,20 @@ pub fn toggle(config: &mut Config, field: Field) -> Change {
         }
         Field::CopyOnSelect => {
             config.copy_on_select = !config.copy_on_select;
+            Change::View
+        }
+        Field::MuteNotifications => {
+            // A provider with no hook cannot be named individually, so the row
+            // mutes the whole table or nothing; `muteProviders` still allows a
+            // hand-written per-provider list in config.json.
+            config.mute_providers = if config.mute_providers.is_empty() {
+                berth_core::providers::PROVIDERS
+                    .iter()
+                    .map(|provider| provider.id.to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Change::View
         }
         _ => Change::None,
@@ -754,10 +781,24 @@ mod tests {
     }
 
     #[test]
+    fn given_the_agent_banner_row_when_toggled_then_it_mutes_and_restores_every_provider() {
+        let mut config = Config::default();
+        assert!(config.mute_providers.is_empty());
+        toggle(&mut config, Field::MuteNotifications);
+        assert_eq!(
+            config.mute_providers.len(),
+            berth_core::providers::PROVIDERS.len(),
+            "muting must name every provider"
+        );
+        toggle(&mut config, Field::MuteNotifications);
+        assert!(config.mute_providers.is_empty(), "a second toggle restores");
+    }
+
+    #[test]
     fn given_the_settings_rows_when_built_then_every_action_has_a_row() {
         let config = Config::default();
         let rows = rows(&config, None, None, None);
-        assert_eq!(rows.len(), 20 + Action::ALL.len());
+        assert_eq!(rows.len(), 21 + Action::ALL.len());
         assert_eq!(rows[0].label, "Font");
         assert_eq!(rows[1].label, "Window font");
         assert_eq!(rows[2].label, "Font size");

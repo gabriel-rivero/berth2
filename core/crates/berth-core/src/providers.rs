@@ -61,6 +61,34 @@ pub const PROVIDERS: &[Provider] = &[
         resumable: true,
     },
     Provider {
+        id: "gemini",
+        display: "Gemini CLI",
+        aliases: &["gemini", "gemini-cli"],
+        // Neither resume argv nor a bypass flag is guessed: a wrong spelled
+        // command would restore the wrong conversation, so a detected Gemini
+        // session is reported and left to the shell until its flags are pinned.
+        resume: &[],
+        bypass: &[],
+        resumable: false,
+    },
+    Provider {
+        id: "cursor",
+        display: "Cursor CLI",
+        // Only the agent binary, never `cursor`, which opens the editor.
+        aliases: &["cursor-agent"],
+        resume: &[],
+        bypass: &[],
+        resumable: false,
+    },
+    Provider {
+        id: "amp",
+        display: "Amp",
+        aliases: &["amp"],
+        resume: &[],
+        bypass: &[],
+        resumable: false,
+    },
+    Provider {
         id: "custom",
         display: "Custom",
         aliases: &[],
@@ -245,6 +273,35 @@ mod tests {
             assert_eq!(detected, None, "cmd.exe must not look like an agent");
         } else {
             assert_eq!(detected, Some("command-code"));
+        }
+    }
+
+    #[test]
+    fn detects_gemini_cursor_agent_and_amp() {
+        assert_eq!(detect(Some("gemini"), &[]).unwrap().id, "gemini");
+        assert_eq!(
+            detect(Some("node"), &argv(&["node", "/usr/local/bin/gemini"]))
+                .unwrap()
+                .id,
+            "gemini"
+        );
+        assert_eq!(detect(Some("cursor-agent"), &[]).unwrap().id, "cursor");
+        assert_eq!(detect(Some("amp"), &[]).unwrap().id, "amp");
+    }
+
+    #[test]
+    fn the_cursor_editor_is_not_an_agent() {
+        // `cursor` opens the editor; only the CLI binary reports a session.
+        assert!(detect(Some("cursor"), &argv(&["cursor", "."])).is_none());
+    }
+
+    #[test]
+    fn a_detected_provider_without_a_pinned_resume_is_not_resumable() {
+        for id in ["gemini", "cursor", "amp"] {
+            let provider = by_id(id).unwrap();
+            assert!(!provider.resumable, "{id} must not claim a resume template");
+            assert!(provider.bypass.is_empty(), "{id} must not invent a bypass");
+            assert!(resume_argv(provider, Some("ref"), &[]).is_empty());
         }
     }
 

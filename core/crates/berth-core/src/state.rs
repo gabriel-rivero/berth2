@@ -356,6 +356,8 @@ impl AppState {
         let mut cwd: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
         let mut argv: std::collections::BTreeMap<String, Vec<String>> =
             std::collections::BTreeMap::new();
+        let mut env: std::collections::BTreeMap<String, Vec<(String, String)>> =
+            std::collections::BTreeMap::new();
         for pane_id in workspace.root.leaves() {
             let Some(pane) = self.panes.get(pane_id) else {
                 continue;
@@ -367,12 +369,16 @@ impl AppState {
             if !surface.argv.is_empty() {
                 argv.insert(pane_id.to_string(), surface.argv.clone());
             }
+            if !surface.env.is_empty() {
+                env.insert(pane_id.to_string(), surface.env.clone());
+            }
         }
         Ok(crate::launch::SavedLayout {
             name: name.to_string(),
             root: workspace.root.clone(),
             cwd,
             argv,
+            env,
             saved_ms: time::now_ms(),
         })
     }
@@ -420,7 +426,8 @@ impl AppState {
             let saved = &saved_leaves[index];
             let cwd = layout.cwd.get(saved).map(String::as_str);
             let argv = layout.argv.get(saved).cloned().unwrap_or_default();
-            let result = self.spawn_into(&ws, leaf, cwd, argv, Vec::new(), ops, false);
+            let env = layout.env.get(saved).cloned().unwrap_or_default();
+            let result = self.spawn_into(&ws, leaf, cwd, argv, env, ops, false);
             match result {
                 Ok(surface) => {
                     spawned.push((leaf.clone(), surface.id.clone()));
@@ -1582,6 +1589,29 @@ impl AppState {
     /// Record the provider session id discovered by an agent hook. A passively
     /// detected agent has no launch payload, so its first session id builds one
     /// from the surface; a wrapper's argv and environment stay as saved.
+    /// Sum the usage the agents in scope have reported. `None` means every
+    /// workspace; an unknown id yields zero rather than an error, because the
+    /// meter is a readout, not a request a caller has to guard.
+    pub fn workspace_usage(&self, workspace_id: Option<&str>) -> crate::model::WorkspaceUsage {
+        let mut usage = crate::model::WorkspaceUsage {
+            workspace_id: workspace_id.map(str::to_string),
+            ..Default::default()
+        };
+        for agent in self.agents.values() {
+            if workspace_id.is_some_and(|id| agent.workspace_id != id) {
+                continue;
+            }
+            usage.agents += 1;
+            usage.tokens_in = usage.tokens_in.saturating_add(agent.tokens_in);
+            usage.tokens_out = usage.tokens_out.saturating_add(agent.tokens_out);
+            usage.cost_usd += agent.cost_usd;
+            if agent.tokens_in > 0 || agent.tokens_out > 0 || agent.cost_usd > 0.0 {
+                usage.reporting += 1;
+            }
+        }
+        usage
+    }
+
     /// Record provider-reported usage. Zero fields are left unchanged so a hook
     /// can report tokens without inventing a cost.
     pub fn set_agent_usage(
@@ -1928,7 +1958,11 @@ fn rebuild_tree(node: &PaneNode, leaves: &[String]) -> PaneNode {
             },
         }
     }
-    walk(node, leaves, &mut 0)
+    let mut tree = walk(node, leaves, &mut 0);
+    // A hand-written or old layout can carry weights that do not sum to one,
+    // which would make the first resize jump. Normalise the shape we open.
+    tree.normalize();
+    tree
 }
 
 #[cfg(test)]

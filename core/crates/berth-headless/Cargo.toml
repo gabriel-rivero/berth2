@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 berth-core = { path = "../berth-core" }
 berth-server = { path = "../berth-server" }
+serde = { workspace = true }
 serde_json = { workspace = true }
 portable-pty = { workspace = true }
 vt100 = { workspace = true }

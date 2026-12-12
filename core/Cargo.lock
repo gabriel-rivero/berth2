@@ -689,6 +689,7 @@ dependencies = [
  "libc",
  "png 0.17.16",
  "portable-pty",
+ "serde",
  "serde_json",
  "unicode-width",
  "vt100",
