@@ -265,7 +265,9 @@ def build(offline: bool) -> tuple[str, dict]:
         "Apache-2.0 section 4 requires the license text and the notices to travel with the\n"
         "binary, and the dual-licensed crates are used under the permissive option only.\n"
     )
-    lines.append(f"- Packages in `core/Cargo.lock`: **{len(rows) + 0}** (own crates excluded)\n"
+    registry_rows = len(rows) - len(git)
+    lines.append(f"- Packages in `core/Cargo.lock`: **{len(rows)}**, own crates excluded — "
+                 f"{registry_rows} registry crates plus {len(git)} git dependencies.\n"
                  f"- License families in use: **{len(used)}**\n"
                  f"- Full texts: [`LICENSES/`](LICENSES/)\n"
                  f"- Regenerate with `make notices` (`scripts/notices.py`)\n")

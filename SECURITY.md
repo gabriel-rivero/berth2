@@ -39,8 +39,9 @@ Credit is given in the advisory and the changelog unless you ask otherwise.
 
 1. **The local control socket.** `berth-server` accepts an authenticated connection over a Unix
    domain socket (or a named pipe on Windows) and can create panes, type into them and close
-   them. Authentication is a token file readable only by the owner plus a peer-uid check on the
-   socket; on Windows the pipe name is per user and the peer SID is checked. A bug here is
+   them. Authentication is a token file readable only by the owner (`0600`) plus a same-uid socket
+   (`0600`); on Windows the pipe name is per user. A peer-SID check is roadmap work for 1.0
+   (`docs/04-roadmap.md`), so on Windows the token is the gate today. A bug here is
    "another local user can type into my shell", which is the most serious class in this
    project. Report anything that lets a *different* uid reach a method, or that writes the
    token somewhere world-readable.

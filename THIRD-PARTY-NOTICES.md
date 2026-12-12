@@ -5,7 +5,7 @@ release and the license it is used under, so a binary can be redistributed lawfu
 Apache-2.0 section 4 requires the license text and the notices to travel with the
 binary, and the dual-licensed crates are used under the permissive option only.
 
-- Packages in `core/Cargo.lock`: **561** (own crates excluded)
+- Packages in `core/Cargo.lock`: **561**, own crates excluded — 546 registry crates plus 15 git dependencies.
 - License families in use: **17**
 - Full texts: [`LICENSES/`](LICENSES/)
 - Regenerate with `make notices` (`scripts/notices.py`)
