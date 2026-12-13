@@ -30,6 +30,7 @@ describes, so read the date at the top before trusting a version number.
 | [04-roadmap.md](04-roadmap.md) | Milestones with acceptance criteria, kill criteria, what is deferred and why |
 | [09-known-gaps.md](09-known-gaps.md) | The honest inventory of what is *not* in the tree |
 | [14-swift-shell-parked.md](14-swift-shell-parked.md) | Why the AppKit shell is in maintenance, and the gate before it is deleted |
+| [15-install.md](15-install.md) | Installing on Debian, Fedora/RHEL and Arch: packages, dependencies, uninstall |
 | [06-0.9.md](06-0.9.md) | The 0.9 scope and its Instruments trace, kept as a record |
 
 ## Teardowns

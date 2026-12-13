@@ -1,0 +1,62 @@
+Name:           berth
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Terminal workspace for running coding agents side by side
+
+License:        MIT
+URL:            https://github.com/gabriel-rivero/berth2
+Source0:        berth-gui-%{version}-linux-%{_arch}.tar.gz
+
+# The binaries link only glibc, libgcc and libm; the window loads the rest at
+# run time, so the graphical stack is a weak dependency: a headless box can
+# still use the CLI, and a desktop already has these.
+Requires:       glibc
+Requires:       libgcc
+Recommends:     dbus-libs
+Recommends:     libX11
+Recommends:     libX11-xcb
+Recommends:     libXi
+Recommends:     libXcursor
+Recommends:     libxkbcommon
+Recommends:     libxkbcommon-x11
+Recommends:     libwayland-client
+Recommends:     fontconfig
+Recommends:     dejavu-sans-mono-fonts
+
+%define debug_package %{nil}
+%define __os_install_post %{nil}
+
+%description
+Berth is a terminal workspace for running coding agents side by side. It keeps a
+typed agent lifecycle, a workspace and tab layout and session restore, and
+exposes a local socket protocol for scripts and hooks. `berth` is the CLI and
+`berth-gui` the window; both speak the same protocol.
+
+%prep
+%setup -q -c
+
+%build
+
+%install
+install -Dm755 berth %{buildroot}%{_bindir}/berth
+install -Dm755 berth-gui %{buildroot}%{_bindir}/berth-gui
+install -Dm644 %{_sourcedir}/berth.desktop \
+  %{buildroot}%{_datadir}/applications/berth.desktop
+install -Dm644 %{_sourcedir}/berth.svg \
+  %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/berth.svg
+install -Dm644 %{_sourcedir}/LICENSE \
+  %{buildroot}%{_licensedir}/%{name}/LICENSE
+install -Dm644 %{_sourcedir}/README.md \
+  %{buildroot}%{_docdir}/%{name}/README.md
+
+%files
+%{_bindir}/berth
+%{_bindir}/berth-gui
+%{_datadir}/applications/berth.desktop
+%{_datadir}/icons/hicolor/scalable/apps/berth.svg
+%{_licensedir}/%{name}/LICENSE
+%{_docdir}/%{name}/README.md
+
+%changelog
+* Sun Dec 13 2026 Gabriel Rivero <gabriel.rivero.sa@gmail.com> - @VERSION@-1
+- Package the 0.30.0 portable window and CLI for Fedora and RHEL.

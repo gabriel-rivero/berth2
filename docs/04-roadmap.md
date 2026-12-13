@@ -383,6 +383,7 @@ script anywhere, **[B]** a `cargo` build, **[C]** macOS and the app running.
 | `cargo-deny` gate: no GPL/AGPL-only dependency, no undeclared license, two known git sources | `deny.toml`, CI job `license` |
 | Schema freshness gate, so a committed contract cannot drift from the code | CI step `schema is current` |
 | Advisories fail the gate; two `quick-xml` DoS advisories are ignored with a written reason | `deny.toml` `[advisories]`, below |
+| RPM spec, Arch `-bin` package, one `install.sh` and a per-family dependency table | `packaging/rpm/`, `packaging/arch/`, `scripts/install.sh`, [15-install.md](15-install.md) |
 
 ### Remainder, in priority order
 
@@ -469,6 +470,7 @@ not an oversight.
 | GPU backend (`wgpu` + `glyphon`) behind a flag, `softbuffer` fallback | After 1.0 |
 | Published numbers: startup, ms/frame at 10k lines, RSS per pane, `berth wait` latency | After 1.0 (`scripts/bench.sh` from 0.18) |
 | Swift/AppKit shell in maintenance: fixes only, no new features | Decision 2026-12-12, [14-swift-shell-parked.md](14-swift-shell-parked.md) |
+| Linux install surface: RPM, Arch `-bin`, one-line installer, per-family deps | [15-install.md](15-install.md), `scripts/install.sh` |
 | Documentation and licensing remainder: artifact notices, CLI reference, config coverage, release doc, re-audit, protocol changelog, man page, ADR index, SPDX policy, trademarks | [Documentation and licensing (running list)](#documentation-and-licensing-running-list) above |
 | Browser pane, SSH, remote tmux, webview, iOS, cloud, teams, plugins, TUI | Deferred by design |
 | Command blocks, agent hibernation, task manager, Far/DOSBox | Deferred by design |

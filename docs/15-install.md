@@ -1,0 +1,104 @@
+# Installing on Linux
+
+Three families, three formats, one script. Nothing here compiles except the Arch
+source package, and that one is optional.
+
+| Family | Package | Install |
+| --- | --- | --- |
+| Debian, Ubuntu, Mint, Pop!_OS | `berth_<version>_amd64.deb` | `sudo apt install ./berth_*.deb` |
+| Fedora, RHEL, Rocky, Alma, CentOS Stream | `berth-<version>-1.x86_64.rpm` | `sudo dnf install ./berth-*.rpm` |
+| Arch, CachyOS, EndeavourOS, Manjaro | `PKGBUILD-bin` (prebuilt) or `PKGBUILD` (source) | `makepkg -si` |
+
+One command that picks the right one:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/gabriel-rivero/berth2/main/scripts/install.sh | sh
+```
+
+`berth_<version>_amd64.deb` is a real Debian package: `apt` resolves it, records it, and
+`apt remove berth` takes it out. Same for the RPM and `dnf`. The Arch path installs the
+prebuilt binaries under `/usr/local` — it needs no Rust toolchain, which is why a fresh
+CachyOS machine can take it in one step.
+
+## What gets installed
+
+```
+/usr/bin/berth                  the CLI, the client of the socket protocol
+/usr/bin/berth-gui              the window
+/usr/share/applications/berth.desktop
+/usr/share/icons/hicolor/scalable/apps/berth.svg
+/usr/share/doc/berth/ or /usr/share/licenses/berth/
+```
+
+`berth` and `berth-gui` are the whole product: there is no daemon, no service unit, no
+config directory created behind your back. The window starts the socket server in-process
+and the CLI finds it through `BERTH_SOCKET_PATH`.
+
+## Runtime dependencies
+
+Both binaries link only `libc`, `libgcc_s` and `libm`. Everything graphical is `dlopen`ed at
+run time, so the packages declare it as a *recommendation*, not a hard dependency: a
+headless box can run the CLI with nothing else.
+
+| What it needs | Debian | Fedora/RHEL | Arch |
+| --- | --- | --- | --- |
+| core | `libc6`, `libgcc-s1` | `glibc`, `libgcc` | `glibc`, `gcc-libs` |
+| X11 session | `libx11-6`, `libx11-xcb1`, `libxi6`, `libxcursor1` | `libX11`, `libX11-xcb`, `libXi`, `libXcursor` | `libx11`, `libxcb`, `libxi`, `libxcursor` |
+| Wayland session | `libwayland-client0` | `libwayland-client` | `wayland` |
+| keyboard | `libxkbcommon0`, `libxkbcommon-x11-0` | `libxkbcommon`, `libxkbcommon-x11` | `libxkbcommon`, `libxkbcommon-x11` |
+| tray notifications | `libdbus-1-3` | `dbus-libs` | `dbus` |
+| a monospace font | `fonts-dejavu-core` | `dejavu-sans-mono-fonts` | `ttf-dejavu` |
+| emoji in the grid | `fonts-noto-color-emoji` | `google-noto-color-emoji-fonts` | `noto-fonts-emoji` |
+
+If `berth-gui` exits instantly on a desktop, the usual cause is a missing `libxkbcommon-x11`
+(X11) or `libwayland-client` (Wayland); the message on stderr names the library.
+
+## Checking an install
+
+```sh
+dpkg -s berth        # Debian: status and the recommended X11/Wayland packages
+rpm -qi berth        # Fedora: version, size, license
+pacman -Qi berth-bin # Arch: version, depends, optdepends
+berth help           # the CLI's command list, works with no instance running
+```
+
+`berth` is a client: every command except `help` talks to a running `berth-gui` over the
+socket, so `berth ls` on a fresh install says it cannot connect. That is the expected answer,
+not a broken package.
+
+## Uninstalling
+
+```sh
+sudo apt remove berth          # Debian family
+sudo dnf remove berth          # Fedora family
+sudo rm /usr/local/bin/{berth,berth-gui} ...   # Arch, or scripts/install.sh --uninstall
+```
+
+Nothing of yours lives in the package: sessions, layouts and logs stay in
+`~/.local/share/berth` (or `BERTH_DATA_DIR`) and survive a reinstall.
+
+## Installing without a package manager
+
+The portable tarball is the same two binaries:
+
+```sh
+tar -xzf berth-gui-<version>-linux-x86_64.tar.gz -C ~/.local/bin
+```
+
+That is what `scripts/install.sh` does on an unknown distro, and what a container wants.
+
+## Building the packages yourself
+
+```sh
+./packaging/debian/build-deb.sh 0.30.0 core/target/release dist
+./packaging/rpm/build-rpm.sh    0.30.0 core/target/release dist
+```
+
+Both take prebuilt binaries and only need `dpkg-deb` / `rpmbuild` — no Rust build, no
+network. CI runs both on every push for exactly that reason: a spec that only gets
+exercised during a release is a spec that breaks during a release.
+
+On Arch the two PKGBUILDs are `packaging/arch/PKGBUILD` (builds from the tag tarball, needs
+`cargo` and about ten minutes) and `packaging/arch/PKGBUILD-bin` (installs the release
+binaries, seconds). `packaging/arch/update-checksums.sh VERSION` rewrites the `sha256sums`
+of both after a release is published.

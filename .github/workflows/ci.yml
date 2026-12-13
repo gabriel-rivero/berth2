@@ -78,6 +78,14 @@ jobs:
 
       # The published contract is a committed file, so a protocol change that
       # forgets to regenerate it would ship a schema that describes nothing.
+      - name: installer resolves the right package
+        if: runner.os == 'Linux'
+        run: |
+          # --dry-run still resolves the release and the package name, which is
+          # where the deb/rpm naming and the architecture map break.
+          ./scripts/install.sh --dry-run --version 0.30.0 | tee /tmp/install.log
+          grep -q "berth.deb" /tmp/install.log
+
       - name: schema is current
         if: runner.os == 'Linux'
         run: |
@@ -96,6 +104,25 @@ jobs:
           manifest-path: core/Cargo.toml
           command: check
           arguments: --config deny.toml
+
+  # The Arch packages are text, so they can be validated without building them:
+  # makepkg --printsrcinfo parses the PKGBUILD and emits the .SRCINFO an AUR
+  # submission needs, which fails on a typo in depends or a missing variable.
+  pkgbuild:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: print srcinfo
+        run: |
+          # makepkg ships with pacman, and --printsrcinfo downloads nothing: this
+          # parses the PKGBUILD and emits the .SRCINFO an AUR submission needs.
+          pacman -Sy --noconfirm >/dev/null
+          useradd -m builder
+          cp packaging/arch/PKGBUILD packaging/arch/PKGBUILD-bin /home/builder/
+          chown -R builder /home/builder
+          su builder -c 'cd ~ && cp PKGBUILD PKGBUILD.src && makepkg --printsrcinfo > /dev/null && \
+            cp PKGBUILD-bin PKGBUILD && makepkg --printsrcinfo > /dev/null && echo "PKGBUILDs ok"'
 
   # The portable window, packaged per platform and attached to tagged releases.
   portable:
@@ -134,11 +161,15 @@ jobs:
             tar -czf "berth-gui-${version}-${{ matrix.target }}.tar.gz" \
               -C dist berth-gui berth
           fi
-          if [ "$RUNNER_OS" = "Linux" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # Both Linux package formats are built on every branch, not only on a
+            # tag: a broken spec or control file has to fail here, not during a
+            # release. Neither one compiles anything — they package the binaries.
             ./packaging/debian/build-deb.sh "$version" core/target/release dist
-            # The release job merges artifacts into dist/, so the .deb has to
-            # leave this job without the dist/ prefix or it lands at dist/dist.
-            cp dist/berth_*.deb .
+            ./packaging/rpm/build-rpm.sh "$version" core/target/release dist
+            # The release job merges artifacts into dist/, so the packages have to
+            # leave this job without the dist/ prefix or they land at dist/dist.
+            cp dist/berth_*.deb dist/berth-*.rpm .
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
             if [[ "$GITHUB_REF" == refs/tags/* ]]; then export VERSION="$version"; fi
@@ -177,6 +208,7 @@ jobs:
           path: |
             berth-gui-*
             berth_*.deb
+            berth-*.rpm
             berth-*.msi
           retention-days: 7
 
@@ -209,6 +241,11 @@ jobs:
             echo
             echo "The portable window is in \`berth-gui-*\` (Linux/Windows/macOS,"
             echo "unsigned, one binary, run it from a terminal)."
+            echo
+            echo "Linux packages: \`berth_*_amd64.deb\` (Debian/Ubuntu) and"
+            echo "\`berth-*.x86_64.rpm\` (Fedora/RHEL). Arch installs the prebuilt"
+            echo "binaries with \`scripts/install.sh\`, or builds from source with"
+            echo "the PKGBUILD in \`packaging/arch\`."
             echo
             echo "On Windows, \`berth-*-windows-x86_64.msi\` installs per user to"
             echo "%LOCALAPPDATA%\\Programs\\Berth with a Start Menu entry and the"

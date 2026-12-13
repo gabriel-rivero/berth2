@@ -28,7 +28,23 @@ only build with Ghostty's emulation and renderer. It went into maintenance at 0.
 only, no new features. [docs/14-swift-shell-parked.md](docs/14-swift-shell-parked.md) has the
 decision, the deletion gate and what the parked tree is still worth.
 
-Download: [latest release](https://github.com/gabriel-rivero/berth2/releases). See
+## Install
+
+```sh
+# Debian / Ubuntu
+sudo apt install ./berth_<version>_amd64.deb
+# Fedora / RHEL / Rocky / Alma
+sudo dnf install ./berth-<version>-1.x86_64.rpm
+# Arch / CachyOS / EndeavourOS, prebuilt (no compiler)
+cd packaging/arch && cp PKGBUILD-bin PKGBUILD && makepkg -si
+# anything else, or to let the script choose
+curl -fsSL https://raw.githubusercontent.com/gabriel-rivero/berth2/main/scripts/install.sh | sh
+```
+
+Every package is in [latest release](https://github.com/gabriel-rivero/berth2/releases); the
+dependencies per family, the uninstall commands and the tarball path are in
+[docs/15-install.md](docs/15-install.md). Both binaries link only glibc, libgcc and libm — the
+graphical stack is `dlopen`ed, so the CLI runs on a headless box. See
 [docs/07-headless-shell.md](docs/07-headless-shell.md) for the portable shell and
 [docs/08-minimal-window.md](docs/08-minimal-window.md) for the window.
 
