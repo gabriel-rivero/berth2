@@ -150,7 +150,14 @@ jobs:
       - name: package
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          # On a branch there is no release version: 0.0.0 keeps the packages
+          # valid (dpkg refuses a version that does not start with a digit) so
+          # the formats are still exercised on every push.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0"
+          fi
           mkdir -p dist
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp core/target/release/berth-gui.exe core/target/release/berth.exe dist/
