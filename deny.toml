@@ -47,15 +47,9 @@ allow = [
   "CDLA-Permissive-2.0",
   "OpenSSL",
 ]
-# Copyleft that must never appear: these would poison the MIT distribution.
-deny = [
-  "GPL-1.0-only",
-  "GPL-2.0-only",
-  "GPL-3.0-only",
-  "AGPL-3.0-only",
-  "SSPL-1.0",
-  "BUSL-1.1",
-]
+# Copyleft must never appear: the allow list is the gate, so anything outside it
+# (GPL, AGPL, SSPL, BUSL) fails without being named. cargo-deny 0.22 removed the
+# `deny` key from this section; naming them here was decoration, not policy.
 confidence-threshold = 0.9
 exceptions = []
 

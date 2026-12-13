@@ -1,39 +1,36 @@
 # Berth
 
-A native macOS terminal workspace for running coding agents side by side — built on Ghostty's renderer, with a typed agent lifecycle and a push-based protocol.
+A terminal workspace for running coding agents side by side — a Rust core and one portable
+window on Linux, macOS and Windows, with a typed agent lifecycle and a push-based protocol.
 
-Status: 0.30.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md), and the document
-map is [docs/README.md](docs/README.md). Agents can now announce themselves: a program that emits OSC 7501
-reports `working`, `blocked`, `done` or `idle` and appears in the sidebar with no hook, so a
-script or an unknown CLI is a first-class agent. `berth wait` blocks until an agent reaches a
-state, `berth report` types a child's result into the pane that started it, and `berth send`
-holds off while you are mid-draft instead of interleaving with your typing. The portable
-window gains a settings cog and a sidebar toggle in its footer, and tabs shaped as pills with
-hover state. On Windows the portable window is an installed application: a native
-`HMENU` menu bar, a tray icon with desktop notifications, taskbar progress with an
-attention badge and a jump list, a second launch that raises the running window, and a
-per-user MSI with the CLI on PATH. Both shells now have a Sessions menu: it lists the
-newest Claude Code, Copilot, opencode and Command Code sessions found on disk and resumes
-one in a new tab in its own directory. 0.17-0.21 finish the portable window as a daily terminal: OSC 133/633
-prompt marks with a gutter, jump-to-prompt and measured command timing; search across every
-pane with regex and whole-word toggles; vi-style copy mode; a paste-history picker; an
-OS-wide quick terminal; launch profiles, custom commands, named layouts and per-window
-palette recency; output rules and per-pane session logs; opt-in scrollback restore; file
-drops quoted per shell; a window font, `theme: system` following the OS appearance, and a
-wallpaper composited behind the terminal; working menus with their chords shown beside each
-label, real `NSMenu`s on macOS; command duration plus recent-choice ranking in 0.21.1;
-and in 0.21.2 each window's sidebar and palette are scoped to that window's own
-workspaces instead of listing every workspace in the session; 0.21.3 scales the
-sidebar header so its label is no longer clipped on a Retina display.
-0.16 adds a selectable VT engine (`terminalBackend`: the builtin
-`vt100` grid or Alacritty) and the Command Code (`cmd`) agent provider. The terminal floor landed across 0.15: synchronized output, the Kitty
-keyboard protocol, styled text and OSC 8 hyperlinks, cursor shapes and focus reporting,
-font weights and per-face metrics with ligatures and blink, a light/dark theme list,
-window opacity, font zoom and a selectable bell. 0.15.6 adds resize reflow, so narrowing
-a pane re-wraps its history instead of cutting it. Earlier patches came from real use of
-the portable window: harnesses started by typing `claude` or `opencode` resume after a relaunch, clicking a pane whose program tracks the mouse moves focus, right-to-left text and block art render, `Shift+Enter` and `Cmd+Left`/`Cmd+Right` work in agent prompts, an exited pane closes by default, a resumed agent keeps its launch flags such as `--allow-dangerously-skip-permissions`, a restored Claude session starts with permissions bypassed (`claudeBypassPermissions` turns that off), selections copy on release, tabs and workspaces rename and reorder, the scrollback is searchable, sidebar groups and colours are editable, iTerm2 inline images render, Copilot and Command Code (`cmd`) have hooks, and Linux releases ship a Debian package and an Arch PKGBUILD. The macOS app is at M4 code complete with 0.9's focus-ownership fix and the Instruments trace ([docs/06-0.9.md](docs/06-0.9.md)); 0.10 adds the portable window and its parity work. The daily-driver work is in: `berth hooks install` wires Claude Code hooks and an opencode plugin so agent state, tool detail, and the provider session id feed the M3 agent layer (hooks also make `claude --resume <id>` work across relaunch), and `berth skills install` writes a `berth-terminal-control` skill into each harness so an agent can open panes beside itself, delegate work to a sibling tab without taking the user's focus, and read a surface back. M3 remains the agent layer: `AgentSurface` state machine with attention/notification dedupe, one-second passive foreground-process detection, process-exit → `errored` within the same tick, `berth run` registration with resume payloads, sidebar agent badges and attention-first ordering, pane attention rings, acknowledging `⌘⇧U` jump, `⌘I` attention panel with an all / needs you / errors filter, a persisted agent inbox (`agent.inbox`, `berth inbox`, `⌘⇧E`), a per-workspace cost and token meter (`agent.usage_summary`, `berth usage`, and a chip in the status line), eight detected providers (Claude Code, Codex, opencode, Copilot, Command Code, Gemini CLI, Cursor CLI and Amp; the first five install hooks), saved layouts on disk (`layouts.json`, reloaded before use), and agent-aware session restore. M4 hardening frees PTYs before Ghostty shuts down, validates session snapshots before restoring, rotates the crash journal, and records rolling breadcrumbs plus a main-thread stall watchdog under `~/Library/Logs/Berth/`. Real use surfaced three defects, all fixed: a split-resize feedback loop that crashed ⌘D (0.8.2), a detection deadlock that froze the app a second or two after launch (0.8.3), and a 1× display scale mismatch that drew the grid at half size (0.8.4). The only open M4 criterion is the two-week personal-use observation. M0–M2 remain the shell and authenticated NDJSON protocol spine, now with generated JSON Schema.
+Status: 0.30.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
+[docs/README.md](docs/README.md).
 
-Download: [latest release](https://github.com/gabriel-rivero/berth2/releases) (macOS 14+, Apple Silicon, ad-hoc signed). The portable window runs from the Rust workspace on Linux, Windows and macOS, and every release attaches `berth-gui-*` archives for the three platforms; see [docs/08-minimal-window.md](docs/08-minimal-window.md). On Windows the release also carries a per-user MSI: no elevation, a Start Menu entry, and `berth` on the user PATH.
+**What it does today.** Put terminals side by side in workspaces, run an agent CLI in each, and
+the window tells you which one is working, which is blocked, which errored and which is done —
+including an agent it has never heard of, because a program that emits OSC 7501 announces
+itself. `berth wait` blocks until an agent reaches a state, `berth report` types a child's
+result into the pane that started it, and `berth inbox` keeps the ones that need you. Sessions
+of Claude Code, Copilot, opencode and Command Code are found on disk and resumed in a new tab,
+in their own directory, with their own launch flags.
+
+**The window.** `berth-gui` is one Rust window (winit + softbuffer + cosmic-text, no GPU) on all
+three platforms: a selectable VT engine (`vt100` builtin or Alacritty), ligatures, real system
+fonts with emoji, scrollback with regex search, selection and copy mode, per-pane tabs and a
+workspace sidebar with groups, agent rows and progress, the command palette, the attention
+panel, settings, and per-workspace cost and token meters. On Windows it is an installed
+application — native `HMENU` menu bar, tray icon with desktop notifications, taskbar progress
+and jump list, per-user MSI with the CLI on PATH. Linux releases ship a Debian package and an
+Arch PKGBUILD.
+
+**macOS.** Releases still carry the AppKit app (macOS 14+, Apple Silicon, ad-hoc signed) — the
+only build with Ghostty's emulation and renderer. It went into maintenance at 0.30.0: fixes
+only, no new features. [docs/14-swift-shell-parked.md](docs/14-swift-shell-parked.md) has the
+decision, the deletion gate and what the parked tree is still worth.
+
+Download: [latest release](https://github.com/gabriel-rivero/berth2/releases). See
+[docs/07-headless-shell.md](docs/07-headless-shell.md) for the portable shell and
+[docs/08-minimal-window.md](docs/08-minimal-window.md) for the window.
 
 ```sh
 make test-core    # rust core + transport + server, any platform (Linux/macOS/Windows)
@@ -42,11 +39,12 @@ make fetch-engine # macOS, Command Line Tools only: download the CI-built Ghostt
 make run          # macOS: bundle + launch
 ```
 
-The Rust half - `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui` and the `berth` CLI - builds and tests on Linux, macOS and Windows, all at 0.22.0. `berth-headless` is the portable PTY/protocol shell; `berth-gui` is the visible window (winit + softbuffer + cosmic-text, no GPU): a config-selectable VT engine (`terminalBackend`: `vt100` builtin or Alacritty), real system fonts with Unicode and emoji, scrollback, selection, clipboard, OSC title/cwd/bell/progress, draggable dividers, per-pane tabs and a workspace sidebar with groups, agent rows and progress, plus
-mouse reporting, links, the command palette, attention list and settings panel.
-On Windows it is a Windows application: a real `HMENU` menu bar with the chords in the accelerator column, an `NSMenu`-equivalent tray icon with Quick Terminal and Quit, desktop notifications through the tray, taskbar progress from OSC 9;4 with an attention badge and a jump list, and a taskbar flash when a notification arrives behind another window.
-See [docs/07-headless-shell.md](docs/07-headless-shell.md) and [docs/08-minimal-window.md](docs/08-minimal-window.md). Feature parity with the Swift/AppKit shell is tracked in [docs/09-known-gaps.md](docs/09-known-gaps.md); the Swift shell remains the macOS default, and both shells speak the same protocol.
-
+The Rust half — `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui`
+and the `berth` CLI — builds and tests on Linux, macOS and Windows, all at 0.30.0.
+`berth-headless` is the portable PTY/protocol shell and `berth-gui` is the window above; both
+shells speak the same protocol, so a client written against the socket does not care which one
+is on screen. Parity and remaining gaps are tracked in
+[docs/09-known-gaps.md](docs/09-known-gaps.md).
 
 ## The idea in one paragraph
 

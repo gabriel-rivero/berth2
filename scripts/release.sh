@@ -96,6 +96,12 @@ else
   echo "==> updating Cargo.lock"
   (cd core && cargo check --workspace --quiet)
 
+  echo "==> regenerating the published schema and the notices"
+  # The schema embeds the crate version, so a bump that forgets to regenerate it
+  # ships a document describing the previous release — exactly what 0.30.0 did.
+  (cd core && cargo run -q -p berth-cli -- schema > ../docs/schema/berth.schema.json)
+  python3 scripts/notices.py > /dev/null
+
   echo "==> formatting"
   (cd core && cargo fmt --all -- --check)
 
