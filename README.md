@@ -3,7 +3,7 @@
 A terminal workspace for running coding agents side by side — a Rust core and one portable
 window on Linux, macOS and Windows, with a typed agent lifecycle and a push-based protocol.
 
-Status: 0.30.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
+Status: 0.30.1. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
 [docs/README.md](docs/README.md).
 
 **What it does today.** Put terminals side by side in workspaces, run an agent CLI in each, and
@@ -56,7 +56,7 @@ make run          # macOS: bundle + launch
 ```
 
 The Rust half — `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui`
-and the `berth` CLI — builds and tests on Linux, macOS and Windows, all at 0.30.0.
+and the `berth` CLI — builds and tests on Linux, macOS and Windows, all at 0.30.1.
 `berth-headless` is the portable PTY/protocol shell and `berth-gui` is the window above; both
 shells speak the same protocol, so a client written against the socket does not care which one
 is on screen. Parity and remaining gaps are tracked in
