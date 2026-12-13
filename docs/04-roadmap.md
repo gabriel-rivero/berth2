@@ -382,6 +382,15 @@ script anywhere, **[B]** a `cargo` build, **[C]** macOS and the app running.
 | Third-party notices generated from the lockfile, plus `LICENSES/` with verified texts | [../THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), `make notices` |
 | `cargo-deny` gate: no GPL/AGPL-only dependency, no undeclared license, two known git sources | `deny.toml`, CI job `license` |
 | Schema freshness gate, so a committed contract cannot drift from the code | CI step `schema is current` |
+| Advisories fail the gate; two `quick-xml` DoS advisories are ignored with a written reason | `deny.toml` `[advisories]`, below |
+
+### Remainder, in priority order
+
+| Item | Tag | Why it is next |
+| --- | --- | --- |
+| Move the accessibility chain to zbus 5 / zbus_xml 6 so `quick-xml` ≥ 0.41 replaces the two ignored advisory versions | **[B]** | The only ignored advisories in the tree; zbus_xml 5 still pins `^0.36`, so `atspi` and `accesskit_unix` move first |
+| Regenerate the notices when the lockfile changes, and gate it in CI | **[A]** | `make notices` is manual today; a bumped lockfile with stale notices is a legal drift |
+
 
 At that point `LICENSES/` held only the Lucide icons while a release linked 561 crates and
 bundled Ghostty — Apache-2.0 section 4 was not satisfied by a distributed `.app`, MSI or `.deb`.
