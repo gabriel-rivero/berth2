@@ -390,6 +390,7 @@ script anywhere, **[B]** a `cargo` build, **[C]** macOS and the app running.
 | Item | Tag | Why it is next |
 | --- | --- | --- |
 | Move the accessibility chain to zbus 5 / zbus_xml 6 so `quick-xml` ≥ 0.41 replaces the two ignored advisory versions | **[B]** | The only ignored advisories in the tree; zbus_xml 5 still pins `^0.36`, so `atspi` and `accesskit_unix` move first |
+| Build a Linux aarch64 asset, so the `PKGBUILD-bin` sums stop being `SKIP` for that arch and `install.sh` does not fall back to the tarball | **[B]** | Releases ship Linux only for x86_64 today; the packaging already has the slots |
 | Regenerate the notices when the lockfile changes, and gate it in CI | **[A]** | `make notices` is manual today; a bumped lockfile with stale notices is a legal drift |
 
 
