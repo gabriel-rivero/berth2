@@ -106,7 +106,12 @@ correctly.
   `Super+C`/`Ctrl+Shift+C` copies the focused pane's selection or the last pane
   that had one, `Super+V`/`Ctrl+Shift+V` pastes,
   bracketed paste is honoured when the program enables it, and a multi-line
-  paste opens a preview that sends only on Enter.
+  paste opens a preview that sends only on Enter. On Wayland the clipboard is the
+  compositor's, read through the data-control protocol (`ext_data_control_manager_v1`,
+  or the `zwlr` one where only that exists), so a copy made in another Wayland app
+  pastes without the XWayland bridge. The backend is chosen when the clipboard
+  opens: Wayland when `WAYLAND_DISPLAY` is set and the compositor offers one of
+  those protocols, the X11 selection otherwise.
 - Mouse reporting: a program that enables X10, UTF-8 or SGR tracking receives
   presses, releases, drags and wheel events with modifier bits. A horizontal
   gesture, such as a trackpad swipe or a tilt wheel, is reported as xterm

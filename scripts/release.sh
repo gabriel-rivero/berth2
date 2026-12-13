@@ -115,7 +115,8 @@ else
   echo "==> lint"
   (cd core && cargo clippy --workspace --all-targets)
 
-  git add CHANGELOG.md core/Cargo.toml core/Cargo.lock packaging/arch/PKGBUILD
+  git add CHANGELOG.md core/Cargo.toml core/Cargo.lock packaging/arch/PKGBUILD \
+    docs/schema/berth.schema.json THIRD-PARTY-NOTICES.md LICENSES
   git commit -m "release: $VERSION"
   git tag -a "v$VERSION" -m "Berth $VERSION"
   echo "==> tagged v$VERSION"

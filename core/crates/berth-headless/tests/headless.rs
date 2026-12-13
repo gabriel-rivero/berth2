@@ -448,12 +448,13 @@ fn given_styled_text_and_a_hyperlink_then_the_screen_view_carries_them() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let view = host.screen_view(&surface_id).expect("screen view");
-        if view.cells.len() > 7 && view.cells[0].contents == "s" && view.cells[7].contents == "l" {
+        // The text lands before the style overlay, so wait for both.
+        if view.cells.len() > 7
+            && view.cells[0].contents == "s"
+            && view.cells[0].underline_style == berth_headless::style::UnderlineStyle::Curly
+            && view.cells[7].hyperlink.is_some()
+        {
             let styled = &view.cells[0];
-            assert_eq!(
-                styled.underline_style,
-                berth_headless::style::UnderlineStyle::Curly
-            );
             assert_eq!(styled.underline_color, Some(indexed_rgb(196)));
             assert!(styled.strikethrough);
             assert!(styled.hyperlink.is_none());
@@ -648,13 +649,18 @@ fn given_blinking_text_then_the_screen_view_marks_the_cell() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let view = host.screen_view(&surface_id).expect("screen view");
-        if view.cells.first().is_some_and(|cell| cell.contents == "B") {
-            assert!(view.cells[0].blink, "the cell did not carry SGR 5");
+        // The reader parses the text before the flush applies the style
+        // overlay, so the glyph and its SGR 5 can land in different snapshots.
+        if view
+            .cells
+            .first()
+            .is_some_and(|cell| cell.contents == "B" && cell.blink)
+        {
             return;
         }
         assert!(
             Instant::now() < deadline,
-            "the blinking text never reached the grid"
+            "the blinking text never reached the grid with SGR 5"
         );
         std::thread::sleep(Duration::from_millis(20));
     }

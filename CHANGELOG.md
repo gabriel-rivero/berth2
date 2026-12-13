@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Paste works from Wayland apps.** The window now reads and writes the
+  compositor's clipboard through the data-control protocol on a Wayland session
+  (arboard's `wayland-data-control` feature) instead of only the X11 selection.
+  Text copied in a Wayland browser did not reach an X11 client, so paste failed
+  with "the clipboard contents were not available". The backend is chosen when
+  the clipboard opens: the compositor's when `WAYLAND_DISPLAY` is set and it
+  offers a data-control protocol, the X11 selection otherwise.
+
 ## 0.30.0 — 2026-12-11
 
 ### Features
