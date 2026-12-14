@@ -621,6 +621,9 @@ pub struct SurfaceState {
     /// The PTY input side. A remote client never writes through it.
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     alive: Arc<AtomicBool>,
+    /// Set when the reader has drained the PTY, so the waiter can report an
+    /// exit after the last bytes instead of racing them.
+    reader_done: AtomicBool,
     /// Raw bytes kept while a shell has subscribed to them.
     output: Option<Arc<Mutex<Vec<u8>>>>,
     graphics: bool,
@@ -673,6 +676,7 @@ impl SurfaceState {
             prompts: Arc::new(Mutex::new(prompt::PromptMarks::default())),
             writer: Arc::new(Mutex::new(Box::new(io::sink()))),
             alive: Arc::new(AtomicBool::new(true)),
+            reader_done: AtomicBool::new(false),
             output: Some(Arc::new(Mutex::new(Vec::new()))),
             graphics,
             scrollback,
@@ -771,6 +775,11 @@ impl SurfaceState {
     /// the restored screen, which is plain text.
     pub fn process(&self, bytes: &[u8]) {
         lock(&self.screen).process(bytes);
+    }
+
+    /// Whether the reader has drained the PTY.
+    pub fn reader_done(&self) -> bool {
+        self.reader_done.load(Ordering::Relaxed)
     }
 
     /// Whether the child is still running. A dead child keeps its screen.
@@ -1384,6 +1393,7 @@ impl SurfaceOps for PtyHost {
             prompts,
             writer: Arc::clone(&writer),
             alive: Arc::clone(&alive),
+            reader_done: AtomicBool::new(false),
             output: Some(Arc::clone(&output)),
             graphics: self.graphics,
             scrollback: self.scrollback,
@@ -1394,7 +1404,7 @@ impl SurfaceOps for PtyHost {
         let state = Arc::new(state);
 
         spawn_reader(reader, Arc::clone(&state), Arc::clone(&self.waker));
-        spawn_waiter(child, Arc::clone(&self.waker));
+        spawn_waiter(child, Arc::clone(&state), Arc::clone(&self.waker));
 
         let surface = Arc::new(Surface {
             master: Mutex::new(master),
@@ -1601,19 +1611,31 @@ fn spawn_reader(mut reader: Box<dyn Read + Send>, state: Arc<SurfaceState>, wake
                     Err(_) => break,
                 }
             }
+            state.reader_done.store(true, Ordering::Relaxed);
             state.mark_exited();
             notify(&waker);
         });
 }
 
-fn spawn_waiter(mut child: Box<dyn portable_pty::Child + Send + Sync>, waker: SharedWaker) {
+fn spawn_waiter(
+    mut child: Box<dyn portable_pty::Child + Send + Sync>,
+    state: Arc<SurfaceState>,
+    waker: SharedWaker,
+) {
     let _ = thread::Builder::new()
         .name("berth-pty-wait".into())
         .spawn(move || {
             let _ = child.wait();
-            // The reader's EOF is the exit signal: it runs after the last
-            // chunk has been parsed and streamed, so an exit cannot overtake
-            // the output that preceded it.
+            // Give the reader a moment to drain the final bytes. A ConPTY can
+            // keep its read pipe open after the child exits, so waiting for EOF
+            // alone would never report the exit there.
+            for _ in 0..50 {
+                if state.reader_done() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            state.mark_exited();
             notify(&waker);
         });
 }
@@ -2181,6 +2203,7 @@ mod meta_tests {
             SurfaceState {
                 screen: Arc::clone(&self.screen),
                 alive: Arc::new(AtomicBool::new(true)),
+                reader_done: AtomicBool::new(false),
                 writer: Arc::new(Mutex::new(Box::new(io::sink()))),
                 meta: Arc::clone(&self.meta),
                 images: Arc::clone(&self.images),
