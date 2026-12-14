@@ -162,7 +162,7 @@ fn attach_renders_the_daemons_screen_and_survives_the_client() {
     assert!(spawned["pid"].as_u64().unwrap_or(0) > 0);
 
     client
-        .write(surface_id, b"echo attach-marker\n")
+        .write(surface_id, b"echo attach-marker\r")
         .expect("type");
     wait_text(&client, surface_id, "attach-marker");
 
@@ -172,7 +172,7 @@ fn attach_renders_the_daemons_screen_and_survives_the_client() {
     // Live bytes reach the client after attach.
     let remote = client.attach(surface_id).expect("attach");
     client
-        .write(surface_id, b"echo live-marker\n")
+        .write(surface_id, b"echo live-marker\r")
         .expect("type");
     let deadline = Instant::now() + Duration::from_secs(10);
     while !view_text(&remote.screen_view()).contains("live-marker") {
@@ -191,9 +191,9 @@ fn attach_renders_the_daemons_screen_and_survives_the_client() {
 
     // Scrollback pages come back in order and contain the command output.
     let command = if cfg!(windows) {
-        "for /L %i in (1,1,60) do @echo line%i\n"
+        "for /L %i in (1,1,60) do @echo line%i\r"
     } else {
-        "for i in $(seq 1 60); do echo line$i; done\n"
+        "for i in $(seq 1 60); do echo line$i; done\r"
     };
     client.write(surface_id, command.as_bytes()).expect("type");
     wait_text(&client, surface_id, "line60");
@@ -284,7 +284,7 @@ fn attach_reports_an_exited_surface_as_dead() {
     client
         .spawn(surface_id, &[], None, &[], 80, 24)
         .expect("spawn");
-    client.write(surface_id, b"exit\n").expect("type exit");
+    client.write(surface_id, b"exit\r").expect("type exit");
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let alive = client
