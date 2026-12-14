@@ -2,7 +2,9 @@
 
 Status: still the first slice, but no longer a spike in practice. Real PTYs, a VT screen
 and the full protocol run without a window, and the same host backs the portable window —
-see [docs/08-minimal-window.md](08-minimal-window.md).
+see [docs/08-minimal-window.md](08-minimal-window.md). It is also the detached host
+(`berthd`) the portable window attaches to; the decision and the attach wire are in
+[docs/14-durability.md](14-durability.md).
 
 This is the "Linux shell spike" from [docs/04-roadmap.md](04-roadmap.md), split
 so the expensive, unproven part — a portable terminal host behind `SurfaceOps`
@@ -43,6 +45,13 @@ Unix socket / named pipe  ←  berth CLI, hooks, any client
   matching the macOS app.
 - `local`, `trusted` and `off` auth modes; `local` loads or creates the token
   with the same code as the macOS server.
+- **`berthd`** (same crate, `src/bin/berthd.rs`) serves the surface layer on its
+  own socket: spawn, attach (a locked screen snapshot plus a reliable byte
+  stream), write, resize, read back, paged scrollback, pid info and close, with
+  the uid and token gates. `SurfaceClient`/`RemoteSurface` in `src/attach.rs`
+  drive it, and `SurfaceHost` in `src/host.rs` is the window's local-or-remote
+  seam. The portable window starts it detached and adopts live surfaces across a
+  relaunch; supervision and crash recovery remain docs/14-durability.md slices 4–5.
 
 The acceptance test is `core/crates/berth-headless/tests/headless.rs`: it starts
 a real server, creates a workspace (which spawns a real shell), sends
@@ -115,7 +124,9 @@ across the GUI, headless shell, core/server/CLI and macOS app is
   smoke-tested.** ConPTY output and key encoding deserve a real Windows run.
 - `berth-gui` saves on SIGTERM and Ctrl+C and clears the journal, but the
   headless binary still needs an explicit `session.save`.
-- **`berth-headless` is a spike binary, not a packaged service.**
+- **`berth-headless` is a spike binary, not a packaged service.** `berthd` ships in
+  the portable archives, the MSI, the .deb and the PKGBUILD, but nothing supervises
+  it yet (launchd/systemd/Task land in slice 4).
 
 ## Next slice
 

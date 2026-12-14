@@ -75,6 +75,9 @@
             IconIndex="0" />
         </File>
         <File Id="CliExe" Name="berth.exe" Source="$(var.SourceDir)\berth.exe" />
+        <!-- The window spawns the daemon from its own directory, so the MSI
+             has to install it beside berth-gui.exe. -->
+        <File Id="DaemonExe" Name="berthd.exe" Source="$(var.SourceDir)\berthd.exe" />
         <!-- The CLI is the point of installing to a fixed path: `berth notify`
              has to work from any shell. Per-user, so no machine-wide PATH edit
              and no elevation. -->

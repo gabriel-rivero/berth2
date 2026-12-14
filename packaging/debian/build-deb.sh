@@ -15,7 +15,7 @@ pkg="$root/$package"
 mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/share/applications" \
   "$pkg/usr/share/icons/hicolor/scalable/apps" "$pkg/usr/share/doc/berth"
 
-install -m 0755 "$bin_dir/berth" "$bin_dir/berth-gui" "$pkg/usr/bin/"
+install -m 0755 "$bin_dir/berth" "$bin_dir/berth-gui" "$bin_dir/berthd" "$pkg/usr/bin/"
 install -m 0644 packaging/berth.desktop "$pkg/usr/share/applications/berth.desktop"
 install -m 0644 packaging/berth.svg \
   "$pkg/usr/share/icons/hicolor/scalable/apps/berth.svg"

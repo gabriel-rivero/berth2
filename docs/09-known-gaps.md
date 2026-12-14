@@ -210,8 +210,12 @@ app itself has the gaps listed in
 - **Scrollback restore is opt-in and clean-exit only.** `scrollbackRestore` saves each
   pane's screen (capped at 64 KiB) and replays it; the capture runs on a clean exit, so a
   crash restores the previous screen or none. The AppKit shell does not read the key.
-- **A relaunch respawns each terminal from its saved cwd and argv.** The buffer it had
-  on screen is gone unless `scrollbackRestore` captured it.
+- **A relaunch adopts the live terminal in the portable window.** `berthd` owns the
+  PTYs, the window starts or connects to it, and a restore reattaches instead of
+  respawning. The AppKit shell still respawns from its saved cwd and argv, and a
+  daemon crash loses the process (no last-screen recovery yet). Nothing supervises
+  the daemon across a reboot, and a surface the saved snapshot does not name stays
+  running unlisted until the daemon restarts.
 - **Autosave is debounced.** A change is written 500 ms after the last event, and
   the same snapshot is appended to `journal.ndjson` (five kept). A crash inside
   the debounce loses the last interaction; a corrupt newest entry falls back to
@@ -362,8 +366,9 @@ arrived at:
    geometric focus, persisted geometry.
 3. **Shell integration and recall** (0.17): OSC 133 prompt marks, AppKit search, copy
    mode, paste history, quick terminal.
-4. **Durability and agent depth** (0.18): detached PTY host, agent inbox, cost meter,
-   more providers, headless test loop.
+4. **Durability and agent depth** (0.18): detached PTY host (decided, `berthd` in
+   [14-durability.md](14-durability.md)), agent inbox, cost meter, more providers,
+   headless test loop.
 5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage or Flatpak,
    Windows package.
 6. **Kitty protocol depth:** shared memory, z-index and direct placements, only

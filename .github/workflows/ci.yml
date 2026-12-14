@@ -97,7 +97,7 @@ jobs:
         with:
           workspaces: core
       - name: build
-        run: cargo build --release -p berth-gui -p berth-cli
+        run: cargo build --release -p berth-gui -p berth-cli -p berth-headless
         working-directory: core
       - name: package
         shell: bash
@@ -105,13 +105,15 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mkdir -p dist
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cp core/target/release/berth-gui.exe core/target/release/berth.exe dist/
+            cp core/target/release/berth-gui.exe core/target/release/berth.exe \
+              core/target/release/berthd.exe dist/
             (cd dist && 7z a "../berth-gui-${version}-${{ matrix.target }}.zip" \
-              berth-gui.exe berth.exe >/dev/null)
+              berth-gui.exe berth.exe berthd.exe >/dev/null)
           else
-            cp core/target/release/berth-gui core/target/release/berth dist/
+            cp core/target/release/berth-gui core/target/release/berth \
+              core/target/release/berthd dist/
             tar -czf "berth-gui-${version}-${{ matrix.target }}.tar.gz" \
-              -C dist berth-gui berth
+              -C dist berth-gui berth berthd
           fi
           if [ "$RUNNER_OS" = "Linux" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
             ./packaging/debian/build-deb.sh "$version" core/target/release dist

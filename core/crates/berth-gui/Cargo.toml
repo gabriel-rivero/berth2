@@ -37,6 +37,11 @@ global-hotkey = "0.10.0"
 # Embeds packaging/berth.ico as the executable's icon resource on Windows.
 winresource = "0.1"
 
+[target.'cfg(unix)'.dependencies]
+# `setsid` detaches `berthd` from the window's session, so a terminal signal
+# does not take the agent processes with it.
+libc.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 # Raw Win32 for the surfaces winit does not expose: the tray icon and its
 # notifications, the native menu bar, taskbar progress and the drop point.

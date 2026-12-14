@@ -14,13 +14,14 @@ sha256sums=('SKIP')
 
 build() {
   cd "$pkgname-$pkgver/core"
-  cargo build --release -p berth-cli -p berth-gui
+  cargo build --release -p berth-cli -p berth-gui -p berth-headless --bin berthd
 }
 
 package() {
   cd "$pkgname-$pkgver"
   install -Dm755 core/target/release/berth "$pkgdir/usr/bin/berth"
   install -Dm755 core/target/release/berth-gui "$pkgdir/usr/bin/berth-gui"
+  install -Dm755 core/target/release/berthd "$pkgdir/usr/bin/berthd"
   install -Dm644 packaging/berth.desktop \
     "$pkgdir/usr/share/applications/berth.desktop"
   install -Dm644 packaging/berth.svg \

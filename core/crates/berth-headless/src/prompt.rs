@@ -180,6 +180,15 @@ impl PromptMarks {
         self.started = None;
         self.pruned_below = 0;
     }
+
+    /// Replace the marks with a snapshot from another process, for an attached
+    /// client. The snapshot is already absolute and pruned by its producer.
+    pub fn restore(&mut self, marks: &[PromptMark]) {
+        self.clear();
+        for mark in marks {
+            self.marks.insert(mark.line, *mark);
+        }
+    }
 }
 
 /// Parse one OSC payload (`133;A`, `633;D;1`) into an event. Returns `None`

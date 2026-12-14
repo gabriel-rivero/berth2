@@ -127,12 +127,15 @@ shell can host:
 - `berth-headless` is the first non-Swift shell: `berth-server` + a `SurfaceOps`
   implementation backed by `portable-pty` and a `vt100` screen. It proves the
   seam end-to-end (spawn, type, read back, resize, restore) on Linux, macOS and
-  Windows before a GUI renderer exists. See docs/07-headless-shell.md.
+  Windows before a GUI renderer exists. See docs/07-headless-shell.md. It is also the
+  detached host (`berthd`) the portable window attaches to, so terminals survive an
+  app update; see docs/14-durability.md.
 - `berth-gui` is the portable window: the same engine plus `winit` +
   `softbuffer` + `cosmic-text` for real system fonts, with the split tree, tabs,
   a sidebar, scrollback, selection, clipboard and OSC events. It runs on Linux,
   Windows and macOS; parity with the AppKit shell is tracked in
-  docs/09-known-gaps.md. See docs/08-minimal-window.md.
+  docs/09-known-gaps.md. See docs/08-minimal-window.md. It hosts PTYs in-process only
+  when `berthd` is missing; normally the daemon owns them and the window attaches.
 
 On Unix the socket is `0600`; on Windows the named pipe inherits the user's
 `%APPDATA%` ACL, and the token file is user-scoped.
@@ -213,6 +216,8 @@ Window (n per app)
 berth2/
   README.md
   docs/                      00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap
+                             05 build · 06 0.9 · 07 headless · 08 window · 09 gaps
+                             10 graphics · 11 gaps · 12 windows · 13 herdr · 14 durability
   vendor/ghostty/            git submodule, pinned tag
   app/                       Swift package + Xcode project
     Sources/BerthApp/        @main, AppDelegate, menus, palette
@@ -225,7 +230,7 @@ berth2/
     crates/berth-core/       model, state, policy, codec, persistence, paths
     crates/berth-transport/  local sockets / named pipes + NDJSON framing
     crates/berth-server/     auth, subscriptions, replay, portable socket server
-    crates/berth-headless/   PTY + VT screen shell, no GUI (`berth-headless`)
+    crates/berth-headless/   PTY + VT screen shell, no GUI (`berth-headless`, `berthd`)
     crates/berth-gui/        minimal winit + softbuffer window (`berth-gui`)
     crates/berth-ffi/        UniFFI scaffolding, SurfaceOps trait
     crates/berth-cli/        `berth` binary
@@ -237,7 +242,7 @@ berth2/
 | # | Decision | Rationale |
 | --- | --- | --- |
 | A1 | GhosttyKit (full Ghostty app lib), not libghostty-vt | vt has no renderer; writing one is the most expensive, least differentiating work |
-| A2 | Single process, no PTY daemon | `ghostty_surface_new` owns PTYs; a daemon cannot feed GhosttyKit |
+| A2 | Single process for the AppKit shell | `ghostty_surface_new` owns PTYs; a daemon cannot feed GhosttyKit. The portable shell moves to a detached `berthd` ([14-durability.md](14-durability.md)) |
 | A3 | Rust core, Swift shell | portability of the durable logic + native rendering where it matters |
 | A4 | NDJSON JSON-RPC, bidirectional | human-debuggable, `jq`-friendly, trivial framing, events on the same channel |
 | A5 | Own split tree, not bonsplit | ~400 lines, needs per-node metadata, avoids vendored UI divergence |

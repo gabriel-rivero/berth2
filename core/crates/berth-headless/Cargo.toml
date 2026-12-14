@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 berth-core = { path = "../berth-core" }
 berth-server = { path = "../berth-server" }
+berth-transport = { path = "../berth-transport" }
 serde_json = { workspace = true }
 portable-pty = { workspace = true }
 vt100 = { workspace = true }
@@ -29,7 +30,6 @@ wezterm-backend = ["dep:wezterm-term", "dep:wezterm-surface"]
 ghostty-backend = []
 
 [dev-dependencies]
-berth-transport = { path = "../berth-transport" }
 
 [lib]
 name = "berth_headless"

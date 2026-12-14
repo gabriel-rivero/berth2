@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **Live process durability.** The portable window no longer owns its PTYs.
+  `berthd` is a detached host that keeps every terminal, its parser and its
+  screen, and the window attaches over `berthd.sock`: a snapshot taken under
+  the reader's lock, then a reliable byte stream. Quit, relaunch or update the
+  window and an agent keeps running in the same process; the restored
+  workspace adopts the live surface instead of respawning it, and resizing
+  reattaches at the new width so the daemon's own reflow is what the window
+  paints. Scrollback pages and foreground-pid lookups come from the daemon. A
+  daemon crash is still a loss, and the macOS AppKit shell keeps owning its
+  PTYs in one process. `berthd` ships beside `berth-gui` in every portable
+  archive, the MSI, the .deb and the PKGBUILD; when it is missing the window
+  falls back to the in-process host.
+
+### Fixes
+
+- **A reattach no longer doubles terminal output.** Each attach names its
+  subscription and the daemon drops the previous one, so a resize or a resync
+  streams one copy of each chunk.
+
 ## 0.29.0 — 2026-12-10
 
 ### Features

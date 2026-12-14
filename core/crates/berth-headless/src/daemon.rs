@@ -1,0 +1,479 @@
+//! `berthd`: the surface server that owns PTYs.
+//!
+//! The daemon is the `SurfaceOps` layer across a socket: spawn, write, resize,
+//! read back, and attach. A shell keeps the domain state and renders a surface
+//! by attaching; the terminal keeps running when that shell exits.
+//!
+//! Key exports: [`Options`], [`run`].
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::thread;
+
+use berth_core::{CoreError, ErrorCode, ReadScope, SpawnRequest, SurfaceOps};
+use berth_server::SocketMode;
+use serde_json::{Value, json};
+
+use crate::attach::{backend_name, base64_encode, marks_json, meta_json, repaint};
+use crate::{PtyHost, SurfaceEvent, SurfaceSink};
+
+/// Bytes a connection may have queued before its stream is cut. Matches the
+/// automation server's outbound cap (docs/03-protocol.md §1).
+pub const MAX_PENDING_BYTES: usize = 4 << 20;
+
+pub struct Options {
+    pub socket: PathBuf,
+    pub mode: SocketMode,
+    /// Token required in `local` mode. `None` refuses to start there.
+    pub token: Option<String>,
+    pub scrollback: usize,
+    pub graphics: bool,
+    pub backend: crate::engine::Backend,
+}
+
+/// Bind the socket and serve until the process is killed.
+pub fn run(options: Options) -> std::io::Result<()> {
+    let host = Arc::new(PtyHost::with_engine(
+        options.backend,
+        options.scrollback,
+        options.graphics,
+    ));
+    let listener = berth_transport::bind(&options.socket)?;
+    println!("socket: {}", options.socket.display());
+    println!("ready");
+    let token = Arc::new(options.token.clone());
+    for stream in berth_transport::incoming(&listener) {
+        let Ok(stream) = stream else { continue };
+        // The uid is the first gate; the token is the second. A daemon that
+        // hands terminals to any local process is worse than no daemon.
+        if let Ok(Some(uid)) = berth_transport::peer_uid(&stream)
+            && uid != berth_transport::current_uid()
+        {
+            continue;
+        }
+        let host = Arc::clone(&host);
+        let token = Arc::clone(&token);
+        let mode = options.mode;
+        thread::Builder::new()
+            .name("berthd-connection".into())
+            .spawn(move || connection(stream, host, token, mode))?;
+    }
+    Ok(())
+}
+
+fn connection(
+    stream: berth_transport::LocalStream,
+    host: Arc<PtyHost>,
+    token: Arc<Option<String>>,
+    mode: SocketMode,
+) {
+    let Ok(writer) = berth_transport::try_clone(&stream) else {
+        return;
+    };
+    let (tx, rx) = mpsc::channel::<Frame>();
+    let pending = Arc::new(AtomicUsize::new(0));
+    let open = Arc::new(AtomicBool::new(true));
+    let out = Arc::new(Out {
+        tx,
+        pending: Arc::clone(&pending),
+        open: Arc::clone(&open),
+    });
+    thread::Builder::new()
+        .name("berthd-writer".into())
+        .spawn(move || writer_loop(writer, rx, pending, open))
+        .ok();
+    let mut framer = berth_transport::Framer::new(berth_transport::MAX_LINE_BYTES);
+    let mut buffer = [0u8; 16 * 1024];
+    loop {
+        let read = match (&stream).read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        let framed = framer.append(&buffer[..read]);
+        if framed.oversized {
+            out.send(error(
+                Value::Null,
+                ErrorCode::PayloadTooLarge,
+                "request line too long",
+            ));
+            break;
+        }
+        for line in framed.lines {
+            let request: Value = match serde_json::from_str(&line) {
+                Ok(value) => value,
+                Err(_) => {
+                    out.send(error(Value::Null, ErrorCode::BadRequest, "invalid JSON"));
+                    continue;
+                }
+            };
+            handle(&out, &host, &token, mode, request);
+        }
+    }
+}
+
+fn writer_loop(
+    stream: berth_transport::LocalStream,
+    rx: mpsc::Receiver<Frame>,
+    pending: Arc<AtomicUsize>,
+    open: Arc<AtomicBool>,
+) {
+    for frame in rx {
+        let line = match frame {
+            Frame::Line(line) => line,
+            Frame::Close => break,
+        };
+        let bytes = format!("{line}\n");
+        if (&stream)
+            .write_all(bytes.as_bytes())
+            .and_then(|_| (&stream).flush())
+            .is_err()
+        {
+            break;
+        }
+        pending.fetch_sub(bytes.len(), Ordering::Relaxed);
+    }
+    open.store(false, Ordering::Relaxed);
+}
+
+#[derive(Clone)]
+struct Out {
+    tx: mpsc::Sender<Frame>,
+    pending: Arc<AtomicUsize>,
+    open: Arc<AtomicBool>,
+}
+
+enum Frame {
+    Line(String),
+    /// The connection fell too far behind; close it so the client reattaches.
+    Close,
+}
+
+impl Out {
+    fn is_open(&self) -> bool {
+        self.open.load(Ordering::Relaxed)
+    }
+
+    fn send(&self, value: Value) {
+        let line = value.to_string();
+        self.pending.fetch_add(line.len() + 1, Ordering::Relaxed);
+        let _ = self.tx.send(Frame::Line(line));
+    }
+
+    /// Queue terminal output. Returns false when the connection is too far
+    /// behind; the attach then stops streaming and the socket is closed.
+    fn stream(&self, value: Value) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        let line = value.to_string();
+        let size = line.len() + 1;
+        let total = self.pending.fetch_add(size, Ordering::Relaxed) + size;
+        if total > MAX_PENDING_BYTES {
+            self.pending.fetch_sub(size, Ordering::Relaxed);
+            self.open.store(false, Ordering::Relaxed);
+            let _ = self.tx.send(Frame::Close);
+            return false;
+        }
+        self.tx.send(Frame::Line(line)).is_ok()
+    }
+}
+
+fn handle(
+    out: &Arc<Out>,
+    host: &Arc<PtyHost>,
+    token: &Option<String>,
+    mode: SocketMode,
+    request: Value,
+) {
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let method = request
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    if method.is_empty() {
+        out.send(error(id, ErrorCode::BadRequest, "missing method"));
+        return;
+    }
+    if method != "hello" && method != "ping" {
+        let presented = request
+            .get("token")
+            .and_then(Value::as_str)
+            .or_else(|| params.get("token").and_then(Value::as_str));
+        let allowed = match mode {
+            SocketMode::Trusted => true,
+            SocketMode::Local => match (token.as_deref(), presented) {
+                (Some(expected), Some(given)) => {
+                    berth_server::auth::constant_time_eq(expected, given)
+                }
+                _ => false,
+            },
+            SocketMode::Off => false,
+        };
+        if !allowed {
+            out.send(error(
+                id,
+                ErrorCode::PermissionDenied,
+                format!("token required for {method}"),
+            ));
+            return;
+        }
+    }
+
+    let result = match method.as_str() {
+        "hello" => Ok(Some(json!({
+            "protocol": 1,
+            "app": "berthd",
+            "version": env!("CARGO_PKG_VERSION"),
+        }))),
+        "ping" => Ok(Some(json!({"pong": true}))),
+        "spawn" => spawn(host, &params).map(Some),
+        "attach" => attach(host, out, &id, &params).map(|()| None),
+        "detach" => detach(host, &params).map(|()| Some(json!({}))),
+        "write" => write(host, &params).map(|()| Some(json!({}))),
+        "resize" => resize(host, &params).map(|()| Some(json!({}))),
+        "read_text" => read_text(host, &params).map(Some),
+        "scrollback" => scrollback(host, &params).map(Some),
+        "pid_info" => pid_info(host, &params).map(Some),
+        "digest" => digest(host, &params).map(Some),
+        "close" => close(host, &params).map(|()| Some(json!({}))),
+        "list" => list(host).map(Some),
+        _ => Err(CoreError::new(
+            ErrorCode::MethodNotFound,
+            format!("unknown method {method}"),
+        )),
+    };
+    match result {
+        Ok(Some(result)) => out.send(json!({"id": id, "ok": true, "result": result})),
+        Ok(None) => {}
+        Err(error) => out.send(error_response(id, &error)),
+    }
+}
+
+fn error(id: Value, code: ErrorCode, message: impl Into<String>) -> Value {
+    json!({
+        "id": id,
+        "ok": false,
+        "error": {"code": code.as_str(), "message": message.into()},
+    })
+}
+
+fn error_response(id: Value, failure: &CoreError) -> Value {
+    error(id, failure.code, failure.message.clone())
+}
+
+fn surface_id(params: &Value) -> Result<&str, CoreError> {
+    params
+        .get("surface_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CoreError::new(ErrorCode::BadRequest, "surface_id is required"))
+}
+
+fn spawn(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {
+    let surface_id = surface_id(params)?;
+    let argv: Vec<String> = params
+        .get("argv")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let cwd = params
+        .get("cwd")
+        .and_then(Value::as_str)
+        .filter(|cwd| !cwd.is_empty())
+        .map(str::to_string);
+    let mut env: Vec<(String, String)> = params
+        .get("env")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let pair = item.as_array()?;
+                    Some((
+                        pair.first()?.as_str()?.to_string(),
+                        pair.get(1)?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    env.retain(|(key, _)| key != "BERTH_SURFACE_ID");
+    env.push(("BERTH_SURFACE_ID".into(), surface_id.to_string()));
+    let cols = dimension(params, "cols", 80);
+    let rows = dimension(params, "rows", 24);
+    let spawned = host.spawn(SpawnRequest {
+        cwd,
+        argv,
+        env,
+        cols,
+        rows,
+        restore_text: None,
+    })?;
+    Ok(json!({
+        "surface_id": surface_id,
+        "pid": spawned.pid,
+        "tty": spawned.tty,
+        "cols": spawned.cols,
+        "rows": spawned.rows,
+    }))
+}
+
+fn dimension(params: &Value, key: &str, default: u16) -> u16 {
+    params
+        .get(key)
+        .and_then(Value::as_u64)
+        .map(|value| value.clamp(1, u64::from(u16::MAX)) as u16)
+        .unwrap_or(default)
+}
+
+fn attach(host: &PtyHost, out: &Arc<Out>, id: &Value, params: &Value) -> Result<(), CoreError> {
+    let surface_id = surface_id(params)?.to_string();
+    let subscription = params.get("sub_id").and_then(Value::as_u64).unwrap_or(0);
+    let state = host.surface_state(&surface_id)?;
+    let capacity = host.scrollback_capacity();
+    let backend = backend_name(host.backend());
+    let sink: SurfaceSink = {
+        // A weak handle: when the connection goes away the sink stops and the
+        // writer thread is released instead of waiting on a surface close.
+        let out = Arc::downgrade(out);
+        let surface_id = surface_id.clone();
+        Arc::new(move |event| {
+            let Some(out) = out.upgrade() else {
+                return;
+            };
+            if !out.is_open() {
+                return;
+            }
+            match event {
+                SurfaceEvent::Output(bytes) => {
+                    let _ = out.stream(json!({
+                        "event": "output",
+                        "surface_id": surface_id,
+                        "data": base64_encode(&bytes),
+                    }));
+                }
+                SurfaceEvent::Exit => {
+                    let _ = out.stream(json!({
+                        "event": "exit",
+                        "surface_id": surface_id,
+                    }));
+                }
+            }
+        })
+    };
+    state.attach(
+        subscription,
+        |view| {
+            out.send(json!({
+                "id": id,
+                "ok": true,
+                "result": {
+                    "surface_id": surface_id,
+                    "sub_id": subscription,
+                    "cols": view.cols,
+                    "rows": view.rows,
+                    "backend": backend,
+                    "scrollback_capacity": capacity,
+                    "repaint": repaint(view),
+                    "meta": meta_json(&state.screen_meta()),
+                    "marks": marks_json(&state.marks()),
+                    "scrollback_len": view.scrollback_len,
+                },
+            }));
+        },
+        sink,
+    );
+    Ok(())
+}
+
+/// Stop the caller's own stream. The sink is keyed by the client's
+/// subscription id, so a reattach never doubles the byte flow.
+fn detach(host: &PtyHost, params: &Value) -> Result<(), CoreError> {
+    let surface_id = surface_id(params)?;
+    let subscription = params.get("sub_id").and_then(Value::as_u64).unwrap_or(0);
+    host.surface_state(surface_id)?.detach(subscription);
+    Ok(())
+}
+
+fn write(host: &PtyHost, params: &Value) -> Result<(), CoreError> {
+    let surface_id = surface_id(params)?;
+    let data = params
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CoreError::new(ErrorCode::BadRequest, "data is required"))?;
+    let bytes = crate::decode_base64_bytes(data.as_bytes())
+        .ok_or_else(|| CoreError::new(ErrorCode::BadRequest, "data is not base64"))?;
+    host.send_bytes(surface_id, &bytes)
+}
+
+fn resize(host: &PtyHost, params: &Value) -> Result<(), CoreError> {
+    let surface_id = surface_id(params)?;
+    let cols = dimension(params, "cols", 80);
+    let rows = dimension(params, "rows", 24);
+    host.resize_pixels(surface_id, cols, rows, None)
+}
+
+fn read_text(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {
+    let surface_id = surface_id(params)?;
+    let scope = match params.get("scope").and_then(Value::as_str) {
+        Some("scrollback") => ReadScope::Scrollback,
+        _ => ReadScope::Screen,
+    };
+    let max_bytes = params
+        .get("max_bytes")
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or(1 << 20);
+    let readback = host.read_text(surface_id, scope, max_bytes)?;
+    Ok(json!({"text": readback.text, "truncated": readback.truncated}))
+}
+
+fn scrollback(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {
+    let surface_id = surface_id(params)?;
+    let from = params.get("from").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let rows = params.get("rows").and_then(Value::as_u64).unwrap_or(200) as usize;
+    let lines = host.scrollback_lines(surface_id)?;
+    let total = lines.len();
+    let page: Vec<String> = lines.into_iter().skip(from).take(rows).collect();
+    Ok(json!({"lines": page, "total": total}))
+}
+
+fn pid_info(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {
+    let surface_id = surface_id(params)?;
+    let info = host.pid_info(surface_id)?;
+    Ok(json!({"pid": info.pid, "comm": info.comm, "argv": info.argv}))
+}
+
+/// The daemon's own view, canonicalized, so a client can prove its attached
+/// screen matches. Also the S2 acceptance check.
+fn digest(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {
+    let state = host.surface_state(surface_id(params)?)?;
+    Ok(json!({"digest": crate::attach::screen_digest(&state.screen_view())}))
+}
+
+fn close(host: &PtyHost, params: &Value) -> Result<(), CoreError> {
+    host.close(surface_id(params)?)
+}
+
+fn list(host: &PtyHost) -> Result<Value, CoreError> {
+    let surfaces: Vec<Value> = host
+        .surface_list()
+        .into_iter()
+        .map(|(id, pid, rows, cols, alive)| {
+            json!({"surface_id": id, "pid": pid, "rows": rows, "cols": cols, "alive": alive})
+        })
+        .collect();
+    Ok(json!({"surfaces": surfaces}))
+}

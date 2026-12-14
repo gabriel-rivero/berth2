@@ -25,6 +25,8 @@ use berth_core::{
     AppState, CoreError, Notification, PidInfo, ReadScope, Readback, Request, Response,
     SpawnRequest, Spawned, SurfaceOps, paths,
 };
+use berth_headless::attach::SurfaceClient;
+use berth_headless::host::SurfaceHost;
 use berth_headless::keys::{KeyAction, KeyInput};
 use berth_headless::prompt;
 use berth_headless::{
@@ -313,6 +315,80 @@ fn portable_data_dir() {
     }
 }
 
+/// Connect to the surface daemon, starting `berthd` beside this executable if
+/// it is not running. `None` falls back to an in-process host.
+fn remote_host(
+    config: &Config,
+    mode: SocketMode,
+    token: &Option<String>,
+) -> Option<Arc<SurfaceHost>> {
+    let path = paths::daemon_socket_path();
+    if let Ok(client) = SurfaceClient::connect(&path, token.clone()) {
+        client.adopt_existing();
+        log::line("durability: attached to a running berthd");
+        return Some(SurfaceHost::remote(client));
+    }
+    let exe = std::env::current_exe()
+        .ok()?
+        .with_file_name(if cfg!(windows) {
+            "berthd.exe"
+        } else {
+            "berthd"
+        });
+    if !exe.is_file() {
+        log::line("durability: berthd is not beside this executable; hosting PTYs in-process");
+        return None;
+    }
+    let mut command = std::process::Command::new(&exe);
+    command
+        .arg("--socket")
+        .arg(&path)
+        .arg("--mode")
+        .arg(mode.as_str())
+        .arg("--scrollback")
+        .arg(config.scrollback_lines.to_string())
+        .arg("--backend")
+        .arg(config.terminal_backend.name())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if !config.graphics {
+        command.arg("--no-graphics");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Detach from the window's session: closing the terminal that launched
+        // the window must not send SIGHUP to every agent.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP.
+        command.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
+    if let Err(error) = command.spawn() {
+        log::line(&format!("durability: could not start berthd: {error}"));
+        return None;
+    }
+    for _ in 0..250 {
+        if let Ok(client) = SurfaceClient::connect(&path, token.clone()) {
+            client.adopt_existing();
+            log::line("durability: started berthd");
+            return Some(SurfaceHost::remote(client));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    log::line("durability: berthd did not come up; hosting PTYs in-process");
+    None
+}
+
 fn main() {
     console::attach_parent_console();
     #[cfg(target_os = "macos")]
@@ -380,20 +456,30 @@ fn main() {
         log::line(message);
         eprintln!("berth-gui: {message}");
     }
-    let host = Arc::new(PtyHost::with_engine(
-        config.terminal_backend,
-        config.scrollback_lines,
-        config.graphics,
-    ));
-    if host.backend() != config.terminal_backend {
-        let message = format!(
-            "terminalBackend {} is not in this build; using {}",
-            config.terminal_backend.name(),
-            host.backend().name()
-        );
-        log::line(&message);
-        eprintln!("berth-gui: {message}");
-    }
+    let host = match if mode == SocketMode::Off {
+        None
+    } else {
+        remote_host(&config, mode, &token)
+    } {
+        Some(host) => host,
+        None => {
+            let host = SurfaceHost::local(PtyHost::with_engine(
+                config.terminal_backend,
+                config.scrollback_lines,
+                config.graphics,
+            ));
+            if host.backend() != config.terminal_backend {
+                let message = format!(
+                    "terminalBackend {} is not in this build; using {}",
+                    config.terminal_backend.name(),
+                    host.backend().name()
+                );
+                log::line(&message);
+                eprintln!("berth-gui: {message}");
+            }
+            host
+        }
+    };
     host.set_transport(token.clone(), Some(paths::display(&socket)));
     // An empty `shell` asks for the platform default. On Windows that is
     // PowerShell 7 when it is installed, and `cmd.exe` otherwise.
@@ -1102,7 +1188,7 @@ struct AppliedMeta {
 
 struct Gui {
     state: Arc<Mutex<AppState>>,
-    host: Arc<PtyHost>,
+    host: Arc<SurfaceHost>,
     /// The `SurfaceOps` the core sees: the host, plus the window's own delivery
     /// for a notification.
     ops: Arc<GuiOps>,
@@ -1335,7 +1421,7 @@ struct WinStash {
 /// owns the `AppState` lock (inside `dispatch`), so re-locking here would
 /// deadlock the caller that produced the notification.
 struct GuiOps {
-    host: Arc<PtyHost>,
+    host: Arc<SurfaceHost>,
     proxy: EventLoopProxy<UserEvent>,
     /// When the user last typed into each surface, so a text send can hold off
     /// while a draft is in progress. Shared with the event loop, which stamps

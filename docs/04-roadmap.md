@@ -227,14 +227,19 @@ of this through a picker yet; see [the Swift gap table](#not-implemented-in-the-
 Goal: an app update should not kill a running agent, and the typed agent model should
 show its history.
 
-- **Live process durability.** Decide with a two-day spike: a detached PTY host
-  (`berthd`, the app as a client, which the protocol was shaped for), or attach to
-  tmux/zellij. Then ship one. This is the only item that changes the process model.
-  Herdr has already shipped the client half, and its recovery contract is the one to
-  keep: a kept terminal recovers with a fresh shell and **never reruns the task**, a
-  normal exit still ends it, and the lost program's last screen can be shown above the
-  new shell behind a divider, consumed once. See
-  [docs/13-herdr-teardown.md](13-herdr-teardown.md) §4.
+- **Live process durability.** Decided 2026-12-11: a detached PTY host, `berthd`,
+  with the portable window as its client. tmux/zellij is rejected as the primary
+  mechanism because it would sit between every program and the 0.15 reader-side
+  floor. The daemon owns the PTYs and the screen, the app keeps the domain state, and
+  attach is a locked screen snapshot plus a reliable byte stream. The AppKit shell
+  cannot join until Ghostty exposes an external PTY. Slices 1–3 shipped in
+  [docs/14-durability.md](14-durability.md): the window starts or connects to the
+  daemon and adopts the live surface across a relaunch; slices 4–5 (supervision and
+  crash recovery) stay open. Herdr's recovery contract is kept verbatim: a kept
+  terminal recovers with a fresh shell and **never reruns the task**, a normal exit
+  still ends it, and the lost program's last screen can be shown above the new shell
+  behind a divider, consumed once
+  ([docs/13-herdr-teardown.md](13-herdr-teardown.md) §4).
 - **Agent inbox**: persist the per-agent timeline (state transitions, notifications,
   cost) and show it in a panel; the events already exist, this is storage and UI.
   **Landed in 0.29.0** for the portable window: the core records registration,
@@ -275,8 +280,10 @@ show its history.
 
 **Done when:** relaunching or updating the app leaves agent sessions alive, and a
 workspace's inbox shows every transition since it was created, up to the 1000-entry
-cap. The inbox half holds in the portable window as of 0.29.0; the durability half is
-still open.
+cap. The inbox half holds in the portable window as of 0.29.0. The durability half
+now holds there too: a window restart adopts the live process instead of respawning
+it ([docs/14-durability.md](14-durability.md)). The AppKit shell still owns its PTYs
+in one process, and daemon supervision and crash recovery are slices 4–5.
 
 ## 1.0 — Distribution and the macOS shell (≈2 weeks)
 
@@ -354,7 +361,7 @@ not an oversight.
 | Notification filters, sound | 0.18 |
 | Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18 |
 | Accessibility beyond the pane, high contrast | 0.18 |
-| Live process durability (detached PTY host or tmux attach) | 0.18 |
+| Live process durability (detached PTY host or tmux attach) | 0.18, slices 1–3 in [14-durability.md](14-durability.md); 4–5 open |
 | Herdr: a kept core recovers with a fresh shell and never reruns the task; last screen optional | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
 | Herdr: OSC 7501 program status and OSC 7577 program resume as sources into the typed model | **0.26.0** (7577 carried, unverified) |
 | Herdr: `berth wait`, parent/child links, report-back into the parent's pane | **0.26.0** |

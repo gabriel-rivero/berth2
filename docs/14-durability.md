@@ -1,0 +1,287 @@
+# Durability: a detached PTY host
+
+Status: decided 2026-12-11. Slices 1–3 have landed
+([Slices](#slices)): the portable window is a client of a detached `berthd` and
+adopts the live surface across a relaunch. Slices 4–5 (supervision, clean
+shutdown, crash recovery) stay open.
+
+The question: an app quit or update must not kill a running agent. Today every
+PTY dies with the window process, whether that is `berth-gui` or the AppKit
+shell.
+
+## Decision
+
+**`berthd` owns the terminals.** It is `berth-headless` promoted to a service:
+the same `SurfaceOps` seam, the same `vt100` engine, one detached process.
+Shells call it instead of spawning PTYs in-process and render the screen it
+streams.
+
+**Domain state stays in the app.** Workspaces, panes, agents, attention and the
+inbox do not move. The daemon is a resource layer: PTY, parser, scrollback,
+screen metadata, foreground pid. This is exactly the split `SurfaceOps` already
+draws (`docs/02-architecture.md` §2.3), moved from a trait call to a socket
+call. Moving the domain core into the daemon is a v2 question, not this one:
+the GUI reads `AppState` and `ScreenView` directly in thousands of places, and
+none of the durability promise needs it.
+
+**tmux/zellij is rejected as the primary mechanism.** It would sit between
+every program and Berth's parser, and the 0.15 terminal floor depends on that
+parser seeing the program's raw bytes: synchronized output, the Kitty keyboard
+protocol, OSC 8 spans, styled underlines, reflow and prompt marks are all Berth
+features on the reader side. tmux owns its own screen, so each of those works
+only through passthrough, which varies by tmux version and is dropped for the
+older ones. It also imports a configuration format and a keybinding layer, and
+the typed agent model would be reading a screen tmux already rewrote.
+
+## Not solved here: the AppKit shell
+
+`ghostty_surface_new` owns the PTY and there is no external-PTY or feed-output
+API in the vendored Ghostty 1.4.0 (`vendor/ghostty/include/ghostty.h` exports
+no PTY entry point). GhosttyKit therefore cannot render a surface whose PTY
+lives in another process. Decisions A1/A2 in `docs/02-architecture.md` stand.
+
+That leaves the macOS AppKit shell out of this milestone. Its options at 1.0
+are, in order of cost:
+
+1. tmux attach inside a Ghostty surface, accepting the floor regression above;
+2. an attach client rendered *into* a Ghostty surface (a terminal inside a
+   terminal), which is tmux rebuilt with the socket as the protocol;
+3. Ghostty gains an external PTY and the AppKit shell attaches natively.
+
+The portable window is the one shell this design covers, and it is the one
+that runs on all three platforms. The 0.18 done criterion does not name a
+shell; the AppKit gap is recorded in `docs/04-roadmap.md` so it is a decision.
+The concrete recover-on-attach rule is unchanged: a kept terminal recovers
+with a fresh shell and never reruns the task, a normal exit still ends it, and
+a lost program's last screen can be shown above the new shell behind a divider
+and is consumed once (`docs/13-herdr-teardown.md` §4).
+
+## Failure domains
+
+Durability is not one behaviour. Each row needs its own rule:
+
+| Event | Terminals | Agents | Rule |
+| --- | --- | --- | --- |
+| App quit, restart or update | Keep running | Keep running | Client reattaches; nothing is respawned |
+| Daemon crash or kill | Die | Die | Fresh shell, last screen optional above it, **never rerun the task** |
+| Child program exits | Surface stays, dead | `errored` (`process_exit`) | A normal exit always ends it; no silent restart |
+| Machine reboot | Die | Die | Today's restore from `session.json` (resume argv when a hook recorded a session id) |
+| Protocol version skew | Either | Either | App restarts a stale daemon after saving, then restores; the only case where an update ends programs |
+
+The last row is why the daemon protocol is additive and versioned
+(`system.hello`), and why the daemon should outlive app updates rather than be
+restarted on every launch.
+
+## Ownership
+
+| Resource | Owner | Notes |
+| --- | --- | --- |
+| PTY master/slave, child process | daemon | Same `portable-pty` path as today |
+| Grid, scrollback, side channels, `ScreenView` | daemon | Both sides parse; see risks |
+| `pid_info`, resize, write, close | daemon | `SurfaceOps` methods over the wire |
+| `AppState`, protocol server, agents, inbox | app | Unchanged |
+| `session.json`, `journal.ndjson` | app | Single writer; the daemon's registry is disposable |
+| Config (`config.json`) | app | Pushes terminal options to the daemon at spawn |
+
+Two sockets: the app keeps the automation socket (`docs/03-protocol.md`), and
+the daemon listens on `<runtime>/berthd.sock` (`\.\pipe\berthd-<user>` on
+Windows), `0600`, same uid check and the same token as today. Clients never
+need the daemon socket; it is an internal dependency of a shell. The app
+exposes the daemon's surfaces through its own protocol.
+
+## Attach wire
+
+The daemon is the `SurfaceOps` server. The verbs a shell needs are small. They
+are bare names, not the app protocol's `surface.*`, because this socket is a
+shell's private dependency:
+
+| method | returns |
+| --- | --- |
+| `spawn {surface_id, argv, env, cwd, cols, rows}` | `{pid, tty, cols, rows}`: idempotent by id; an existing live id is adopted, not respawned |
+| `attach {surface_id, sub_id}` | a snapshot frame, then a byte stream |
+| `detach {surface_id, sub_id}` | `{}` |
+| `write {surface_id, data}` | `{}` (base64 input) |
+| `resize {surface_id, cols, rows, pixel_width?, pixel_height?}` | `{}` |
+| `read_text {surface_id, scope, max_bytes?}` | `{text, truncated}` |
+| `scrollback {surface_id, from, rows}` | `{lines, total}` |
+| `pid_info {surface_id}` | `{pid, comm, argv}` |
+| `close {surface_id}` | `{}` |
+| `list {}` | live surfaces and their shape |
+| `digest {surface_id}` | the daemon's canonical view, for parity checks |
+
+**The snapshot is taken under the read lock the streamer feeds through, and the
+subscription is registered in the same critical section.** In the extracted
+`SurfaceState` that lock is the scanner mutex `feed` holds
+(`core/crates/berth-headless/src/lib.rs:633`), so a lock, snapshot, subscribe
+sequence cannot interleave with a read. That is what makes attach lossless: no
+byte is missed between the screen image and the first streamed chunk, and none
+is replayed. The repaint is built from `ScreenView`, one absolute cursor move
+per row, so it carries every attribute a cell has: 24-bit colours, underline
+style and colour, strikethrough, blink and OSC 8 hyperlinks. `reflow.rs` proved
+the same round trip first for resize
+(`core/crates/berth-headless/src/reflow.rs:37`, tests at `:171`). The meta frame
+therefore carries only what cells cannot: title, cwd, bell count, progress,
+cell pixels, cursor shape and visibility, mouse and keyboard modes, bracketed
+paste, alternate-screen and synchronized-output flags, Kitty flags, and the
+prompt marks rebased to the visible screen.
+
+**The stream is reliable, not the event ring.** Output is base64 in NDJSON
+frames on the attach connection (`output {surface_id, data}`),
+never in the 1024-entry replay ring, because a dropped terminal frame is a
+corrupt screen while a dropped notification is not. The existing raw tap cannot
+serve attach either: it is a 1 MiB buffer drained by its first reader
+(`MAX_OUTPUT_TAP`, `core/crates/berth-headless/src/lib.rs:39`), so attach needs
+its own fan-out, one queue per connection. A client that falls past the 4 MiB
+cap has its connection closed and must attach again, which is lossless by
+construction above; S4 turns that close into an explicit `resync` marker.
+Chunks are the reader's 16 KiB reads, so 33 % base64 overhead costs nothing
+measurable on a local socket (round trip measured at 0.05 ms p99,
+`docs/02-architecture.md` §9).
+
+**Scrollback is paged, not replayed.** Attach sends the visible screen only.
+The client pulls `scrollback` pages when the user scrolls past what it has.
+Pages are plain text in S2; styled pages are S4. This bounds attach to one
+screen of data and keeps a 10,000-line buffer from costing a multi-megabyte
+handshake. Prompt marks older than the visible screen are dropped on attach and
+come back with paged scrollback.
+
+**A resize reattaches.** The daemon reflows at the new width, which a client
+cannot reproduce from its old grid, so the window asks for a new snapshot at
+the new size instead of resizing its local copy. The attach names a
+`sub_id` and the old subscription is detached first, so the byte flow never
+doubles. A lagging connection that is closed has the same cost: one reattach.
+
+## Client side
+
+The GUI must end up with the same `ScreenView` it paints today, for every
+surface. That seam exists: `SurfaceState`
+(`core/crates/berth-headless/src/lib.rs:611`) holds the grid, side channels and
+every screen reader, and `SurfaceState::feed` runs bytes through the same
+scanner the PTY reader uses (`:633`). `PtyHost` delegates to it. A remote
+surface owns one `SurfaceState`, feeds it the socket stream, and answers
+`screen_view` identically, including marks and styles, because it is the same
+scanner.
+
+The window now binds its `host` to `Local(PtyHost) | Remote(SurfaceClient)`
+through `SurfaceHost` (`core/crates/berth-headless/src/host.rs`). No paint,
+hit-test, selection, copy-mode or prompt code changes, because they all read
+`ScreenView`; input and PTY mutations go to the daemon.
+
+## Slices
+
+Each slice is demoable and leaves the tree runnable.
+
+1. **`SurfaceState` extraction** (1 session). Lift the reader bundle and the
+   screen readers out of `PtyHost`; no behaviour change. Done when the crate
+   tests and the portable window build and run against the in-process host.
+   **Landed 2026-12-11**: the parser, side channels and every screen reader now
+   live in `SurfaceState`, `PtyHost` delegates, and
+   `given_bytes_fed_to_a_detached_state_then_the_screen_view_matches_a_pty_surface`
+   proves the pipeline renders from bytes with no PTY. 158 tests green, clippy
+   clean, `berth-gui` checks.
+2. **Daemon and attach** (2–3 sessions). Surface verbs, attach handshake, byte
+   stream, paged scrollback, `RemoteSurface` client. Done when an integration
+   test attaches a second process to a running surface, types, resizes, scrolls,
+   and asserts the two `ScreenView`s match (text, cursor, marks, styles) after
+   a redraw, and when a client disconnect leaves the surface running.
+   **Landed 2026-12-11**: `berthd` (`src/bin/berthd.rs`) serves spawn, attach,
+   write, resize, read, scrollback paging, pid info, digest, close and list on
+   `berthd.sock`, uid- and token-gated; `SurfaceClient` matches responses by id
+   and feeds the stream into a local `SurfaceState`. The acceptance test is
+   `core/crates/berth-headless/tests/attach.rs`: parity by canonical digest,
+   live output after attach, resize, 60 lines of scrollback, and a second
+   process finding the same pid and screen after the first disconnects. Also
+   landed: per-subscription `detach`, so a resize reattaches without doubling
+   the stream. Still open: styled scrollback pages and `resync` instead of a
+   closed connection.
+3. **Portable window as a client** (2 sessions). Start or connect to the
+   daemon at launch, adopt live surfaces by id instead of respawning, reattach
+   after an app restart. This is the slice that ships the promise. Done when an
+   app restart during `claude` leaves the agent in the same state at the same
+   prompt, and a second launch raises the window (closes the 0.16 single-instance
+   gap).
+   **Landed 2026-12-11**: the window connects to `berthd`, starts it detached
+   (`setsid`/`DETACHED_PROCESS`) when it is missing, and adopts existing ids by
+   suppressing the restore close and letting the idempotent spawn find the live
+   process. Verified end to end: a first window spawned a shell (pid 34177) in
+   `berthd`, the window exited, commands typed into the daemon landed, and a
+   second window restored one session, reattached at 142x37 with the recorded
+   prompt and scrollback, and the daemon still reported that same pid. A second
+   launch still raises the window on Windows only; the single-instance gap on
+   macOS/Linux is unchanged.
+4. **Lifecycle and packaging** (1–2 sessions). Readiness handshake, clean
+   shutdown save on SIGTERM, stale socket recovery, launchd/systemd/Task entry,
+   version check and restart-on-skew. Done when a reboot brings the daemon up
+   before the app and `berth ls` works with no window open.
+5. **Crash recovery contract** (1 session). Daemon death: fresh shell, last
+   screen once behind a divider when `scrollbackRestore` is on, never a rerun.
+   Done when `kill -9` on the daemon during an agent run leaves a shell with the
+   last screen above it and no task restarted.
+
+Out of scope: the AppKit shell (above), multi-user or remote daemons (SSH is a
+stated non-goal), tmux, moving the domain core.
+
+## Risks
+
+- **Double parsing.** The daemon parses for readback and the client parses for
+  paint; 8 panes of spinners fit the current 0.0–0.2 % idle budget with
+  headroom, but it is unmeasured. If S2 misses the budget, the wire changes to
+  damage frames over `screen_view` with the same attach contract and snapshot;
+  nothing else in the design moves.
+- **Snapshot fidelity.** Every cell attribute travels in the repaint and every
+  non-cell mode in the meta frame; the risk is a mode the repaint does not emit.
+  The S2 test compares canonical digests, so a missing mode fails the suite
+  instead of showing up as a styled row that turns plain after a restart.
+- **Security.** The daemon socket inherits the automation model (uid + token,
+  `0600`, per-user pipe ACL) and refuses a foreign uid before the handshake, as
+  `berth-server` does. A daemon that accepts any local connection is worse than
+  no daemon: it hands out every terminal. The token is the same file the app
+  uses, so `local` mode authenticates the same way.
+- **Dropped connections.** A connection that falls behind is closed; its
+  subscriptions stay registered but inert until the surface closes, because
+  there is no `detach` verb yet. S4 adds detach and removes them.
+- **Version skew.** An app update that bumps the daemon protocol must not kill
+  agents. Keep frames additive, gate on `system.hello`, and only restart a
+  daemon whose protocol is too old, after saving.
+- **Process lifetime.** The daemon must not be in the app's process group, job
+  object or session: `setsid` on Unix, a detached process group on Windows.
+  Otherwise closing the terminal that launched it takes the agents with it.
+- **Adoption, not respawn.** `PtyHost::spawn` is already idempotent by surface
+  id, but the app's restore path resets the tree first: `store::restore_with`
+  calls `state.reset(ops)` and closes every PTY before respawning
+  (`core/crates/berth-core/src/store.rs:400`). A client that resets before it
+  asks the daemon kills exactly what it was meant to preserve. The adapter must
+  ask for the live set first, adopt those ids, and only reset the rest.
+- **Hooks when no app is running.** A daemon with no app has no agent model,
+  so `berth agent-set` from a hook fails until S3. Read/send work. The daemon
+  also hands its own environment to every child, so an inherited
+  `BERTH_SOCKET_PATH` (or a stale token) reaches the shell; S3 must inject the
+  app's endpoint deliberately and clear the rest.
+- **Windows ConPTY.** The daemon owns the ConPTY handles, so they survive app
+  death; this is compile- and CI-tested today but not manually smoked.
+
+## Open questions
+
+1. One daemon per user (shared by every window and instance) or one per app
+   instance? This design assumes per user, with the app owning selection state.
+2. Does `berth` fall back to the daemon for `ls`/`read`/`send` when the app is
+   closed? S2 says yes for terminals; agent verbs need S3.
+3. Scrollback page size and whether pages carry styles or plain text.
+4. Should the daemon persist last screens on crash (`scrollbackRestore`) or
+   leave the last screen to the client's cached copy?
+
+## Evidence
+
+- Reader seam: `core/crates/berth-headless/src/lib.rs:611` (`SurfaceState`),
+  `:633` (`feed`), `:650` (`screen_view`), `:1412` (PTY reader).
+- Attach wire and client: `core/crates/berth-headless/src/attach.rs` (repaint,
+  digest, `SurfaceClient`), `src/daemon.rs` (verbs, snapshot, stream),
+  `src/bin/berthd.rs`; acceptance in `tests/attach.rs`.
+- Repaint primitive and its tests: `core/crates/berth-headless/src/reflow.rs:37`,
+  `:171`.
+- Protocol ring and backpressure: `docs/03-protocol.md` §1 and §3.
+- GUI paint consumers: `core/crates/berth-gui/src/main.rs:3483` (`paint`),
+  `:4182`, `:4318`, and the other `screen_view` call sites.
+- Ghostty constraint: `docs/02-architecture.md` §1 and decision A2; no PTY
+  entry point in `vendor/ghostty/include/ghostty.h`.
+- Competitor contract: `docs/13-herdr-teardown.md` §4.

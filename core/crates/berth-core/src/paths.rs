@@ -93,6 +93,30 @@ pub fn socket_path() -> PathBuf {
     default_socket_path()
 }
 
+/// The surface daemon's endpoint. Separate from the automation socket so the
+/// app can serve one while `berthd` serves the other.
+pub fn daemon_socket_path() -> PathBuf {
+    if let Some(path) = env_path("BERTH_DAEMON_SOCKET_PATH") {
+        return path;
+    }
+    #[cfg(windows)]
+    {
+        let user = env_string("USERNAME").unwrap_or_else(|| "default".into());
+        let user: String = user
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        return PathBuf::from(format!(r"\\.\pipe\berthd-{user}"));
+    }
+    #[cfg(not(windows))]
+    {
+        match socket_path().parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join("berthd.sock"),
+            _ => PathBuf::from("berthd.sock"),
+        }
+    }
+}
+
 #[cfg(windows)]
 fn default_socket_path() -> PathBuf {
     let user = env_string("USERNAME").unwrap_or_else(|| "default".into());

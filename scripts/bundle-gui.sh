@@ -30,6 +30,12 @@ CLI="core/target/$CONFIG/berth"
 if [[ -x "$CLI" ]]; then
   cp "$CLI" "$APP/Contents/MacOS/berth"
 fi
+# The window starts the surface daemon from its own directory. Without it the
+# window falls back to owning PTYs in-process.
+DAEMON="core/target/$CONFIG/berthd"
+if [[ -x "$DAEMON" ]]; then
+  cp "$DAEMON" "$APP/Contents/MacOS/berthd"
+fi
 
 # The window itself is the bundle executable. A launcher script here would make
 # the running code a nested binary with no bundle identity, and macOS refuses

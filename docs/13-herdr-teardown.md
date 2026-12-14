@@ -180,9 +180,11 @@ oversight.
   parent/child links and `berth report`, and draft-aware `surface.send_text`.
 - Item 7's UI half is in the portable window: the settings cog and sidebar toggle ride in
   the footer, and tabs are shaped pills with hover state.
-- Item 1 (the core owns the PTYs) did **not** land; durability keeps its own design doc, and
-  this pass deliberately left the process model alone. `berth report` and `berth wait` work
-  today because the app already owns the PTYs, so nothing here depends on `berthd`.
+- Item 1 (the core owns the PTYs) did **not** land; durability now has its design doc,
+  [14-durability.md](14-durability.md): the daemon owns the PTYs and the screen, the app
+  keeps the domain state, and the portable window attaches. This pass deliberately left
+  the process model alone. `berth report` and `berth wait` work today because the app
+  already owns the PTYs, so nothing here depends on `berthd`.
 - Item 6 (layouts on disk) and the peek overlay (item 7's other half) are still open.
 - The OSC 7577 body is carried but unverified: the spec's mac-and-token check is not
   implemented, so no resume command is trusted yet.

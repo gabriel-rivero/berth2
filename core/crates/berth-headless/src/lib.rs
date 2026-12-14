@@ -8,7 +8,10 @@
 //! protocol, so the end-to-end criterion (create, type, read back) runs without
 //! a display or Ghostty.
 
+pub mod attach;
 pub mod cursor;
+pub mod daemon;
+pub mod host;
 pub mod keys;
 pub mod kitty;
 pub mod prompt;
@@ -566,7 +569,7 @@ fn decode_base64(data: &[u8]) -> Option<String> {
     String::from_utf8(decode_base64_bytes(data)?).ok()
 }
 
-fn decode_base64_bytes(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64_bytes(data: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(data.len() * 3 / 4);
     let mut accumulator = 0u32;
     let mut bits = 0u8;
@@ -594,23 +597,410 @@ fn decode_base64_bytes(data: &[u8]) -> Option<Vec<u8>> {
 
 type Parser = Box<dyn TerminalEngine>;
 
-/// A live PTY-backed terminal and its parsed screen.
+/// A live PTY-backed terminal: the master handle and child control around a
+/// `SurfaceState`.
 struct Surface {
     /// Kept for resize and foreground-process queries.
     master: Mutex<Box<dyn MasterPty + Send>>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    state: Arc<SurfaceState>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    pid: u32,
+    tty: String,
+}
+
+/// One surface's parser, scrollback and side channels, independent of where
+/// the bytes come from. The PTY reader feeds it today; an attach client feeds
+/// the same bytes over the socket and gets the same `ScreenView`.
+pub struct SurfaceState {
     screen: Arc<Mutex<Parser>>,
     meta: Arc<Mutex<ScreenMeta>>,
     images: Arc<Mutex<Vec<ImageView>>>,
     kitty: Arc<Mutex<HashMap<u32, KittyImage>>>,
     style: Arc<Mutex<StyleState>>,
     prompts: Arc<Mutex<prompt::PromptMarks>>,
-    /// Buffered output text while a shell has subscribed to it.
-    output: Arc<Mutex<Vec<u8>>>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    pid: u32,
-    tty: String,
+    /// The PTY input side. A remote client never writes through it.
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     alive: Arc<AtomicBool>,
+    /// Raw bytes kept while a shell has subscribed to them.
+    output: Option<Arc<Mutex<Vec<u8>>>>,
+    graphics: bool,
+    scrollback: usize,
+    backend: Backend,
+    /// Side-channel state that has to survive a read boundary.
+    scanner: Mutex<SideChannelScanner>,
+    /// Attached clients that receive every output chunk after their snapshot.
+    subscribers: Mutex<Vec<(u64, SurfaceSink)>>,
+}
+
+/// One output chunk or the child's exit, delivered to an attached client.
+#[derive(Debug, Clone)]
+pub enum SurfaceEvent {
+    Output(Vec<u8>),
+    Exit,
+}
+
+/// A receiver of `SurfaceEvent`s. The attach server turns these into socket
+/// frames; a local surface has none.
+pub type SurfaceSink = Arc<dyn Fn(SurfaceEvent) + Send + Sync>;
+
+impl SurfaceState {
+    /// State for a surface this process does not own: the same parser and side
+    /// channels, fed by an attach stream instead of a PTY.
+    pub fn client(
+        backend: Backend,
+        cols: u16,
+        rows: u16,
+        scrollback: usize,
+        graphics: bool,
+    ) -> Arc<Self> {
+        let meta = Arc::new(Mutex::new(ScreenMeta::default()));
+        let images = Arc::new(Mutex::new(Vec::new()));
+        let screen = Arc::new(Mutex::new(engine::create(
+            backend,
+            rows,
+            cols,
+            scrollback,
+            graphics,
+            Arc::clone(&meta),
+            Arc::clone(&images),
+        )));
+        Arc::new(Self {
+            screen,
+            meta,
+            images,
+            kitty: Arc::new(Mutex::new(HashMap::new())),
+            style: Arc::new(Mutex::new(StyleState::default())),
+            prompts: Arc::new(Mutex::new(prompt::PromptMarks::default())),
+            writer: Arc::new(Mutex::new(Box::new(io::sink()))),
+            alive: Arc::new(AtomicBool::new(true)),
+            output: Some(Arc::new(Mutex::new(Vec::new()))),
+            graphics,
+            scrollback,
+            backend,
+            scanner: Mutex::new(SideChannelScanner::default()),
+            subscribers: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// Feed terminal output through the parser and the side channels. One
+    /// call per read; the caller answers any queued queries.
+    pub fn feed(&self, bytes: &[u8]) {
+        let mut scanner = lock(&self.scanner);
+        scanner.feed(bytes, self);
+        let subscribers = lock(&self.subscribers);
+        if subscribers.is_empty() {
+            return;
+        }
+        let chunk = bytes.to_vec();
+        for (_, sink) in subscribers.iter() {
+            sink(SurfaceEvent::Output(chunk.clone()));
+        }
+    }
+
+    /// Snapshot the screen and start streaming, atomically with respect to the
+    /// reader. `respond` runs under that lock, so a caller can write the
+    /// snapshot to its socket before the first streamed chunk is queued.
+    /// `subscription` lets the same client detach an earlier attach.
+    pub fn attach(&self, subscription: u64, respond: impl FnOnce(&ScreenView), sink: SurfaceSink) {
+        let _scan = lock(&self.scanner);
+        let view = self.screen_view();
+        respond(&view);
+        let mut subscribers = lock(&self.subscribers);
+        subscribers.retain(|(existing, _)| *existing != subscription);
+        subscribers.push((subscription, sink));
+    }
+
+    /// Stop streaming to one subscription. Its sink is inert once dropped.
+    pub fn detach(&self, subscription: u64) {
+        lock(&self.subscribers).retain(|(existing, _)| *existing != subscription);
+    }
+
+    /// Mark the child as gone and tell attached clients once.
+    pub fn mark_exited(&self) {
+        if !self.alive.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        for (_, sink) in lock(&self.subscribers).iter() {
+            sink(SurfaceEvent::Exit);
+        }
+    }
+
+    /// Copy the non-cell state a snapshot carries: title, cwd, bell count,
+    /// modes, cursor shape. Requests the old surface never answered are not
+    /// replayed.
+    pub fn apply_meta(&self, meta: &ScreenMeta) {
+        let mut current = lock(&self.meta);
+        current.title = meta.title.clone();
+        current.cwd = meta.cwd.clone();
+        current.bells = meta.bells;
+        current.progress = meta.progress;
+        current.cell_pixels = meta.cell_pixels;
+        current.is_synchronized_output_enabled = meta.is_synchronized_output_enabled;
+        current.kitty_keyboard_flags = meta.kitty_keyboard_flags;
+        current.cursor_style = meta.cursor_style;
+        current.is_focus_reporting_enabled = meta.is_focus_reporting_enabled;
+    }
+
+    /// Replace prompt marks with an attached surface's snapshot.
+    pub fn restore_marks(&self, marks: &[prompt::PromptMark]) {
+        lock(&self.prompts).restore(marks);
+    }
+
+    /// Apply a new grid size. An attached client calls this after it asks the
+    /// daemon to resize, so its local parser stays in step.
+    pub fn resize(&self, rows: u16, cols: u16) {
+        let images_clear = lock(&self.images).is_empty();
+        let mut engine = lock(&self.screen);
+        let (_, old_cols) = engine.size();
+        engine.resize(rows, cols, images_clear);
+        drop(engine);
+        lock(&self.style).clear();
+        // A column change re-wraps the history, so an absolute line recorded
+        // before it no longer names the same row. A row-only change keeps them.
+        if old_cols != cols {
+            lock(&self.prompts).clear();
+        }
+    }
+
+    /// Every prompt mark, oldest line first, for a snapshot.
+    pub fn marks(&self) -> Vec<prompt::PromptMark> {
+        lock(&self.prompts).all().copied().collect()
+    }
+
+    /// Replay text into the parser without recording styles or marks. Used for
+    /// the restored screen, which is plain text.
+    pub fn process(&self, bytes: &[u8]) {
+        lock(&self.screen).process(bytes);
+    }
+
+    /// Whether the child is still running. A dead child keeps its screen.
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Relaxed)
+    }
+
+    /// Drop terminal replies a remote surface must not send. The daemon already
+    /// answered the program; only the socket owner writes back.
+    pub fn discard_responses(&self) {
+        lock(&self.meta).responses.clear();
+    }
+
+    /// `(rows, cols)` of the grid.
+    pub fn size(&self) -> (u16, u16) {
+        lock(&self.screen).size()
+    }
+
+    /// Snapshot the visible screen for a renderer.
+    pub fn screen_view(&self) -> ScreenView {
+        let engine = lock(&self.screen);
+        let (rows, cols) = engine.size();
+        let cursor = engine.cursor();
+        let first_line = engine.scrollback_len().saturating_sub(engine.scrollback());
+        let styles = lock(&self.style);
+        let mut cells = Vec::with_capacity(usize::from(rows) * usize::from(cols));
+        for row in 0..rows {
+            for col in 0..cols {
+                let cell = engine.cell(row, col);
+                cells.push(match cell {
+                    Some(cell) => {
+                        let extended = styles.get(first_line + usize::from(row), col);
+                        let underline_style = extended
+                            .map(|style| style.underline)
+                            .filter(|style| *style != style::UnderlineStyle::None)
+                            .unwrap_or(if cell.underline {
+                                style::UnderlineStyle::Single
+                            } else {
+                                style::UnderlineStyle::None
+                            });
+                        CellView {
+                            contents: cell.contents,
+                            fg: cell.fg,
+                            bg: cell.bg,
+                            bold: cell.bold,
+                            dim: cell.dim,
+                            italic: cell.italic,
+                            underline: cell.underline
+                                || underline_style != style::UnderlineStyle::None,
+                            inverse: cell.inverse,
+                            wide: cell.wide,
+                            wide_continuation: cell.wide_continuation,
+                            strikethrough: extended.is_some_and(|style| style.strikethrough),
+                            underline_style,
+                            underline_color: extended.and_then(|style| style.underline_color),
+                            hyperlink: extended.and_then(|style| style.hyperlink.clone()),
+                            blink: extended.is_some_and(|style| style.blink),
+                        }
+                    }
+                    None => CellView {
+                        contents: " ".into(),
+                        ..CellView::default()
+                    },
+                });
+            }
+        }
+        let images = lock(&self.images).clone();
+        let placeholders = lock(&self.kitty).values().cloned().collect();
+        let (is_synchronized_output_enabled, kitty_keyboard_flags, cursor_style, focus) = {
+            let meta = lock(&self.meta);
+            (
+                meta.is_synchronized_output_enabled,
+                meta.kitty_keyboard_flags,
+                meta.cursor_style,
+                meta.is_focus_reporting_enabled,
+            )
+        };
+        ScreenView {
+            cols,
+            rows,
+            cursor,
+            cursor_hidden: engine.cursor_hidden(),
+            scrollback_len: engine.scrollback_len(),
+            scrollback: engine.scrollback(),
+            bracketed_paste: engine.bracketed_paste(),
+            mouse_mode: engine.mouse_mode(),
+            mouse_encoding: engine.mouse_encoding(),
+            cells,
+            images,
+            placeholders,
+            is_synchronized_output_enabled,
+            kitty_keyboard_flags,
+            cursor_style,
+            is_focus_reporting_enabled: focus,
+            alternate_screen: engine.alternate_screen(),
+            prompt_marks: {
+                let marks = lock(&self.prompts);
+                marks.visible(
+                    engine.scrollback_len().saturating_sub(engine.scrollback()),
+                    rows,
+                )
+            },
+        }
+    }
+
+    /// Terminal events the grid does not carry: title, cwd, bell count, OSC
+    /// progress, clipboard writes and notification requests.
+    pub fn screen_meta(&self) -> ScreenMeta {
+        lock(&self.meta).clone()
+    }
+
+    /// Clear the pending clipboard and notification requests after handling.
+    pub fn take_screen_meta_requests(&self) -> ScreenMeta {
+        let mut meta = lock(&self.meta);
+        ScreenMeta {
+            title: meta.title.clone(),
+            cwd: meta.cwd.clone(),
+            bells: meta.bells,
+            progress: meta.progress,
+            clipboard: meta.clipboard.take(),
+            notification: meta.notification.take(),
+            cell_pixels: meta.cell_pixels,
+            is_synchronized_output_enabled: meta.is_synchronized_output_enabled,
+            kitty_keyboard_flags: meta.kitty_keyboard_flags,
+            cursor_style: meta.cursor_style,
+            is_focus_reporting_enabled: meta.is_focus_reporting_enabled,
+            clipboard_read: meta.clipboard_read.take(),
+            agent_status: meta.agent_status.take(),
+            agent_resume: meta.agent_resume.take(),
+            // Replies belong to the reader, which writes them to the PTY; the
+            // window must not take them or the program waits forever.
+            responses: Vec::new(),
+        }
+    }
+
+    /// Scroll the view up by `rows` history lines. Returns the offset actually
+    /// applied, which the caller can clamp and mirror.
+    pub fn set_scrollback(&self, rows: usize) -> usize {
+        let mut engine = lock(&self.screen);
+        engine.set_scrollback(rows);
+        engine.scrollback()
+    }
+
+    /// Scroll back to the live screen.
+    pub fn reset_scrollback(&self) {
+        lock(&self.screen).set_scrollback(0);
+    }
+
+    /// Plain text between two cells of the visible view, used by the clipboard.
+    #[allow(clippy::too_many_arguments)]
+    pub fn contents_between(
+        &self,
+        start_row: u16,
+        start_col: u16,
+        end_row: u16,
+        end_col: u16,
+    ) -> String {
+        let engine = lock(&self.screen);
+        engine.contents_between(start_row, start_col, end_row, end_col)
+    }
+
+    /// The whole scrollback plus the live screen, oldest line first. Reading
+    /// it walks the view once per screenful and restores the caller's offset.
+    pub fn scrollback_lines(&self) -> Vec<String> {
+        let mut engine = lock(&self.screen);
+        let (rows, _) = engine.size();
+        let rows = rows as usize;
+        let len = engine.scrollback_len();
+        let offset = engine.scrollback();
+        let mut lines = vec![String::new(); len + rows];
+        let mut at = 0;
+        loop {
+            engine.set_scrollback(at);
+            let text = engine.screen_text();
+            let start = len - at.min(len);
+            for (index, line) in text.lines().enumerate().take(rows) {
+                if start + index < lines.len() {
+                    lines[start + index] = line.to_string();
+                }
+            }
+            if at >= len {
+                break;
+            }
+            at = (at + rows).min(len);
+        }
+        engine.set_scrollback(offset);
+        while lines.last().is_some_and(|line| line.is_empty()) {
+            lines.pop();
+        }
+        lines
+    }
+
+    /// One visible row as text, for word selection.
+    pub fn line_text(&self, row: u16) -> String {
+        lock(&self.screen).line_text(row)
+    }
+
+    /// Absolute lines a program marked as a prompt start, oldest first, so a
+    /// window can walk them with a chord.
+    pub fn prompt_lines(&self) -> Vec<usize> {
+        lock(&self.prompts).prompt_lines()
+    }
+
+    /// The prompt mark on one absolute line, if there is one. A jump targets a
+    /// line that is usually off screen, so the caller cannot read it from the
+    /// visible window of marks the screen view carries.
+    pub fn prompt_mark_at(&self, line: usize) -> Option<prompt::PromptMark> {
+        lock(&self.prompts)
+            .all()
+            .find(|mark| mark.line == line)
+            .copied()
+    }
+
+    /// Drain the raw output text that has accumulated since the last call.
+    pub fn take_output(&self) -> String {
+        let Some(output) = &self.output else {
+            return String::new();
+        };
+        let mut output = lock(output);
+        if output.is_empty() {
+            return String::new();
+        }
+        let bytes = std::mem::take(&mut *output);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// Whether this surface has any prompt mark at all.
+    pub fn has_prompt_marks(&self) -> bool {
+        !lock(&self.prompts).is_empty()
+    }
 }
 
 /// Terminal host for a headless shell. Cheap to put behind an `Arc`; all state
@@ -720,141 +1110,72 @@ impl PtyHost {
             .ok_or_else(|| CoreError::not_found(format!("no surface {surface_id}")))
     }
 
+    fn state(&self, surface_id: &str) -> Result<Arc<SurfaceState>, CoreError> {
+        Ok(Arc::clone(&self.surface(surface_id)?.state))
+    }
+
+    /// The screen state of a surface, for an attach server. Public so a daemon
+    /// can snapshot and subscribe without going through the PTY.
+    pub fn surface_state(&self, surface_id: &str) -> Result<Arc<SurfaceState>, CoreError> {
+        self.state(surface_id)
+    }
+
+    /// `(rows, cols)` of a live surface, without building a full `ScreenView`.
+    pub fn surface_size(&self, surface_id: &str) -> Result<(u16, u16), CoreError> {
+        Ok(self.state(surface_id)?.size())
+    }
+
+    /// Scrollback depth new surfaces get, and the capacity a client's parser
+    /// should mirror.
+    pub fn scrollback_capacity(&self) -> usize {
+        self.scrollback
+    }
+
+    /// Every live surface as `(id, pid, rows, cols, alive)`, for a daemon's
+    /// `list` verb.
+    pub fn surface_list(&self) -> Vec<(String, u32, u16, u16, bool)> {
+        let surfaces = lock(&self.surfaces);
+        surfaces
+            .iter()
+            .map(|(id, surface)| {
+                let (rows, cols) = surface.state.size();
+                (
+                    id.clone(),
+                    surface.pid,
+                    rows,
+                    cols,
+                    surface.state.is_alive(),
+                )
+            })
+            .collect()
+    }
+
     /// Snapshot the visible screen for a renderer. The headless protocol only
     /// needs text, but a GUI wants per-cell colors and the cursor.
     pub fn screen_view(&self, surface_id: &str) -> Result<ScreenView, CoreError> {
-        let surface = self.surface(surface_id)?;
-        let engine = lock(&surface.screen);
-        let (rows, cols) = engine.size();
-        let cursor = engine.cursor();
-        let first_line = engine.scrollback_len().saturating_sub(engine.scrollback());
-        let styles = lock(&surface.style);
-        let mut cells = Vec::with_capacity(usize::from(rows) * usize::from(cols));
-        for row in 0..rows {
-            for col in 0..cols {
-                let cell = engine.cell(row, col);
-                cells.push(match cell {
-                    Some(cell) => {
-                        let extended = styles.get(first_line + usize::from(row), col);
-                        let underline_style = extended
-                            .map(|style| style.underline)
-                            .filter(|style| *style != style::UnderlineStyle::None)
-                            .unwrap_or(if cell.underline {
-                                style::UnderlineStyle::Single
-                            } else {
-                                style::UnderlineStyle::None
-                            });
-                        CellView {
-                            contents: cell.contents,
-                            fg: cell.fg,
-                            bg: cell.bg,
-                            bold: cell.bold,
-                            dim: cell.dim,
-                            italic: cell.italic,
-                            underline: cell.underline
-                                || underline_style != style::UnderlineStyle::None,
-                            inverse: cell.inverse,
-                            wide: cell.wide,
-                            wide_continuation: cell.wide_continuation,
-                            strikethrough: extended.is_some_and(|style| style.strikethrough),
-                            underline_style,
-                            underline_color: extended.and_then(|style| style.underline_color),
-                            hyperlink: extended.and_then(|style| style.hyperlink.clone()),
-                            blink: extended.is_some_and(|style| style.blink),
-                        }
-                    }
-                    None => CellView {
-                        contents: " ".into(),
-                        ..CellView::default()
-                    },
-                });
-            }
-        }
-        let images = lock(&surface.images).clone();
-        let placeholders = lock(&surface.kitty).values().cloned().collect();
-        let (is_synchronized_output_enabled, kitty_keyboard_flags, cursor_style, focus) = {
-            let meta = lock(&surface.meta);
-            (
-                meta.is_synchronized_output_enabled,
-                meta.kitty_keyboard_flags,
-                meta.cursor_style,
-                meta.is_focus_reporting_enabled,
-            )
-        };
-        Ok(ScreenView {
-            cols,
-            rows,
-            cursor,
-            cursor_hidden: engine.cursor_hidden(),
-            scrollback_len: engine.scrollback_len(),
-            scrollback: engine.scrollback(),
-            bracketed_paste: engine.bracketed_paste(),
-            mouse_mode: engine.mouse_mode(),
-            mouse_encoding: engine.mouse_encoding(),
-            cells,
-            images,
-            placeholders,
-            is_synchronized_output_enabled,
-            kitty_keyboard_flags,
-            cursor_style,
-            is_focus_reporting_enabled: focus,
-            alternate_screen: engine.alternate_screen(),
-            prompt_marks: {
-                let marks = lock(&surface.prompts);
-                marks.visible(
-                    engine.scrollback_len().saturating_sub(engine.scrollback()),
-                    rows,
-                )
-            },
-        })
+        Ok(self.state(surface_id)?.screen_view())
     }
 
     /// Terminal events the grid does not carry: title, cwd, bell count, OSC
     /// progress, clipboard writes and notification requests.
     pub fn screen_meta(&self, surface_id: &str) -> Result<ScreenMeta, CoreError> {
-        let surface = self.surface(surface_id)?;
-        Ok(lock(&surface.meta).clone())
+        Ok(self.state(surface_id)?.screen_meta())
     }
 
     /// Clear the pending clipboard and notification requests after handling.
     pub fn take_screen_meta_requests(&self, surface_id: &str) -> Result<ScreenMeta, CoreError> {
-        let surface = self.surface(surface_id)?;
-        let mut meta = lock(&surface.meta);
-        let taken = ScreenMeta {
-            title: meta.title.clone(),
-            cwd: meta.cwd.clone(),
-            bells: meta.bells,
-            progress: meta.progress,
-            clipboard: meta.clipboard.take(),
-            notification: meta.notification.take(),
-            cell_pixels: meta.cell_pixels,
-            is_synchronized_output_enabled: meta.is_synchronized_output_enabled,
-            kitty_keyboard_flags: meta.kitty_keyboard_flags,
-            cursor_style: meta.cursor_style,
-            is_focus_reporting_enabled: meta.is_focus_reporting_enabled,
-            clipboard_read: meta.clipboard_read.take(),
-            agent_status: meta.agent_status.take(),
-            agent_resume: meta.agent_resume.take(),
-            // Replies belong to the reader, which writes them to the PTY; the
-            // window must not take them or the program waits forever.
-            responses: Vec::new(),
-        };
-        Ok(taken)
+        Ok(self.state(surface_id)?.take_screen_meta_requests())
     }
 
     /// Scroll the view up by `rows` history lines. Returns the offset actually
     /// applied, which the caller can clamp and mirror.
     pub fn set_scrollback(&self, surface_id: &str, rows: usize) -> Result<usize, CoreError> {
-        let surface = self.surface(surface_id)?;
-        let mut engine = lock(&surface.screen);
-        engine.set_scrollback(rows);
-        Ok(engine.scrollback())
+        Ok(self.state(surface_id)?.set_scrollback(rows))
     }
 
     /// Scroll back to the live screen.
     pub fn reset_scrollback(&self, surface_id: &str) -> Result<(), CoreError> {
-        let surface = self.surface(surface_id)?;
-        lock(&surface.screen).set_scrollback(0);
+        self.state(surface_id)?.reset_scrollback();
         Ok(())
     }
 
@@ -863,18 +1184,21 @@ impl PtyHost {
     pub fn is_alive(&self, surface_id: &str) -> bool {
         lock(&self.surfaces)
             .get(surface_id)
-            .map(|surface| surface.alive.load(Ordering::Relaxed))
+            .map(|surface| surface.state.is_alive())
             .unwrap_or(false)
     }
 
     /// Whether the program asked for focus in/out events (CSI ?1004).
     pub fn is_focus_reporting(&self, surface_id: &str) -> Result<bool, CoreError> {
-        Ok(lock(&self.surface(surface_id)?.meta).is_focus_reporting_enabled)
+        Ok(self
+            .state(surface_id)?
+            .screen_meta()
+            .is_focus_reporting_enabled)
     }
 
     /// The DECSCUSR style the program selected.
     pub fn cursor_style(&self, surface_id: &str) -> Result<CursorStyle, CoreError> {
-        Ok(lock(&self.surface(surface_id)?.meta).cursor_style)
+        Ok(self.state(surface_id)?.screen_meta().cursor_style)
     }
 
     /// Plain text between two cells of the visible view, used by the clipboard.
@@ -887,55 +1211,26 @@ impl PtyHost {
         end_row: u16,
         end_col: u16,
     ) -> Result<String, CoreError> {
-        let surface = self.surface(surface_id)?;
-        let engine = lock(&surface.screen);
-        Ok(engine.contents_between(start_row, start_col, end_row, end_col))
+        Ok(self
+            .state(surface_id)?
+            .contents_between(start_row, start_col, end_row, end_col))
     }
 
     /// The whole scrollback plus the live screen, oldest line first. Reading
     /// it walks the view once per screenful and restores the caller's offset.
     pub fn scrollback_lines(&self, surface_id: &str) -> Result<Vec<String>, CoreError> {
-        let surface = self.surface(surface_id)?;
-        let mut engine = lock(&surface.screen);
-        let (rows, _) = engine.size();
-        let rows = rows as usize;
-        let len = engine.scrollback_len();
-        let offset = engine.scrollback();
-        let mut lines = vec![String::new(); len + rows];
-        let mut at = 0;
-        loop {
-            engine.set_scrollback(at);
-            let text = engine.screen_text();
-            let start = len - at.min(len);
-            for (index, line) in text.lines().enumerate().take(rows) {
-                if start + index < lines.len() {
-                    lines[start + index] = line.to_string();
-                }
-            }
-            if at >= len {
-                break;
-            }
-            at = (at + rows).min(len);
-        }
-        engine.set_scrollback(offset);
-        while lines.last().is_some_and(|line| line.is_empty()) {
-            lines.pop();
-        }
-        Ok(lines)
+        Ok(self.state(surface_id)?.scrollback_lines())
     }
 
     /// One visible row as text, for word selection.
     pub fn line_text(&self, surface_id: &str, row: u16) -> Result<String, CoreError> {
-        let surface = self.surface(surface_id)?;
-        let engine = lock(&surface.screen);
-        Ok(engine.line_text(row))
+        Ok(self.state(surface_id)?.line_text(row))
     }
 
     /// Absolute lines a program marked as a prompt start, oldest first, so a
     /// window can walk them with a chord.
     pub fn prompt_lines(&self, surface_id: &str) -> Result<Vec<usize>, CoreError> {
-        let surface = self.surface(surface_id)?;
-        Ok(lock(&surface.prompts).prompt_lines())
+        Ok(self.state(surface_id)?.prompt_lines())
     }
 
     /// The prompt mark on one absolute line, if there is one. A jump targets a
@@ -946,31 +1241,20 @@ impl PtyHost {
         surface_id: &str,
         line: usize,
     ) -> Result<Option<prompt::PromptMark>, CoreError> {
-        let surface = self.surface(surface_id)?;
-        Ok(lock(&surface.prompts)
-            .all()
-            .find(|mark| mark.line == line)
-            .copied())
+        Ok(self.state(surface_id)?.prompt_mark_at(line))
     }
 
     /// Drain the raw output text that has accumulated since the last call.
     /// Empty when nothing has arrived, which is the common case: a shell only
     /// calls this when it is logging.
     pub fn take_output(&self, surface_id: &str) -> Result<String, CoreError> {
-        let surface = self.surface(surface_id)?;
-        let mut output = lock(&surface.output);
-        if output.is_empty() {
-            return Ok(String::new());
-        }
-        let bytes = std::mem::take(&mut *output);
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(self.state(surface_id)?.take_output())
     }
 
     /// Whether this surface has any prompt mark at all. Cheap enough for a
     /// window to poll every tick to decide whether to show the gutter.
     pub fn has_prompt_marks(&self, surface_id: &str) -> Result<bool, CoreError> {
-        let surface = self.surface(surface_id)?;
-        Ok(!lock(&surface.prompts).is_empty())
+        Ok(self.state(surface_id)?.has_prompt_marks())
     }
 }
 
@@ -1086,41 +1370,33 @@ impl SurfaceOps for PtyHost {
             lock(&screen).process(text.as_bytes());
         }
         let alive = Arc::new(AtomicBool::new(true));
-
-        spawn_reader(
-            reader,
-            ReaderShare {
-                screen: Arc::clone(&screen),
-                alive: Arc::clone(&alive),
-                writer: Arc::clone(&writer),
-                meta: Arc::clone(&meta),
-                images: Arc::clone(&images),
-                kitty: Arc::clone(&kitty),
-                style: Arc::clone(&style),
-                prompts: Arc::clone(&prompts),
-                output: Some(Arc::clone(&output)),
-                graphics: self.graphics,
-                scrollback: self.scrollback,
-                backend: self.backend,
-            },
-            Arc::clone(&self.waker),
-        );
-        spawn_waiter(child, Arc::clone(&alive), Arc::clone(&self.waker));
-
-        let surface = Arc::new(Surface {
-            master: Mutex::new(master),
-            writer,
+        let state = SurfaceState {
             screen,
             meta,
             images,
             kitty,
             style,
             prompts,
-            output,
+            writer: Arc::clone(&writer),
+            alive: Arc::clone(&alive),
+            output: Some(Arc::clone(&output)),
+            graphics: self.graphics,
+            scrollback: self.scrollback,
+            backend: self.backend,
+            scanner: Mutex::new(SideChannelScanner::default()),
+            subscribers: Mutex::new(Vec::new()),
+        };
+        let state = Arc::new(state);
+
+        spawn_reader(reader, Arc::clone(&state), Arc::clone(&self.waker));
+        spawn_waiter(child, Arc::clone(&state), Arc::clone(&self.waker));
+
+        let surface = Arc::new(Surface {
+            master: Mutex::new(master),
+            state,
             killer: Mutex::new(killer),
             pid,
             tty: tty.clone(),
-            alive,
         });
         lock(&self.surfaces).insert(surface_id, surface);
 
@@ -1147,7 +1423,7 @@ impl SurfaceOps for PtyHost {
         max_bytes: usize,
     ) -> Result<Readback, CoreError> {
         let surface = self.surface(surface_id)?;
-        let mut engine = lock(&surface.screen);
+        let mut engine = lock(&surface.state.screen);
         let text = match scope {
             ReadScope::Screen => engine.screen_text(),
             ReadScope::Scrollback => {
@@ -1165,7 +1441,7 @@ impl SurfaceOps for PtyHost {
         let Some(surface) = lock(&self.surfaces).remove(surface_id) else {
             return Ok(());
         };
-        surface.alive.store(false, Ordering::Relaxed);
+        surface.state.mark_exited();
         if let Ok(mut killer) = surface.killer.lock() {
             let _ = killer.kill();
         }
@@ -1205,28 +1481,18 @@ impl SurfaceOps for PtyHost {
                 pixel_height: pixel_height.min(u32::from(u16::MAX)) as u16,
             })
             .map_err(|error| CoreError::internal(format!("resize: {error}")))?;
-        let images_clear = lock(&surface.images).is_empty();
-        let mut engine = lock(&surface.screen);
-        let (_, old_cols) = engine.size();
-        engine.resize(rows, cols, images_clear);
-        drop(engine);
-        lock(&surface.style).clear();
-        // A column change re-wraps the history, so an absolute line recorded
-        // before it no longer names the same row. A row-only change keeps them.
-        if old_cols != cols {
-            lock(&surface.prompts).clear();
-        }
+        surface.state.resize(rows, cols);
         if let Some((pixel_width, pixel_height)) = pixels {
             let width = (pixel_width / u32::from(cols)).min(u32::from(u16::MAX)) as u16;
             let height = (pixel_height / u32::from(rows)).min(u32::from(u16::MAX)) as u16;
-            lock(&surface.meta).cell_pixels = Some((width, height));
+            lock(&surface.state.meta).cell_pixels = Some((width, height));
         }
         Ok(())
     }
 
     fn pid_info(&self, surface_id: &str) -> Result<PidInfo, CoreError> {
         let surface = self.surface(surface_id)?;
-        if !surface.alive.load(Ordering::Relaxed) {
+        if !surface.state.is_alive() {
             return Ok(PidInfo::default());
         }
 
@@ -1278,7 +1544,7 @@ impl PtyHost {
         surface_id: &str,
         input: &keys::KeyInput<'_>,
     ) -> Result<(), CoreError> {
-        let flags = lock(&self.surface(surface_id)?.meta).kitty_keyboard_flags;
+        let flags = lock(&self.state(surface_id)?.meta).kitty_keyboard_flags;
         let bytes = keys::encode_with_flags(input, flags);
         if bytes.is_empty() {
             return Ok(());
@@ -1294,7 +1560,7 @@ impl PtyHost {
 
     fn write_bytes(&self, surface_id: &str, bytes: &[u8]) -> Result<(), CoreError> {
         let surface = self.surface(surface_id)?;
-        let mut writer = lock(&surface.writer);
+        let mut writer = lock(&surface.state.writer);
         writer
             .write_all(bytes)
             .and_then(|_| writer.flush())
@@ -1311,58 +1577,40 @@ fn notify(waker: &SharedWaker) {
     }
 }
 
-/// The per-surface state a reader touches: the grid, the PTY writer, the
-/// screen metadata, the kitty image store and the liveness flag.
-struct ReaderShare {
-    screen: Arc<Mutex<Parser>>,
-    alive: Arc<AtomicBool>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    meta: Arc<Mutex<ScreenMeta>>,
-    images: Arc<Mutex<Vec<ImageView>>>,
-    kitty: Arc<Mutex<HashMap<u32, KittyImage>>>,
-    style: Arc<Mutex<StyleState>>,
-    prompts: Arc<Mutex<prompt::PromptMarks>>,
-    /// Text fed to the engine, for a shell that wants to log it. `None` when
-    /// nothing is subscribed, so the common path copies nothing.
-    output: Option<Arc<Mutex<Vec<u8>>>>,
-    graphics: bool,
-    scrollback: usize,
-    backend: Backend,
-}
-
-fn spawn_reader(mut reader: Box<dyn Read + Send>, share: ReaderShare, waker: SharedWaker) {
+/// The per-surface state a reader touches. It lives in `SurfaceState`, so a
+/// remote attach client can feed the same bytes and see the same screen.
+fn spawn_reader(mut reader: Box<dyn Read + Send>, state: Arc<SurfaceState>, waker: SharedWaker) {
     let _ = thread::Builder::new()
         .name("berth-pty-reader".into())
         .spawn(move || {
             let mut buffer = [0u8; 16 * 1024];
-            let mut scanner = SideChannelScanner::default();
             loop {
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(n) => {
-                        scanner.feed(&buffer[..n], &share);
-                        answer_queries(&share.meta, &share.writer);
+                        state.feed(&buffer[..n]);
+                        answer_queries(&state.meta, &state.writer);
                         notify(&waker);
                     }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
             }
-            share.alive.store(false, Ordering::Relaxed);
+            state.mark_exited();
             notify(&waker);
         });
 }
 
 fn spawn_waiter(
     mut child: Box<dyn portable_pty::Child + Send + Sync>,
-    alive: Arc<AtomicBool>,
+    state: Arc<SurfaceState>,
     waker: SharedWaker,
 ) {
     let _ = thread::Builder::new()
         .name("berth-pty-wait".into())
         .spawn(move || {
             let _ = child.wait();
-            alive.store(false, Ordering::Relaxed);
+            state.mark_exited();
             notify(&waker);
         });
 }
@@ -1851,8 +2099,8 @@ mod meta_tests {
                 .collect()
         }
 
-        fn share(&self) -> ReaderShare {
-            ReaderShare {
+        fn share(&self) -> SurfaceState {
+            SurfaceState {
                 screen: Arc::clone(&self.screen),
                 alive: Arc::new(AtomicBool::new(true)),
                 writer: Arc::new(Mutex::new(Box::new(io::sink()))),
@@ -1865,8 +2113,31 @@ mod meta_tests {
                 graphics: true,
                 scrollback: DEFAULT_SCROLLBACK,
                 backend: Backend::Builtin,
+                scanner: Mutex::new(SideChannelScanner::default()),
+                subscribers: Mutex::new(Vec::new()),
             }
         }
+    }
+
+    #[test]
+    fn given_bytes_fed_to_a_detached_state_then_the_screen_view_matches_a_pty_surface() {
+        let fixture = ScannerFixture::new();
+        let state = fixture.share();
+        state.feed(b"hello\x1b[31m world");
+        let view = state.screen_view();
+        let text: String = view
+            .cells
+            .chunks(usize::from(view.cols))
+            .map(|row| {
+                row.iter()
+                    .map(|cell| cell.contents.as_str())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.starts_with("hello world"), "{text}");
+        assert_eq!(view.cells[6].fg, Some([215, 95, 95]));
+        assert_eq!(view.cursor, (0, 11));
     }
 
     #[test]
@@ -2608,7 +2879,7 @@ struct KittyPending {
 }
 
 impl SideChannelScanner {
-    fn feed(&mut self, chunk: &[u8], share: &ReaderShare) {
+    fn feed(&mut self, chunk: &[u8], share: &SurfaceState) {
         for &byte in chunk {
             if self.capture.is_some() {
                 let mut complete = false;
@@ -2746,7 +3017,7 @@ impl SideChannelScanner {
     }
 }
 
-fn flush_normal(share: &ReaderShare, normal: &mut Vec<u8>, record_styles: bool, mark_text: bool) {
+fn flush_normal(share: &SurfaceState, normal: &mut Vec<u8>, record_styles: bool, mark_text: bool) {
     if normal.is_empty() {
         return;
     }
@@ -2820,7 +3091,7 @@ struct TextStart {
 
 /// Hand an OSC to `vt100` and update the hyperlink state. The text before it
 /// was already flushed, so the link starts at the right cell.
-fn handle_osc(payload: &[u8], share: &ReaderShare) {
+fn handle_osc(payload: &[u8], share: &SurfaceState) {
     let mut sequence = Vec::with_capacity(payload.len() + 3);
     sequence.extend_from_slice(b"\x1b]");
     sequence.extend_from_slice(payload);
@@ -2853,7 +3124,7 @@ fn handle_osc(payload: &[u8], share: &ReaderShare) {
 
 /// Record an OSC 133/633 prompt mark against the line the cursor is on. The
 /// grid is already up to date: `handle_osc` flushed the text before it.
-fn record_prompt_mark(payload: &[u8], share: &ReaderShare) {
+fn record_prompt_mark(payload: &[u8], share: &SurfaceState) {
     let Some(event) = prompt::parse(payload) else {
         return;
     };

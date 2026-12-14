@@ -161,18 +161,18 @@ copy_bundle() {
 build_macos() {
   stage_engine
   make app
-  (cd core && cargo build --release -p berth-gui -p berth-cli)
+  (cd core && cargo build --release -p berth-gui -p berth-cli -p berth-headless)
   ./scripts/bundle-gui.sh release
   copy_bundle build/Berth.app Berth.app Berth
   copy_bundle build/BerthGui.app BerthGui.app berth-gui
 }
 
 build_linux() {
-  (cd core && cargo build --release -p berth-gui -p berth-cli)
+  (cd core && cargo build --release -p berth-gui -p berth-cli -p berth-headless)
   local arch stage
   arch="$(uname -m)"
   stage="$(mktemp -d)"
-  cp core/target/release/berth-gui core/target/release/berth "$stage/"
+  cp core/target/release/berth-gui core/target/release/berth core/target/release/berthd "$stage/"
   tar -czf "$DOWNLOADS/berth-gui-$VERSION-linux-$arch.tar.gz" -C "$stage" .
   rm -rf "$stage"
   echo "ok: $DOWNLOADS/berth-gui-$VERSION-linux-$arch.tar.gz"
@@ -186,10 +186,11 @@ build_linux() {
 }
 
 build_windows() {
-  (cd core && cargo build --release -p berth-gui -p berth-cli)
+  (cd core && cargo build --release -p berth-gui -p berth-cli -p berth-headless)
   local stage zip
   stage="$(mktemp -d)"
-  cp core/target/release/berth-gui.exe core/target/release/berth.exe "$stage/"
+  cp core/target/release/berth-gui.exe core/target/release/berth.exe \
+    core/target/release/berthd.exe "$stage/"
   zip="$DOWNLOADS/berth-gui-$VERSION-windows-x86_64.zip"
   if command -v 7z >/dev/null 2>&1; then
     (cd "$stage" && 7z a "$(cygpath -w "$zip")" .)
