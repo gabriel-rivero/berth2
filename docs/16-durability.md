@@ -35,8 +35,9 @@ the typed agent model would be reading a screen tmux already rewrote.
 
 ## Not solved here: the AppKit shell
 
-`ghostty_surface_new` owns the PTY and there is no external-PTY or feed-output
-API in the vendored Ghostty 1.4.0 (`vendor/ghostty/include/ghostty.h` exports
+The AppKit shell is in maintenance ([14-swift-shell-parked.md](14-swift-shell-parked.md)), so
+this design does not touch it. `ghostty_surface_new` owns the PTY and there is no external-PTY or
+feed-output API in the vendored Ghostty 1.4.0 (`vendor/ghostty/include/ghostty.h` exports
 no PTY entry point). GhosttyKit therefore cannot render a surface whose PTY
 lives in another process. Decisions A1/A2 in `docs/02-architecture.md` stand.
 

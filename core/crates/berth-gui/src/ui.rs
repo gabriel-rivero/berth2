@@ -562,6 +562,33 @@ pub fn workspace_agent<'a>(state: &'a AppState, workspace_id: &str) -> Option<&'
     fallback
 }
 
+/// A compact cost readout for the status line, or `None` when no agent in
+/// scope has reported anything. `$1.20 · 13k tok`, so a workspace's spend sits
+/// beside the working chip without becoming a dashboard.
+pub fn usage_label(usage: &berth_core::model::WorkspaceUsage) -> Option<String> {
+    if usage.reporting == 0 {
+        return None;
+    }
+    let tokens = usage.tokens_in + usage.tokens_out;
+    Some(format!(
+        "${:.2} · {}",
+        usage.cost_usd,
+        compact_tokens(tokens)
+    ))
+}
+
+/// `950`, `12.3k`, `1.4M`: enough precision to watch a budget, short enough
+/// for a status line.
+fn compact_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}M tok", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}k tok", tokens as f64 / 1_000.0)
+    } else {
+        format!("{tokens} tok")
+    }
+}
+
 fn agent_view(agent: &AgentSurface, theme: &Theme) -> AgentView {
     let mut detail = agent.detail.clone();
     if agent.tokens_in + agent.tokens_out > 0 {
@@ -1056,6 +1083,30 @@ pub fn pane_at(panes: &[PaneView], x: usize, y: usize) -> Option<&PaneView> {
 mod tests {
     use super::*;
     use berth_core::model::{Orientation, PaneNode};
+
+    #[test]
+    fn given_agents_that_reported_nothing_then_the_status_shows_no_cost() {
+        let usage = berth_core::model::WorkspaceUsage {
+            agents: 2,
+            ..Default::default()
+        };
+        assert_eq!(usage_label(&usage), None);
+    }
+
+    #[test]
+    fn given_reported_usage_then_the_status_reads_dollars_and_compact_tokens() {
+        let usage = berth_core::model::WorkspaceUsage {
+            tokens_in: 12_000,
+            tokens_out: 300,
+            cost_usd: 1.2,
+            agents: 2,
+            reporting: 2,
+            ..Default::default()
+        };
+        assert_eq!(usage_label(&usage).as_deref(), Some("$1.20 · 12.3k tok"));
+        assert_eq!(compact_tokens(950), "950 tok");
+        assert_eq!(compact_tokens(1_400_000), "1.4M tok");
+    }
 
     /// A 2× display, the scale the clipping was reported on.
     fn test_layout() -> SidebarLayout {

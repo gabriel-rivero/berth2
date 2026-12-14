@@ -62,13 +62,16 @@ restart of Berth.
 ## Watch and collect
 
 ```sh
+berth wait <surface> --until done,errored --timeout 600000   # block until it finishes
 berth read <surface>              # current screen
 berth read <surface> --scrollback --max-bytes 65536
 berth agents                      # cheap poll: state of every agent
 ```
 
-`berth read` returns immediately, so poll it on a timer. Do not wait on
-`berth events` in the foreground — it streams until interrupted.
+`berth wait` exits 0 with the state it reached, or 2 on `--timeout`, so a shell
+can tell "not yet" from "failed"; pass `--children all` to wait on everything
+the agent started. Do not poll in a loop and do not run `berth events` in the
+foreground — it streams until interrupted.
 
 ## Steer
 
@@ -78,6 +81,16 @@ berth send-key <surface> enter
 berth send-key <surface> esc        # also ctrl-c, tab, up, down, …
 berth agent-set --surface <surface> --state working --detail "reviewing"
 berth notify "review done" --level info --body "src/auth.rs"
+```
+
+## Report back to the agent that started you
+
+A child launched with `berth run` carries a parent link. Report progress in one
+line instead of leaving the parent to guess:
+
+```sh
+berth report "tests pass on the branch" --agent "$BERTH_AGENT_ID"
+berth inbox --agent "$BERTH_AGENT_ID" --limit 20   # what happened so far
 ```
 
 ## Arrange

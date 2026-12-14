@@ -260,6 +260,22 @@ part of the next snapshot.
 | `session.save` | `{}` | `{path}` |
 | `session.restore` | `{session:SessionSnapshot}` | `{restored:count}` |
 
+**The journal stores snapshots, not replayable events.** This is a decision, not
+an omission. A PTY cannot be recreated from the structural events that produced
+it: the process, its scrollback and its screen are outside the event model, so
+replaying `surface.created` after a crash would build a pane whose terminal is
+gone. The crash journal therefore keeps the last five whole snapshots and restore
+takes the newest of `session.json` and the journal, which loses at most the
+500 ms autosave debounce and never invents a session that did not exist. Events
+stay what subscribers consume; the snapshot stays what restore reads.
+
+### layouts
+
+`layout.save` and `layout.open` are file-backed in the shell, not the core: the
+core keeps no I/O. The portable window reads `layouts.json` from the data
+directory at launch and after every save, and a corrupt file is reported and left
+on disk rather than overwritten, so its last good contents can be repaired.
+
 ### Events
 
 | event | payload |

@@ -44,6 +44,7 @@ pub fn is_read_only(method: &str) -> bool {
             | "agent.get"
             | "agent.list"
             | "agent.inbox"
+            | "agent.usage_summary"
             | "notification.list"
             | "events.subscribe"
             | "events.unsubscribe"

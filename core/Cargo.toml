@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.29.0"
+version = "0.30.1"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -45,8 +45,10 @@ softbuffer = "0.4"
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 # Face identity, to tell a real hit from cosmic-text's fallback substitution.
 fontdb = { version = "0.23", default-features = false }
-# System clipboard, text only.
-arboard = "3"
+# System clipboard, text only. `wayland-data-control` keeps a Wayland session on
+# the compositor's clipboard instead of the XWayland bridge, which does not carry
+# another Wayland app's copy.
+arboard = { version = "3", features = ["wayland-data-control"] }
 # Screen-reader support for the window.
 accesskit = "0.17"
 accesskit_winit = "0.23"

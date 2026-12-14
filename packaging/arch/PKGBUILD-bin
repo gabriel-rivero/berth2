@@ -1,0 +1,59 @@
+# Maintainer: Gabriel Rivero <gabriel.rivero.sa@gmail.com>
+# Installs the prebuilt release binaries: no Rust, no compiler, works on Arch and
+# every derivative (CachyOS, EndeavourOS, Manjaro). This is what an `-bin` AUR
+# package would ship.
+pkgname=berth-bin
+pkgver=0.30.0
+pkgrel=1
+pkgdesc="Terminal workspace for running coding agents side by side (prebuilt)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/gabriel-rivero/berth2"
+license=('MIT')
+depends=('glibc' 'gcc-libs')
+optdepends=(
+  'libx11: X11 session'
+  'libxcb: X11 session, xcb backend'
+  'libxcursor: X11 cursor themes'
+  'libxi: X11 input'
+  'wayland: Wayland session'
+  'libxkbcommon: keyboard handling on either session'
+  'libxkbcommon-x11: keyboard handling on X11'
+  'dbus: desktop notifications from the tray'
+  'ttf-dejavu: the default monospace font'
+  'noto-fonts-emoji: emoji in the grid'
+)
+provides=('berth' "berth-gui=$pkgver" "berth-cli=$pkgver")
+conflicts=('berth')
+options=('!strip' '!debug')  # prebuilt binaries: nothing to strip, no debug package
+
+source_x86_64=(
+  "berth-gui-$pkgver-linux-x86_64.tar.gz::$url/releases/download/v$pkgver/berth-gui-$pkgver-linux-x86_64.tar.gz"
+  "berth.desktop::$url/raw/v$pkgver/packaging/berth.desktop"
+  "berth.svg::$url/raw/v$pkgver/packaging/berth.svg"
+  "LICENSE::$url/raw/v$pkgver/LICENSE"
+)
+sha256sums_x86_64=(
+  '97f40f40ab00933182fb8f29eb622e492608d475b0c593780b82c3b83481b389'
+  '1266bfa1e83f4c23a3838d08454b511eaa02f7306ae0fb3e657a85344d598269'
+  '72dd890b129e153ae6c8538fc3300cf86865bd15b8ecac10ab429cc30d6afee1'
+  '6f30425faf4b2ba7c96835b2f1378b99d7ab0f9f3f350d6240ee7f290ab1b65d'
+)
+
+source_aarch64=(
+  "berth-gui-$pkgver-linux-aarch64.tar.gz::$url/releases/download/v$pkgver/berth-gui-$pkgver-linux-aarch64.tar.gz"
+  "berth.desktop::$url/raw/v$pkgver/packaging/berth.desktop"
+  "berth.svg::$url/raw/v$pkgver/packaging/berth.svg"
+  "LICENSE::$url/raw/v$pkgver/LICENSE"
+)
+# Replace with `packaging/arch/update-checksums.sh $pkgver` once the aarch64
+# asset exists in the release.
+sha256sums_aarch64=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm755 berth "$pkgdir/usr/bin/berth"
+  install -Dm755 berth-gui "$pkgdir/usr/bin/berth-gui"
+  install -Dm644 berth.desktop "$pkgdir/usr/share/applications/berth.desktop"
+  install -Dm644 berth.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/berth.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

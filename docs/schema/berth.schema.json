@@ -299,6 +299,7 @@
     "agent.report",
     "agent.mute",
     "agent.usage",
+    "agent.usage_summary",
     "agent.resume",
     "notification.create",
     "notification.list",
@@ -1342,5 +1343,5 @@
     "type": "object"
   },
   "title": "Berth protocol v1",
-  "version": "0.29.0"
+  "version": "0.30.1"
 }

@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in the terminal, the window, the CLI or an agent integration is wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: `berth --version` and the platform matter more than the prose.
+        For a security issue, do not open an issue — use SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `berth --version` (or the release tag you installed).
+      placeholder: "0.30.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: shell
+    attributes:
+      label: Which shell
+      options:
+        - AppKit shell (macOS .app)
+        - Portable window (berth-gui)
+        - Headless / CLI only
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS version and architecture, plus the terminal backend if it is not the default.
+      placeholder: "macOS 15.2 arm64; terminalBackend: alacritty"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The behaviour you saw, and the behaviour you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Smallest sequence that shows it. A shell command beats a description.
+      placeholder: |
+        1. `berth new --cwd ~/code/x`
+        2. run `pnpm test`
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, journal or screenshot
+      description: |
+        Relevant lines from `~/Library/Logs/Berth/` (macOS) or the session log, and a
+        screenshot for a rendering problem. Redact tokens: they are in the socket directory.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before filing
+      options:
+        - label: I searched the existing issues and docs/09-known-gaps.md.
+          required: true
+        - label: This is not a security problem (those go through SECURITY.md).
+          required: true

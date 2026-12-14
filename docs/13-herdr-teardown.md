@@ -181,7 +181,7 @@ oversight.
 - Item 7's UI half is in the portable window: the settings cog and sidebar toggle ride in
   the footer, and tabs are shaped pills with hover state.
 - Item 1 (the core owns the PTYs) did **not** land; durability now has its design doc,
-  [14-durability.md](14-durability.md): the daemon owns the PTYs and the screen, the app
+  [16-durability.md](16-durability.md): the daemon owns the PTYs and the screen, the app
   keeps the domain state, and the portable window attaches. This pass deliberately left
   the process model alone. `berth report` and `berth wait` work today because the app
   already owns the PTYs, so nothing here depends on `berthd`.

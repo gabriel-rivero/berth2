@@ -1,0 +1,53 @@
+name: Feature request
+description: Propose behaviour that Berth does not have today.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `docs/04-roadmap.md` lists what is scheduled and what is **explicitly deferred**, with
+        the reason. If your idea is in the deferred list, say why the reason no longer holds —
+        that is the most useful kind of feature request this project gets.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are doing when it hurts, not the feature you have in mind.
+      placeholder: "When three agents run in one workspace, I cannot tell which pane blocked..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would do about it
+      description: Your idea, and what the smallest version of it looks like.
+    validations:
+      required: true
+  - type: input
+    id: roadmap
+    attributes:
+      label: Where it sits in the roadmap
+      description: The row you think owns this, or "not listed".
+      placeholder: "After 1.0 → item 3 (remote clients)"
+    validations:
+      required: false
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Which shell needs it
+      options:
+        - Portable window (the shell where features land)
+        - Both shells
+        - AppKit shell only (parked: fixes only)
+        - Core / CLI / protocol, no UI
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before filing
+      options:
+        - label: I read the roadmap and it is not already scheduled.
+          required: true
+        - label: I understand the AppKit shell is in maintenance, so macOS-only UI work is unlikely.
+          required: false

@@ -194,6 +194,11 @@ pub struct SavedLayout {
     /// The command each pane runs, by pane id, when it was not a plain shell.
     #[serde(default)]
     pub argv: std::collections::BTreeMap<String, Vec<String>>,
+    /// The environment each pane was launched with, by pane id. A saved layout
+    /// that drops it comes back with a different PATH, which is why the pane
+    /// no longer runs what it ran before.
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, Vec<(String, String)>>,
     #[serde(default)]
     pub saved_ms: u64,
 }

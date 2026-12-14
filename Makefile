@@ -51,6 +51,15 @@ build: core-lib
 schema:
 	cd core && cargo run -q -p berth-cli -- schema > ../docs/schema/berth.schema.json
 
+# Regenerates THIRD-PARTY-NOTICES.md and LICENSES/ from core/Cargo.lock. Needs a
+# warm cargo cache (or network) to resolve each crate's license; run it whenever
+# the lockfile changes, and commit the result.
+notices:
+	python3 scripts/notices.py
+
+notices-check:
+	python3 scripts/notices.py --offline --check
+
 app: build
 	./scripts/bundle.sh $(CONFIG)
 

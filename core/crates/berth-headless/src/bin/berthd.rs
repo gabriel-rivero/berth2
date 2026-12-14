@@ -4,7 +4,7 @@
 //! berthd --socket <runtime>/berthd.sock --mode local
 //! ```
 //!
-//! The shell attaches over the socket; see docs/14-durability.md.
+//! The shell attaches over the socket; see docs/16-durability.md.
 
 use std::env;
 use std::path::PathBuf;

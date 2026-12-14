@@ -998,6 +998,11 @@ fn handle(
                 state.set_agent_usage(&p.agent_id, p.tokens_in, p.tokens_out, p.cost_usd)?;
             Ok(json!({"agent": agent}))
         }
+        "agent.usage_summary" => {
+            let p: WorkspaceUsageQuery = params(raw)?;
+            let usage = state.workspace_usage(p.workspace_id.as_deref());
+            Ok(json!({"usage": usage}))
+        }
         "agent.clear" => {
             let p: AgentIdParam = params(raw)?;
             state.clear_agent(&p.agent_id)?;
@@ -1811,6 +1816,11 @@ struct AgentUsage {
     cost_usd: Option<f64>,
 }
 #[derive(Debug, Deserialize)]
+struct WorkspaceUsageQuery {
+    #[serde(default)]
+    workspace_id: Option<String>,
+}
+#[derive(Debug, Deserialize)]
 struct AgentInbox {
     #[serde(default)]
     workspace_id: Option<String>,
@@ -1926,6 +1936,7 @@ pub const METHODS: &[&str] = &[
     "agent.report",
     "agent.mute",
     "agent.usage",
+    "agent.usage_summary",
     "agent.resume",
     "notification.create",
     "notification.list",
@@ -2209,6 +2220,65 @@ mod tests {
                 .collect()
         };
         assert_eq!(cwds, saved, "leaf order or cwd mapping broke");
+    }
+
+    #[test]
+    fn given_a_saved_pane_env_then_opening_the_layout_keeps_it() {
+        let mut st = AppState::default();
+        call(&mut st, "workspace.create", json!({"name": "shell"}));
+        // A pane that carries an environment, the way a launch profile does.
+        call(&mut st, "surface.create", json!({"env": [["BER", "1"]]}));
+        call(&mut st, "layout.save", json!({"name": "env"}));
+        let saved = st.layouts.get("env").unwrap();
+        assert!(
+            saved
+                .env
+                .values()
+                .any(|pairs| pairs.iter().any(|(k, v)| k == "BER" && v == "1")),
+            "the layout dropped a pane's env: {:?}",
+            saved.env
+        );
+
+        let opened = call(&mut st, "layout.open", json!({"name": "env"}));
+        let workspace_id = opened["workspace_id"].as_str().unwrap();
+        let ws = st.workspace(workspace_id).unwrap();
+        let restored = ws.root.leaves().iter().any(|pane| {
+            st.panes[*pane]
+                .active_surface()
+                .and_then(|id| st.surface(id))
+                .is_some_and(|s| s.env.iter().any(|(k, v)| k == "BER" && v == "1"))
+        });
+        assert!(restored, "the opened layout lost its pane env");
+    }
+
+    #[test]
+    fn given_a_saved_layout_with_unnormalised_weights_then_opening_normalises_them() {
+        let mut st = AppState::default();
+        call(&mut st, "workspace.create", json!({"name": "shell"}));
+        let surface = first_surface(&mut st);
+        call(
+            &mut st,
+            "surface.split",
+            json!({"surface_id": surface, "direction": "right"}),
+        );
+        call(&mut st, "layout.save", json!({"name": "weights"}));
+        // A hand-edited layout: weights that do not sum to one.
+        let layout = st.layouts.get_mut("weights").unwrap();
+        if let crate::model::PaneNode::Split { weights, .. } = &mut layout.root {
+            *weights = vec![3.0, 3.0];
+        }
+        let opened = call(&mut st, "layout.open", json!({"name": "weights"}));
+        let workspace_id = opened["workspace_id"].as_str().unwrap();
+        let ws = st.workspace(workspace_id).unwrap();
+        if let crate::model::PaneNode::Split { weights, .. } = &ws.root {
+            let sum: f32 = weights.iter().sum();
+            assert!(
+                (sum - 1.0).abs() < 1e-5,
+                "open left weights summing to {sum}"
+            );
+        } else {
+            panic!("the saved split did not survive");
+        }
     }
 
     #[test]
@@ -2983,6 +3053,72 @@ mod tests {
         assert_eq!(updated["agent"]["tokens_in"], 1200);
         assert_eq!(updated["agent"]["tokens_out"], 300);
         assert_eq!(updated["agent"]["cost_usd"], 0.42);
+    }
+
+    #[test]
+    fn given_two_agents_in_a_workspace_then_the_summary_adds_their_usage() {
+        let mut st = AppState::default();
+        call(&mut st, "workspace.create", json!({}));
+        let surfaces = call(&mut st, "surface.list", json!({}))["surfaces"]
+            .as_array()
+            .cloned()
+            .unwrap();
+        let sid = surfaces[0]["id"].as_str().unwrap().to_string();
+        let first = call(&mut st, "agent.register", json!({"surface_id": sid}))["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // A second surface in the same workspace.
+        let second_surface = call(
+            &mut st,
+            "surface.split",
+            json!({"surface_id": sid, "direction": "right"}),
+        )["surface_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let second = call(
+            &mut st,
+            "agent.register",
+            json!({"surface_id": second_surface}),
+        )["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        call(
+            &mut st,
+            "agent.usage",
+            json!({"agent_id": first, "tokens_in": 1000, "tokens_out": 200, "cost_usd": 0.25}),
+        );
+        call(
+            &mut st,
+            "agent.usage",
+            json!({"agent_id": second, "tokens_in": 500, "tokens_out": 100, "cost_usd": 0.05}),
+        );
+        let workspace_id = call(&mut st, "workspace.list", json!({}))["selected_workspace"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let summary = call(
+            &mut st,
+            "agent.usage_summary",
+            json!({"workspace_id": workspace_id}),
+        )["usage"]
+            .clone();
+        assert_eq!(summary["tokens_in"], 1500);
+        assert_eq!(summary["tokens_out"], 300);
+        assert_eq!(summary["agents"], 2);
+        assert_eq!(summary["reporting"], 2);
+        assert!((summary["cost_usd"].as_f64().unwrap() - 0.30).abs() < 1e-9);
+    }
+
+    #[test]
+    fn given_no_agents_then_the_summary_is_zero_and_a_readout() {
+        let mut st = AppState::default();
+        let summary = call(&mut st, "agent.usage_summary", json!({}))["usage"].clone();
+        assert_eq!(summary["agents"], 0);
+        assert_eq!(summary["reporting"], 0);
+        assert_eq!(summary["tokens_in"], 0);
     }
 
     #[test]

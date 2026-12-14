@@ -129,7 +129,7 @@ shell can host:
   seam end-to-end (spawn, type, read back, resize, restore) on Linux, macOS and
   Windows before a GUI renderer exists. See docs/07-headless-shell.md. It is also the
   detached host (`berthd`) the portable window attaches to, so terminals survive an
-  app update; see docs/14-durability.md.
+  app update; see docs/16-durability.md.
 - `berth-gui` is the portable window: the same engine plus `winit` +
   `softbuffer` + `cosmic-text` for real system fonts, with the split tree, tabs,
   a sidebar, scrollback, selection, clipboard and OSC events. It runs on Linux,
@@ -217,7 +217,8 @@ berth2/
   README.md
   docs/                      00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap
                              05 build · 06 0.9 · 07 headless · 08 window · 09 gaps
-                             10 graphics · 11 gaps · 12 windows · 13 herdr · 14 durability
+                             10 graphics · 11 gaps · 12 windows · 13 herdr
+                             14 swift parked · 15 install · 16 durability
   vendor/ghostty/            git submodule, pinned tag
   app/                       Swift package + Xcode project
     Sources/BerthApp/        @main, AppDelegate, menus, palette
@@ -242,7 +243,7 @@ berth2/
 | # | Decision | Rationale |
 | --- | --- | --- |
 | A1 | GhosttyKit (full Ghostty app lib), not libghostty-vt | vt has no renderer; writing one is the most expensive, least differentiating work |
-| A2 | Single process for the AppKit shell | `ghostty_surface_new` owns PTYs; a daemon cannot feed GhosttyKit. The portable shell moves to a detached `berthd` ([14-durability.md](14-durability.md)) |
+| A2 | Single process for the AppKit shell | `ghostty_surface_new` owns PTYs; a daemon cannot feed GhosttyKit. The portable shell moves to a detached `berthd` ([16-durability.md](16-durability.md)) |
 | A3 | Rust core, Swift shell | portability of the durable logic + native rendering where it matters |
 | A4 | NDJSON JSON-RPC, bidirectional | human-debuggable, `jq`-friendly, trivial framing, events on the same channel |
 | A5 | Own split tree, not bonsplit | ~400 lines, needs per-node metadata, avoids vendored UI divergence |

@@ -510,6 +510,27 @@ pub struct AgentEvent {
     pub cost_usd: Option<f64>,
 }
 
+/// Token and cost totals for the agents of one workspace, or every workspace
+/// when `workspace_id` is absent. Agents that reported nothing still count, so
+/// the meter can say "3 agents, 0 reported" rather than showing zero silently.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WorkspaceUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub tokens_in: u64,
+    #[serde(default)]
+    pub tokens_out: u64,
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// Agents in scope, including those with no usage yet.
+    #[serde(default)]
+    pub agents: usize,
+    /// Agents that reported at least one number.
+    #[serde(default)]
+    pub reporting: usize,
+}
+
 /// How many harnesses are busy, and how many need the user.
 ///
 /// `thinking` and `tool` are the working states, so a harness running its own

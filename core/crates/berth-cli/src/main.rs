@@ -1033,6 +1033,7 @@ usage:
   berth move-pane PANE_ID --to TARGET_PANE_ID [--before]
   berth agents [--state S]
   berth working [--workspace W] [--json]   # agents busily working, and those needing you
+  berth usage [--workspace W] [--json]     # tokens and cost the agents reported
   berth new [--name N] [--cwd DIR] [--profile P]
   berth profiles                configured launch profiles and commands
   berth layout [list]           saved layouts
@@ -1086,6 +1087,16 @@ env:
   BERTH_TOKEN         socket token (defaults to the token file)
   BERTH_VERBOSE       print unclaimed events to stderr
 ";
+
+/// One line of usage: what was spent, and how many agents reported it.
+fn format_usage(usage: &berth_core::model::WorkspaceUsage) -> String {
+    let tokens = usage.tokens_in + usage.tokens_out;
+    let scope = usage.workspace_id.as_deref().unwrap_or("all workspaces");
+    format!(
+        "{scope}: ${:.2} · {tokens} tok ({} in, {} out) · {}/{} agents reported",
+        usage.cost_usd, usage.tokens_in, usage.tokens_out, usage.reporting, usage.agents
+    )
+}
 
 /// One inbox row: time, agent, what happened, and the detail.
 fn format_inbox_event(event: &Value) -> String {
@@ -1208,6 +1219,25 @@ fn run() -> Result<(), String> {
                 );
             } else {
                 println!("{}", counts.label().unwrap_or_else(|| "idle".into()));
+            }
+        }
+
+        // What the agents in one workspace (or all of them) have reported, so
+        // a script can watch a budget and a person can see where the cost is.
+        "usage" => {
+            let mut params = json!({});
+            if let Some(w) = arg_after(rest, "--workspace") {
+                params["workspace_id"] = json!(w);
+            }
+            let v = c.call("agent.usage_summary", params)?;
+            let usage: berth_core::model::WorkspaceUsage =
+                serde_json::from_value(v["usage"].clone()).map_err(|e| {
+                    format!("agent.usage_summary returned an unexpected shape: {e}")
+                })?;
+            if rest.iter().any(|a| a == "--json") {
+                println!("{}", serde_json::to_string_pretty(&usage).unwrap());
+            } else {
+                println!("{}", format_usage(&usage));
             }
         }
 

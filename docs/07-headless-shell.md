@@ -4,7 +4,7 @@ Status: still the first slice, but no longer a spike in practice. Real PTYs, a V
 and the full protocol run without a window, and the same host backs the portable window —
 see [docs/08-minimal-window.md](08-minimal-window.md). It is also the detached host
 (`berthd`) the portable window attaches to; the decision and the attach wire are in
-[docs/14-durability.md](14-durability.md).
+[docs/16-durability.md](16-durability.md).
 
 This is the "Linux shell spike" from [docs/04-roadmap.md](04-roadmap.md), split
 so the expensive, unproven part — a portable terminal host behind `SurfaceOps`
@@ -51,7 +51,7 @@ Unix socket / named pipe  ←  berth CLI, hooks, any client
   the uid and token gates. `SurfaceClient`/`RemoteSurface` in `src/attach.rs`
   drive it, and `SurfaceHost` in `src/host.rs` is the window's local-or-remote
   seam. The portable window starts it detached and adopts live surfaces across a
-  relaunch; supervision and crash recovery remain docs/14-durability.md slices 4–5.
+  relaunch; supervision and crash recovery remain docs/16-durability.md slices 4–5.
 
 The acceptance test is `core/crates/berth-headless/tests/headless.rs`: it starts
 a real server, creates a workspace (which spawns a real shell), sends

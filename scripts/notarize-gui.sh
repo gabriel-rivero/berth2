@@ -41,7 +41,8 @@ if [[ -z "${NOTARY_PROFILE:-}" && -z "${NOTARY_APPLE_ID:-}" ]]; then
 fi
 
 echo "==> signing nested binaries"
-for nested in "$APP/Contents/MacOS/berth-gui" "$APP/Contents/MacOS/berth"; do
+for nested in "$APP/Contents/MacOS/berth-gui" "$APP/Contents/MacOS/berth" \
+  "$APP/Contents/MacOS/berthd"; do
   [[ -f "$nested" ]] || continue
   codesign --force --timestamp --options runtime --sign "$DEVELOPER_ID" "$nested"
 done

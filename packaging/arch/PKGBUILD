@@ -1,20 +1,43 @@
 # Maintainer: Gabriel Rivero <gabriel.rivero.sa@gmail.com>
+# Builds from the tag tarball. Needs a Rust toolchain (~10 min on a laptop).
+# For an install with no compiler, use PKGBUILD-bin instead.
 pkgname=berth
-pkgver=0.29.0
+pkgver=0.30.1
 pkgrel=1
 pkgdesc="Terminal workspace for running coding agents side by side"
 arch=('x86_64' 'aarch64')
 url="https://github.com/gabriel-rivero/berth2"
 license=('MIT')
 depends=('glibc' 'gcc-libs')
-makedepends=('cargo' 'rust>=1.89')
+# The binaries link only glibc/libgcc/libm; berth-gui loads the rest at run time.
+optdepends=(
+  'libx11: X11 session'
+  'libxcb: X11 session, xcb backend'
+  'libxcursor: X11 cursor themes'
+  'libxi: X11 input'
+  'wayland: Wayland session'
+  'libxkbcommon: keyboard handling on either session'
+  'libxkbcommon-x11: keyboard handling on X11'
+  'dbus: desktop notifications from the tray'
+  'ttf-dejavu: the default monospace font'
+  'noto-fonts-emoji: emoji in the grid'
+)
+makedepends=('cargo' 'rust' 'pkgconf')
+provides=("berth-gui=$pkgver" "berth-cli=$pkgver")
+conflicts=('berth-bin')
+options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-# Replace SKIP with the tag tarball's sha256 before submitting to the AUR.
-sha256sums=('SKIP')
+sha256sums=('313ef39b4cfa70e6badaec53ed659b455e52d3c46db2d9b506cc5f016983f553')
 
 build() {
   cd "$pkgname-$pkgver/core"
-  cargo build --release -p berth-cli -p berth-gui -p berth-headless --bin berthd
+  export CARGO_TARGET_DIR=target
+  cargo build --release --locked -p berth-cli -p berth-gui -p berth-headless --bin berthd
+}
+
+check() {
+  cd "$pkgname-$pkgver/core"
+  cargo test --release -p berth-transport -p berth-core
 }
 
 package() {
@@ -27,4 +50,5 @@ package() {
   install -Dm644 packaging/berth.svg \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/berth.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

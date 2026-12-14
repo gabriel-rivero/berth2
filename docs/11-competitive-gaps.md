@@ -69,11 +69,11 @@ is portable-only, and every macOS gap is UI-only.
 | | triggers on output | ● | ○ | ○ | iTerm2, Alacritty |
 | | file drag-and-drop | ● | ○ | ○ | iTerm2, kitty |
 | **Agents** | typed lifecycle, attention, events | ● | ● | ◐ (free-form) | Berth only |
-| | hook install for providers | ● (5) | ● (4) | ● (13) | — |
+| | hook install for providers | ● (5 hooks, 8 detected) | ● (4) | ● (13) | — |
 | | resume across relaunch | ● | ● | ● | — |
 | | multi-agent rows in the sidebar | ◐ (count) | ◐ (count) | ● | — |
 | | per-agent inbox / timeline | ○ | ○ | ● | — |
-| | token and cost meter | ◐ (per row) | ◐ (per row) | ○ | Warp |
+| | token and cost meter | ● (per agent and per workspace) | ◐ (per row) | ○ | Warp |
 | | OS notifications | ● | ● | ● | ● |
 | | dock badge, sounds, menu bar item | ◐ (tray icon, taskbar badge) | ◐ | ● | iTerm2 |
 | **Session** | layout, tabs, cwd restore | ● | ● | ● | ● |
@@ -101,9 +101,10 @@ the AppKit shell inherits them from Ghostty. What remains, in order:
    server. Berth's architecture already separates the domain core from the shell, so a
    detachable PTY host is the honest version of this and the one item that changes the
    process model.
-2. **Agent depth is the differentiator that is still half-built.** The typed state machine
-   and event stream exist; there is no inbox, no history beyond the live notification
-   list, no workspace-level cost meter, and five providers against cmux's thirteen.
+2. **Agent depth is the differentiator, and the halves that remain are narrower.** The
+   typed state machine, the persisted inbox and a per-workspace cost meter are in; five
+   providers install hooks and three more (Gemini CLI, Cursor CLI, Amp) are detected but
+   still need their hook formats pinned, against cmux's thirteen.
 3. **AppKit parity.** The Swift shell is behind the portable window on search toggles, the
    prompt gutter, paste history, profiles, layouts, output rules, session logging,
    scrollback restore, file drops and the OS-wide quick hotkey, and it has no tab tear-off

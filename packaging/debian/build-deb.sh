@@ -21,17 +21,27 @@ install -m 0644 packaging/berth.svg \
   "$pkg/usr/share/icons/hicolor/scalable/apps/berth.svg"
 install -m 0644 README.md LICENSE "$pkg/usr/share/doc/berth/"
 
+installed_size="$(du -sk "$pkg" | cut -f1)"
+
+# The binaries link only glibc, libgcc and libm; the window loads the graphical
+# stack at run time, so it is Recommended rather than Depends: a headless box can
+# use the CLI, and a desktop already satisfies all of it.
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: berth
 Version: $version
 Section: x11
 Priority: optional
 Architecture: $arch
+Installed-Size: $installed_size
 Depends: libc6, libgcc-s1
+Recommends: libx11-6, libx11-xcb1, libxi6, libxcursor1, libxkbcommon0,
+ libxkbcommon-x11-0, libwayland-client0, libdbus-1-3, fontconfig,
+ fonts-dejavu-core
+Suggests: fonts-noto-color-emoji
 Maintainer: Gabriel Rivero <gabriel.rivero.sa@gmail.com>
 Homepage: https://github.com/gabriel-rivero/berth2
 Description: Terminal workspace for coding agents
- Berth is a native terminal workspace for running coding agents side by side.
+ Berth is a terminal workspace for running coding agents side by side.
  It keeps a typed agent lifecycle, a workspace/tab layout and session restore,
  and exposes a local socket protocol for scripts and hooks.
 CONTROL
