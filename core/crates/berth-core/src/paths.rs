@@ -106,7 +106,7 @@ pub fn daemon_socket_path() -> PathBuf {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        return PathBuf::from(format!(r"\\.\pipe\berthd-{user}"));
+        PathBuf::from(format!(r"\\.\pipe\berthd-{user}"))
     }
     #[cfg(not(windows))]
     {

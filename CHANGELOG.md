@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **The Windows clippy job passes.** `daemon_socket_path` ended its Windows arm
+  with a `return` that `-D warnings` rejected, which turned the 0.31.0 tag's core
+  matrix red even though its artifacts published. The path is unchanged.
+
 ## 0.31.0 — 2026-12-14
 
 ### Features
