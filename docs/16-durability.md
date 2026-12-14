@@ -148,9 +148,11 @@ come back with paged scrollback.
 
 **A resize reattaches.** The daemon reflows at the new width, which a client
 cannot reproduce from its old grid, so the window asks for a new snapshot at
-the new size instead of resizing its local copy. The attach names a
-`sub_id` and the old subscription is detached first, so the byte flow never
-doubles. A lagging connection that is closed has the same cost: one reattach.
+the new size instead of resizing its local copy. A row-only change resizes in
+place, because rows do not reflow. The daemon mints the subscription id and
+returns it, and only the connection that owns it can detach, so one client
+cannot stop another's stream and a reattach never doubles the byte flow. A
+lagging connection that is closed has the same cost: one reattach.
 
 ## Client side
 
@@ -233,14 +235,16 @@ stated non-goal), tmux, moving the domain core.
   non-cell mode in the meta frame; the risk is a mode the repaint does not emit.
   The S2 test compares canonical digests, so a missing mode fails the suite
   instead of showing up as a styled row that turns plain after a restart.
+  Images and Kitty placeholders are not in the repaint: content drawn before an
+  attach comes back only when the program redraws it.
 - **Security.** The daemon socket inherits the automation model (uid + token,
   `0600`, per-user pipe ACL) and refuses a foreign uid before the handshake, as
   `berth-server` does. A daemon that accepts any local connection is worse than
   no daemon: it hands out every terminal. The token is the same file the app
   uses, so `local` mode authenticates the same way.
-- **Dropped connections.** A connection that falls behind is closed; its
-  subscriptions stay registered but inert until the surface closes, because
-  there is no `detach` verb yet. S4 adds detach and removes them.
+- **Dropped connections.** A connection that falls behind is closed; the
+  daemon drops that connection's subscriptions when the socket ends, so nothing
+  accumulates across window restarts.
 - **Version skew.** An app update that bumps the daemon protocol must not kill
   agents. Keep frames additive, gate on `system.hello`, and only restart a
   daemon whose protocol is too old, after saving.

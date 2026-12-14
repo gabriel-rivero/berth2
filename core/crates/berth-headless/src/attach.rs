@@ -435,7 +435,6 @@ pub struct SurfaceClient {
     surfaces: Mutex<HashMap<String, Arc<SurfaceState>>>,
     /// The live stream every attached surface has, so a reattach can drop it.
     subs: Mutex<HashMap<String, u64>>,
-    next_sub: AtomicU64,
     token: Option<String>,
     /// Surfaces the daemon already had when this client connected. A restore
     /// must adopt them instead of closing and respawning.
@@ -461,7 +460,6 @@ impl SurfaceClient {
             attaches: Mutex::new(HashMap::new()),
             surfaces: Mutex::new(HashMap::new()),
             subs: Mutex::new(HashMap::new()),
-            next_sub: AtomicU64::new(1),
             token,
             adopted: Mutex::new(HashSet::new()),
             default_shell: Mutex::new(Vec::new()),
@@ -631,6 +629,7 @@ impl SurfaceClient {
                 "env": env,
                 "cols": req.cols,
                 "rows": req.rows,
+                "restore_text": req.restore_text,
             }),
         )?;
         let state = self.ensure_attached(&surface_id)?;
@@ -836,7 +835,6 @@ impl SurfaceClient {
                 json!({"surface_id": surface_id, "sub_id": previous}),
             );
         }
-        let sub_id = self.next_sub.fetch_add(1, Ordering::Relaxed);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         lock(&self.attaches).insert(id, PendingAttach { reply: tx });
@@ -845,7 +843,7 @@ impl SurfaceClient {
             json!({
                 "id": id,
                 "method": "attach",
-                "params": {"surface_id": surface_id, "sub_id": sub_id},
+                "params": {"surface_id": surface_id},
                 "token": self.token,
             })
         );
@@ -860,13 +858,10 @@ impl SurfaceClient {
             }
         }
         match rx.recv_timeout(REQUEST_TIMEOUT) {
-            Ok(Ok(state)) => {
-                lock(&self.subs).insert(surface_id.to_string(), sub_id);
-                Ok(RemoteSurface {
-                    id: surface_id.to_string(),
-                    state,
-                })
-            }
+            Ok(Ok(state)) => Ok(RemoteSurface {
+                id: surface_id.to_string(),
+                state,
+            }),
             Ok(Err(error)) => Err(error),
             Err(_) => {
                 lock(&self.attaches).remove(&id);
@@ -1080,6 +1075,9 @@ fn attach_result(client: &Arc<SurfaceClient>, value: &Value) -> Result<Arc<Surfa
             })
             .collect();
         state.restore_marks(&marks);
+    }
+    if let Some(subscription) = result.get("sub_id").and_then(Value::as_u64) {
+        lock(&client.subs).insert(surface_id.clone(), subscription);
     }
     lock(&client.surfaces).insert(surface_id, Arc::clone(&state));
     Ok(state)

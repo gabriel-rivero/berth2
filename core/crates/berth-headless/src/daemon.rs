@@ -6,11 +6,12 @@
 //!
 //! Key exports: [`Options`], [`run`].
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use berth_core::{CoreError, ErrorCode, ReadScope, SpawnRequest, SurfaceOps};
@@ -45,21 +46,28 @@ pub fn run(options: Options) -> std::io::Result<()> {
     println!("socket: {}", options.socket.display());
     println!("ready");
     let token = Arc::new(options.token.clone());
+    // Subscription ids are minted here, never by a client: an id a client chose
+    // could name another connection's stream and detach it.
+    let next_sub = Arc::new(AtomicU64::new(1));
     for stream in berth_transport::incoming(&listener) {
         let Ok(stream) = stream else { continue };
         // The uid is the first gate; the token is the second. A daemon that
-        // hands terminals to any local process is worse than no daemon.
-        if let Ok(Some(uid)) = berth_transport::peer_uid(&stream)
-            && uid != berth_transport::current_uid()
+        // hands terminals to any local process is worse than no daemon, so a
+        // uid the platform will not report is a refusal, not a pass.
+        #[cfg(unix)]
         {
-            continue;
+            match berth_transport::peer_uid(&stream) {
+                Ok(Some(uid)) if uid == berth_transport::current_uid() => {}
+                _ => continue,
+            }
         }
         let host = Arc::clone(&host);
         let token = Arc::clone(&token);
+        let next_sub = Arc::clone(&next_sub);
         let mode = options.mode;
         thread::Builder::new()
             .name("berthd-connection".into())
-            .spawn(move || connection(stream, host, token, mode))?;
+            .spawn(move || connection(stream, host, token, mode, next_sub))?;
     }
     Ok(())
 }
@@ -69,7 +77,9 @@ fn connection(
     host: Arc<PtyHost>,
     token: Arc<Option<String>>,
     mode: SocketMode,
+    next_sub: Arc<AtomicU64>,
 ) {
+    let owned: Mutex<HashMap<u64, String>> = Mutex::new(HashMap::new());
     let Ok(writer) = berth_transport::try_clone(&stream) else {
         return;
     };
@@ -111,7 +121,14 @@ fn connection(
                     continue;
                 }
             };
-            handle(&out, &host, &token, mode, request);
+            handle(&out, &host, &token, mode, request, &next_sub, &owned);
+        }
+    }
+    // The connection is gone: drop its streams so the surface's subscriber
+    // list does not grow with every window restart.
+    for (subscription, surface) in owned.into_inner().unwrap_or_default() {
+        if let Ok(state) = host.surface_state(&surface) {
+            state.detach(subscription);
         }
     }
 }
@@ -160,8 +177,22 @@ impl Out {
 
     fn send(&self, value: Value) {
         let line = value.to_string();
-        self.pending.fetch_add(line.len() + 1, Ordering::Relaxed);
-        let _ = self.tx.send(Frame::Line(line));
+        let size = line.len() + 1;
+        let total = self.pending.fetch_add(size, Ordering::Relaxed) + size;
+        if total > MAX_PENDING_BYTES {
+            self.pending.fetch_sub(size, Ordering::Relaxed);
+            self.close();
+            return;
+        }
+        if self.tx.send(Frame::Line(line)).is_err() {
+            self.close();
+        }
+    }
+
+    /// Stop the connection. Its reader sees the closed socket and ends.
+    fn close(&self) {
+        self.open.store(false, Ordering::Relaxed);
+        let _ = self.tx.send(Frame::Close);
     }
 
     /// Queue terminal output. Returns false when the connection is too far
@@ -175,8 +206,7 @@ impl Out {
         let total = self.pending.fetch_add(size, Ordering::Relaxed) + size;
         if total > MAX_PENDING_BYTES {
             self.pending.fetch_sub(size, Ordering::Relaxed);
-            self.open.store(false, Ordering::Relaxed);
-            let _ = self.tx.send(Frame::Close);
+            self.close();
             return false;
         }
         self.tx.send(Frame::Line(line)).is_ok()
@@ -189,6 +219,8 @@ fn handle(
     token: &Option<String>,
     mode: SocketMode,
     request: Value,
+    next_sub: &AtomicU64,
+    owned: &Mutex<HashMap<u64, String>>,
 ) {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request
@@ -234,8 +266,8 @@ fn handle(
         }))),
         "ping" => Ok(Some(json!({"pong": true}))),
         "spawn" => spawn(host, &params).map(Some),
-        "attach" => attach(host, out, &id, &params).map(|()| None),
-        "detach" => detach(host, &params).map(|()| Some(json!({}))),
+        "attach" => attach(host, out, &id, &params, next_sub, owned).map(|()| None),
+        "detach" => detach(host, &params, owned).map(|()| Some(json!({}))),
         "write" => write(host, &params).map(|()| Some(json!({}))),
         "resize" => resize(host, &params).map(|()| Some(json!({}))),
         "read_text" => read_text(host, &params).map(Some),
@@ -319,7 +351,10 @@ fn spawn(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {
         env,
         cols,
         rows,
-        restore_text: None,
+        restore_text: params
+            .get("restore_text")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })?;
     Ok(json!({
         "surface_id": surface_id,
@@ -338,9 +373,20 @@ fn dimension(params: &Value, key: &str, default: u16) -> u16 {
         .unwrap_or(default)
 }
 
-fn attach(host: &PtyHost, out: &Arc<Out>, id: &Value, params: &Value) -> Result<(), CoreError> {
+fn attach(
+    host: &PtyHost,
+    out: &Arc<Out>,
+    id: &Value,
+    params: &Value,
+    next_sub: &AtomicU64,
+    owned: &Mutex<HashMap<u64, String>>,
+) -> Result<(), CoreError> {
     let surface_id = surface_id(params)?.to_string();
-    let subscription = params.get("sub_id").and_then(Value::as_u64).unwrap_or(0);
+    let subscription = next_sub.fetch_add(1, Ordering::Relaxed);
+    owned
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(subscription, surface_id.clone());
     let state = host.surface_state(&surface_id)?;
     let capacity = host.scrollback_capacity();
     let backend = backend_name(host.backend());
@@ -398,12 +444,24 @@ fn attach(host: &PtyHost, out: &Arc<Out>, id: &Value, params: &Value) -> Result<
     Ok(())
 }
 
-/// Stop the caller's own stream. The sink is keyed by the client's
-/// subscription id, so a reattach never doubles the byte flow.
-fn detach(host: &PtyHost, params: &Value) -> Result<(), CoreError> {
-    let surface_id = surface_id(params)?;
+/// Stop a stream the caller owns. The daemon mints the subscription id, so a
+/// reattach never doubles the byte flow and one connection cannot detach
+/// another's stream.
+fn detach(
+    host: &PtyHost,
+    params: &Value,
+    owned: &Mutex<HashMap<u64, String>>,
+) -> Result<(), CoreError> {
+    let _ = surface_id(params)?;
     let subscription = params.get("sub_id").and_then(Value::as_u64).unwrap_or(0);
-    host.surface_state(surface_id)?.detach(subscription);
+    if let Some(surface) = owned
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&subscription)
+        && let Ok(state) = host.surface_state(&surface)
+    {
+        state.detach(subscription);
+    }
     Ok(())
 }
 

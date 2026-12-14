@@ -14,8 +14,8 @@
   paints. Scrollback pages and foreground-pid lookups come from the daemon. A
   daemon crash is still a loss, and the macOS AppKit shell keeps owning its
   PTYs in one process. `berthd` ships beside `berth-gui` in every portable
-  archive, the MSI, the .deb and the PKGBUILD; when it is missing the window
-  falls back to the in-process host.
+  archive, the MSI, the .deb, the .rpm and the PKGBUILD; when it is missing the
+  window falls back to the in-process host.
 
 ### Fixes
 
