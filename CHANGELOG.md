@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **The Windows daemon lock compiles clean.** The non-Unix lock file sets
+  `truncate(false)` explicitly, so clippy's `suspicious_open_options` passes.
+
 ## 0.31.1 — 2026-12-14
 
 ### Fixes

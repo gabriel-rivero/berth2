@@ -66,6 +66,7 @@ fn instance_lock() -> std::io::Result<std::fs::File> {
         std::fs::OpenOptions::new()
             .create(true)
             .write(true)
+            .truncate(false)
             .share_mode(0)
             .open(&path)
     }
