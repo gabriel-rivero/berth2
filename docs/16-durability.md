@@ -113,14 +113,14 @@ shell's private dependency:
 **The snapshot is taken under the read lock the streamer feeds through, and the
 subscription is registered in the same critical section.** In the extracted
 `SurfaceState` that lock is the scanner mutex `feed` holds
-(`core/crates/berth-headless/src/lib.rs:633`), so a lock, snapshot, subscribe
+(`core/crates/berth-headless/src/lib.rs:687`), so a lock, snapshot, subscribe
 sequence cannot interleave with a read. That is what makes attach lossless: no
 byte is missed between the screen image and the first streamed chunk, and none
 is replayed. The repaint is built from `ScreenView`, one absolute cursor move
 per row, so it carries every attribute a cell has: 24-bit colours, underline
 style and colour, strikethrough, blink and OSC 8 hyperlinks. `reflow.rs` proved
 the same round trip first for resize
-(`core/crates/berth-headless/src/reflow.rs:37`, tests at `:171`). The meta frame
+(`core/crates/berth-headless/src/reflow.rs:17`, tests at `:171`). The meta frame
 therefore carries only what cells cannot: title, cwd, bell count, progress,
 cell pixels, cursor shape and visibility, mouse and keyboard modes, bracketed
 paste, alternate-screen and synchronized-output flags, Kitty flags, and the
@@ -131,7 +131,7 @@ frames on the attach connection (`output {surface_id, data}`),
 never in the 1024-entry replay ring, because a dropped terminal frame is a
 corrupt screen while a dropped notification is not. The existing raw tap cannot
 serve attach either: it is a 1 MiB buffer drained by its first reader
-(`MAX_OUTPUT_TAP`, `core/crates/berth-headless/src/lib.rs:39`), so attach needs
+(`MAX_OUTPUT_TAP`, `core/crates/berth-headless/src/lib.rs:42`), so attach needs
 its own fan-out, one queue per connection. A client that falls past the 4 MiB
 cap has its connection closed and must attach again, which is lossless by
 construction above; S4 turns that close into an explicit `resync` marker.
@@ -158,9 +158,9 @@ lagging connection that is closed has the same cost: one reattach.
 
 The GUI must end up with the same `ScreenView` it paints today, for every
 surface. That seam exists: `SurfaceState`
-(`core/crates/berth-headless/src/lib.rs:611`) holds the grid, side channels and
+(`core/crates/berth-headless/src/lib.rs:614`) holds the grid, side channels and
 every screen reader, and `SurfaceState::feed` runs bytes through the same
-scanner the PTY reader uses (`:633`). `PtyHost` delegates to it. A remote
+scanner the PTY reader uses (`:687`). `PtyHost` delegates to it. A remote
 surface owns one `SurfaceState`, feeds it the socket stream, and answers
 `screen_view` identically, including marks and styles, because it is the same
 scanner.
@@ -201,8 +201,8 @@ Each slice is demoable and leaves the tree runnable.
    daemon at launch, adopt live surfaces by id instead of respawning, reattach
    after an app restart. This is the slice that ships the promise. Done when an
    app restart during `claude` leaves the agent in the same state at the same
-   prompt, and a second launch raises the window (closes the 0.16 single-instance
-   gap).
+   prompt. Raising a second launch is still Windows-only, so that part of the
+   0.16 single-instance gap is not closed by this slice.
    **Landed 2026-12-11**: the window connects to `berthd`, starts it detached
    (`setsid`/`DETACHED_PROCESS`) when it is missing, and adopts existing ids by
    suppressing the restore close and letting the idempotent spawn find the live
@@ -277,16 +277,16 @@ stated non-goal), tmux, moving the domain core.
 
 ## Evidence
 
-- Reader seam: `core/crates/berth-headless/src/lib.rs:611` (`SurfaceState`),
-  `:633` (`feed`), `:650` (`screen_view`), `:1412` (PTY reader).
+- Reader seam: `core/crates/berth-headless/src/lib.rs:614` (`SurfaceState`),
+  `:687` (`feed`), `:793` (`screen_view`), `:1582` (PTY reader).
 - Attach wire and client: `core/crates/berth-headless/src/attach.rs` (repaint,
   digest, `SurfaceClient`), `src/daemon.rs` (verbs, snapshot, stream),
   `src/bin/berthd.rs`; acceptance in `tests/attach.rs`.
-- Repaint primitive and its tests: `core/crates/berth-headless/src/reflow.rs:37`,
+- Repaint primitive and its tests: `core/crates/berth-headless/src/reflow.rs:17`,
   `:171`.
 - Protocol ring and backpressure: `docs/03-protocol.md` §1 and §3.
-- GUI paint consumers: `core/crates/berth-gui/src/main.rs:3483` (`paint`),
-  `:4182`, `:4318`, and the other `screen_view` call sites.
+- GUI paint consumers: `core/crates/berth-gui/src/main.rs:3628` (`paint`),
+  `:4327`, `:4463`, and the other `screen_view` call sites.
 - Ghostty constraint: `docs/02-architecture.md` §1 and decision A2; no PTY
   entry point in `vendor/ghostty/include/ghostty.h`.
 - Competitor contract: `docs/13-herdr-teardown.md` §4.

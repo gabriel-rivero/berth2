@@ -73,7 +73,7 @@ not a broken package.
 ```sh
 sudo apt remove berth          # Debian family
 sudo dnf remove berth          # Fedora family
-sudo rm /usr/local/bin/{berth,berth-gui} ...   # Arch, or scripts/install.sh --uninstall
+sudo rm /usr/local/bin/{berth,berth-gui,berthd} ...   # Arch, or scripts/install.sh --uninstall
 ```
 
 Nothing of yours lives in the package: sessions, layouts and logs stay in
@@ -81,7 +81,7 @@ Nothing of yours lives in the package: sessions, layouts and logs stay in
 
 ## Installing without a package manager
 
-The portable tarball is the same two binaries:
+The portable tarball is the same three binaries:
 
 ```sh
 tar -xzf berth-gui-<version>-linux-x86_64.tar.gz -C ~/.local/bin

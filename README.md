@@ -100,7 +100,7 @@ app/            Swift 6 + AppKit shell, hosts GhosttyKit (Package.swift + Source
 core/           cargo workspace: berth-core (portable domain) · berth-transport (sockets/pipes) · berth-server (NDJSON server) · berth-headless (PTY/VT shell) · berth-gui (portable window) · berth-cli (`berth`)
 vendor/ghostty  git submodule, pinned to v1.4.0
 scripts/        bootstrap.sh (engine) · fetch-engine.sh (CI-built engine) · bundle.sh (.app)
-docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap · 05 build · 07 headless shell · 08 minimal window · 09 known gaps · 10 graphics · 11 competitive gaps · 12 windows default terminal · 13 herdr teardown · 14 durability · config
+docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap · 05 build · 07 headless shell · 08 minimal window · 09 known gaps · 10 graphics · 11 competitive gaps · 12 windows default terminal · 13 herdr teardown · 14 swift parked · 15 install · 16 durability · config
 ```
 
 

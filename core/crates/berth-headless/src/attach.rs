@@ -693,9 +693,19 @@ impl SurfaceClient {
             params["pixel_height"] = json!(height);
         }
         self.request("resize", params)?;
-        // The daemon reflowed at the new width; the client's own reflow cannot
-        // reproduce that from the old grid, so take a fresh snapshot.
-        let _ = self.attach(surface_id)?;
+        // A row-only change does not reflow, so the local grid can resize in
+        // place. A column change reflowed in the daemon, which the client
+        // cannot reproduce from its old grid, so it takes a fresh snapshot.
+        let state = self.surface(surface_id);
+        let needs_reattach = state
+            .as_ref()
+            .map(|state| state.size().1 != cols)
+            .unwrap_or(true);
+        if needs_reattach {
+            self.attach(surface_id)?;
+        } else if let Some(state) = state {
+            state.resize(rows, cols);
+        }
         Ok(())
     }
 

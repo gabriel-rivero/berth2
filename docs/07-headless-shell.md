@@ -125,7 +125,7 @@ across the GUI, headless shell, core/server/CLI and macOS app is
 - `berth-gui` saves on SIGTERM and Ctrl+C and clears the journal, but the
   headless binary still needs an explicit `session.save`.
 - **`berth-headless` is a spike binary, not a packaged service.** `berthd` ships in
-  the portable archives, the MSI, the .deb and the PKGBUILD, but nothing supervises
+  the portable archives, the MSI, the .deb, the .rpm and the PKGBUILD, but nothing supervises
   it yet (launchd/systemd/Task land in slice 4).
 
 ## Next slice

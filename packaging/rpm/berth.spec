@@ -29,8 +29,9 @@ Recommends:     dejavu-sans-mono-fonts
 %description
 Berth is a terminal workspace for running coding agents side by side. It keeps a
 typed agent lifecycle, a workspace and tab layout and session restore, and
-exposes a local socket protocol for scripts and hooks. `berth` is the CLI and
-`berth-gui` the window; both speak the same protocol.
+exposes a local socket protocol for scripts and hooks. `berth` is the CLI,
+`berth-gui` the window, and `berthd` the host that owns the terminals; all three
+speak the same protocol.
 
 %prep
 %setup -q -c
@@ -40,7 +41,6 @@ exposes a local socket protocol for scripts and hooks. `berth` is the CLI and
 %install
 install -Dm755 berth %{buildroot}%{_bindir}/berth
 install -Dm755 berth-gui %{buildroot}%{_bindir}/berth-gui
-%{_bindir}/berthd
 install -Dm755 berthd %{buildroot}%{_bindir}/berthd
 install -Dm644 %{_sourcedir}/berth.desktop \
   %{buildroot}%{_datadir}/applications/berth.desktop
@@ -54,6 +54,7 @@ install -Dm644 %{_sourcedir}/README.md \
 %files
 %{_bindir}/berth
 %{_bindir}/berth-gui
+%{_bindir}/berthd
 %{_datadir}/applications/berth.desktop
 %{_datadir}/icons/hicolor/scalable/apps/berth.svg
 %{_licensedir}/%{name}/LICENSE

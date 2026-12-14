@@ -94,7 +94,11 @@ install_tarball() {
   run tar -xzf "$tmp/berth.tar.gz" -C "$tmp"
   as_root install -d "$PREFIX/bin" "$PREFIX/share/applications" \
     "$PREFIX/share/icons/hicolor/scalable/apps"
-  as_root install -m 0755 "$tmp/berth" "$tmp/berth-gui" "$tmp/berthd" "$PREFIX/bin/"
+  as_root install -m 0755 "$tmp/berth" "$tmp/berth-gui" "$PREFIX/bin/"
+  # Releases before 0.31 have no berthd; the window hosts PTYs in-process there.
+  if [ -f "$tmp/berthd" ]; then
+    as_root install -m 0755 "$tmp/berthd" "$PREFIX/bin/"
+  fi
   fetch "https://raw.githubusercontent.com/$REPO/v$REL/packaging/berth.desktop" \
     "$tmp/berth.desktop"
   fetch "https://raw.githubusercontent.com/$REPO/v$REL/packaging/berth.svg" "$tmp/berth.svg"

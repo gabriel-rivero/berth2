@@ -286,7 +286,7 @@ Check:
 
 ## Packaging Linux
 
-Every release archive contains `berth-gui`, the `berth` CLI and `berthd`, the host that
+Every portable archive contains `berth-gui`, the `berth` CLI and `berthd`, the host that
 owns the terminals; the CLI is what `berth run`, `hooks install` and the socket scripts call.
 
 - **Debian/Ubuntu:** the tagged CI Linux job builds `berth_<version>_amd64.deb`
@@ -294,8 +294,9 @@ owns the terminals; the CLI is what `berth run`, `hooks install` and the socket 
   entry and icon under `/usr`. The binary needs only `libc6` and `libgcc-s1`;
   X11 and Wayland libraries are opened at runtime.
 - **Arch:** `packaging/arch/PKGBUILD` builds the three binaries from the tag and
-  installs the same files. Add the tag tarball's sha256 before submitting it to
-  the AUR; the tree copy uses `SKIP`.
+  installs the same files. The tree copy carries the previous release's digest;
+  run `packaging/arch/update-checksums.sh <version>` once CI publishes the tag
+  tarball and before submitting it to the AUR.
 - **Local check:** `packaging/debian/build-deb.sh VERSION` after building the
   Linux binaries, or `makepkg -si` from `packaging/arch` on Arch.
 

@@ -32,7 +32,7 @@ sha256sums=('313ef39b4cfa70e6badaec53ed659b455e52d3c46db2d9b506cc5f016983f553')
 build() {
   cd "$pkgname-$pkgver/core"
   export CARGO_TARGET_DIR=target
-  cargo build --release --locked -p berth-cli -p berth-gui -p berth-headless --bin berthd
+  cargo build --release --locked -p berth-cli -p berth-gui -p berth-headless
 }
 
 check() {
