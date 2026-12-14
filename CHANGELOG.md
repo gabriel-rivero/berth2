@@ -19,9 +19,11 @@
 
 ### Fixes
 
-- **A reattach no longer doubles terminal output.** Each attach names its
-  subscription and the daemon drops the previous one, so a resize or a resync
-  streams one copy of each chunk.
+- **A reattach no longer doubles terminal output.** The daemon mints a
+  subscription id per attach, drops it on detach or when its connection ends,
+  and only its owner can stop it, so a resize or a resync streams one copy of
+  each chunk. A connection also counts responses against the 4 MiB cap.
+
 ## 0.30.1 — 2026-12-13
 
 ### Fixes

@@ -25,18 +25,20 @@ CachyOS machine can take it in one step.
 ```
 /usr/bin/berth                  the CLI, the client of the socket protocol
 /usr/bin/berth-gui              the window
+/usr/bin/berthd                 the surface host the window starts
 /usr/share/applications/berth.desktop
 /usr/share/icons/hicolor/scalable/apps/berth.svg
 /usr/share/doc/berth/ or /usr/share/licenses/berth/
 ```
 
-`berth` and `berth-gui` are the whole product: there is no daemon, no service unit, no
-config directory created behind your back. The window starts the socket server in-process
-and the CLI finds it through `BERTH_SOCKET_PATH`.
+`berth`, `berth-gui` and `berthd` are the whole product. The window starts `berthd`
+detached on first launch and attaches to it, so terminals survive closing the window;
+there is still no service unit and no config directory created behind your back. The
+window serves the automation socket and the CLI finds it through `BERTH_SOCKET_PATH`.
 
 ## Runtime dependencies
 
-Both binaries link only `libc`, `libgcc_s` and `libm`. Everything graphical is `dlopen`ed at
+The binaries link only `libc`, `libgcc_s` and `libm`. Everything graphical is `dlopen`ed at
 run time, so the packages declare it as a *recommendation*, not a hard dependency: a
 headless box can run the CLI with nothing else.
 

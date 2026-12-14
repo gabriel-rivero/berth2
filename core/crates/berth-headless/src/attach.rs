@@ -1027,12 +1027,17 @@ fn response_result(value: &Value) -> Result<Value, String> {
     if value.get("ok").and_then(Value::as_bool).unwrap_or(false) {
         Ok(value.get("result").cloned().unwrap_or(Value::Null))
     } else {
-        Err(value
-            .get("error")
+        let error = value.get("error");
+        let code = error
+            .and_then(|error| error.get("code"))
+            .and_then(Value::as_str)
+            .unwrap_or("internal");
+        let message = error
             .and_then(|error| error.get("message"))
             .and_then(Value::as_str)
-            .unwrap_or("daemon error")
-            .to_string())
+            .unwrap_or("daemon error");
+        // Keep the code so the host can answer the core with the same class.
+        Err(format!("{code}: {message}"))
     }
 }
 

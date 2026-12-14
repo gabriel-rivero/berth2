@@ -99,7 +99,7 @@ shell's private dependency:
 | method | returns |
 | --- | --- |
 | `spawn {surface_id, argv, env, cwd, cols, rows}` | `{pid, tty, cols, rows}`: idempotent by id; an existing live id is adopted, not respawned |
-| `attach {surface_id, sub_id}` | a snapshot frame, then a byte stream |
+| `attach {surface_id}` | a snapshot frame with a subscription id, then a byte stream |
 | `detach {surface_id, sub_id}` | `{}` |
 | `write {surface_id, data}` | `{}` (base64 input) |
 | `resize {surface_id, cols, rows, pixel_width?, pixel_height?}` | `{}` |

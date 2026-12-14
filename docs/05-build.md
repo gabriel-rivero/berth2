@@ -286,25 +286,25 @@ Check:
 
 ## Packaging Linux
 
-Every release archive contains both `berth-gui` and the `berth` CLI; the CLI is
-what `berth run`, `hooks install` and the socket scripts call.
+Every release archive contains `berth-gui`, the `berth` CLI and `berthd`, the host that
+owns the terminals; the CLI is what `berth run`, `hooks install` and the socket scripts call.
 
 - **Debian/Ubuntu:** the tagged CI Linux job builds `berth_<version>_amd64.deb`
-  with `packaging/debian/build-deb.sh`, installing both binaries, the desktop
+  with `packaging/debian/build-deb.sh`, installing the three binaries, the desktop
   entry and icon under `/usr`. The binary needs only `libc6` and `libgcc-s1`;
   X11 and Wayland libraries are opened at runtime.
-- **Arch:** `packaging/arch/PKGBUILD` builds both binaries from the tag and
+- **Arch:** `packaging/arch/PKGBUILD` builds the three binaries from the tag and
   installs the same files. Add the tag tarball's sha256 before submitting it to
   the AUR; the tree copy uses `SKIP`.
-- **Local check:** `packaging/debian/build-deb.sh VERSION` after building both
+- **Local check:** `packaging/debian/build-deb.sh VERSION` after building the
   Linux binaries, or `makepkg -si` from `packaging/arch` on Arch.
 
 ## Packaging Windows
 
-`core` builds `berth-gui.exe` and `berth.exe` with no dependency beyond the MSVC
+`core` builds `berth-gui.exe`, `berth.exe` and `berthd.exe` with no dependency beyond the MSVC
 runtime. Two artifacts exist:
 
-- **Portable ZIP** (`berth-gui-<version>-windows-x86_64.zip`): both executables,
+- **Portable ZIP** (`berth-gui-<version>-windows-x86_64.zip`): the three executables,
   run from anywhere. This is the copy that works without an admin account or a
   UAC prompt.
 - **MSI** (`berth-<version>-windows-x86_64.msi`): built from
@@ -316,7 +316,7 @@ runtime. Two artifacts exist:
   `berth-gui.exe` so the installer and the executable cannot disagree.
 
 Build it locally (from the repo root, after
-`cargo build --release -p berth-gui -p berth-cli`):
+`cargo build --release -p berth-gui -p berth-cli -p berth-headless`):
 
 ```powershell
 $wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
@@ -354,7 +354,7 @@ Developer account:
    NOTARY_PROFILE=berth-notary make gui-notarize
    ```
 
-The script signs the nested `berth-gui` and `berth` binaries and the bundle with
+The script signs the nested `berth-gui`, `berth` and `berthd` binaries and the bundle with
 the hardened runtime and a timestamp, submits a zip with `notarytool --wait`,
 staples the ticket, and checks the result with `spctl`. Without the certificate
 it stops before changing anything. CI still publishes the ad-hoc bundle until

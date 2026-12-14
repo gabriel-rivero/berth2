@@ -26,7 +26,27 @@ pub enum SurfaceHost {
 }
 
 fn remote_error(error: String) -> CoreError {
-    CoreError::new(ErrorCode::Internal, error)
+    let mut parts = error.splitn(2, ": ");
+    let code = parts.next().unwrap_or_default();
+    let message = parts.next().unwrap_or_default();
+    let error_code = match code {
+        "bad_request" => ErrorCode::BadRequest,
+        "method_not_found" => ErrorCode::MethodNotFound,
+        "not_found" => ErrorCode::NotFound,
+        "invalid_state" => ErrorCode::InvalidState,
+        "permission_denied" => ErrorCode::PermissionDenied,
+        "payload_too_large" => ErrorCode::PayloadTooLarge,
+        "unsupported" => ErrorCode::Unsupported,
+        _ => ErrorCode::Internal,
+    };
+    CoreError::new(
+        error_code,
+        if message.is_empty() {
+            code.to_string()
+        } else {
+            message.to_string()
+        },
+    )
 }
 
 impl SurfaceHost {

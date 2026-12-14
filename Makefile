@@ -75,7 +75,7 @@ headless:
 gui:
 	cd core && cargo build --release -p berth-gui
 
-gui-app: gui cli
+gui-app: gui cli headless
 	./scripts/bundle-gui.sh release
 
 perf-trace:

@@ -13,12 +13,18 @@ tracked.
 berth-core  ──  AppState + dispatch (panes, tabs, workspaces, agents)
     ▲
     │ SurfaceOps
-berth-headless  ── portable-pty + vt100 (screen, scrollback, OSC events)
+berth-headless  ── PtyHost: portable-pty + vt100 (screen, scrollback, OSC)
+    ▲
+    │ berthd.sock: snapshot, then a byte stream
+berthd  ── the detached host that owns the PTYs between window runs
     ▲
 berth-gui  ── winit + softbuffer + cosmic-text (window, input, painting)
     ▲
 berth-server  ── the same socket/named pipe the CLI and hooks use
 ```
+
+The window starts `berthd` detached and attaches to it; with the binary missing
+it falls back to hosting the same `PtyHost` in-process, so a checkout still runs.
 
 ## Stack
 

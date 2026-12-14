@@ -44,16 +44,23 @@ impl Drop for Daemon {
 }
 
 fn start(path: &Path) -> Daemon {
+    start_with(path, "trusted", None)
+}
+
+fn start_with(path: &Path, mode: &str, data_dir: Option<&Path>) -> Daemon {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_berthd"));
+    command
+        .arg("--socket")
+        .arg(path)
+        .arg("--mode")
+        .arg(mode)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(data_dir) = data_dir {
+        command.env("BERTH_DATA_DIR", data_dir);
+    }
     Daemon {
-        child: Command::new(env!("CARGO_BIN_EXE_berthd"))
-            .arg("--socket")
-            .arg(path)
-            .arg("--mode")
-            .arg("trusted")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start berthd"),
+        child: command.spawn().expect("start berthd"),
     }
 }
 
@@ -264,4 +271,40 @@ fn attach_renders_the_daemons_screen_and_survives_the_client() {
         "the adopted screen lost its content"
     );
     client.close_surface(surface_id).expect("final close");
+}
+
+#[test]
+fn local_mode_refuses_a_client_without_the_token() {
+    use std::io::{Read, Write};
+
+    let path = endpoint("auth");
+    let data = std::env::temp_dir().join(format!("berth-attach-auth-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).expect("data dir");
+    let _daemon = start_with(&path, "local", Some(&data));
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let stream = loop {
+        match berth_transport::connect(&path) {
+            Ok(stream) => break stream,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => panic!("connect: {error}"),
+        }
+    };
+    (&stream)
+        .write_all(b"{\"id\":1,\"method\":\"list\",\"params\":{}}\n")
+        .expect("write");
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while (&stream).read(&mut byte).expect("read") == 1 && byte[0] != b'\n' {
+        line.push(byte[0]);
+    }
+    let value: serde_json::Value = serde_json::from_slice(&line).expect("json");
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["error"]["code"], "permission_denied");
+    drop(stream);
+
+    let token = std::fs::read_to_string(data.join("token")).expect("token");
+    let client = SurfaceClient::connect(&path, Some(token.trim().to_string())).expect("connect");
+    assert!(client.list().is_ok());
 }
