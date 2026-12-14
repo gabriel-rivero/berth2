@@ -22,12 +22,16 @@ x86="$(hash "$base/berth-gui-$version-linux-x86_64.tar.gz")"
 aarch="$(curl -fsSL --retry 3 -o "$tmp/a.tar.gz" "$base/berth-gui-$version-linux-aarch64.tar.gz" \
   2>/dev/null && sha256sum "$tmp/a.tar.gz" | cut -d' ' -f1 || echo SKIP)"
 
-sed -i -e "s/^pkgver=.*/pkgver=$version/" \
-       -e "s/^sha256sums=.*/sha256sums=('$tag_tar')/" packaging/arch/PKGBUILD
-
-python3 - "$version" "$x86" "$desktop" "$svg" "$license" "$aarch" <<'PY'
+python3 - "$version" "$tag_tar" "$x86" "$desktop" "$svg" "$license" "$aarch" <<'PY'
 import pathlib, re, sys
-version, x86, desktop, svg, license_, aarch = sys.argv[1:7]
+version, tag_tar, x86, desktop, svg, license_, aarch = sys.argv[1:8]
+
+source = pathlib.Path("packaging/arch/PKGBUILD")
+text = source.read_text()
+text = re.sub(r"^pkgver=.*$", f"pkgver={version}", text, count=1, flags=re.M)
+text = re.sub(r"^sha256sums=.*$", f"sha256sums=('{tag_tar}')", text, count=1, flags=re.M)
+source.write_text(text)
+
 p = pathlib.Path("packaging/arch/PKGBUILD-bin")
 s = p.read_text()
 s = re.sub(r"^pkgver=.*$", f"pkgver={version}", s, count=1, flags=re.M)
