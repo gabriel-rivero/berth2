@@ -43,8 +43,9 @@ impl Drop for Daemon {
     }
 }
 
-fn start(path: &Path) -> Daemon {
-    start_with(path, "trusted", None)
+fn start(path: &Path, tag: &str) -> Daemon {
+    let data = std::env::temp_dir().join(format!("berth-attach-data-{}-{tag}", std::process::id()));
+    start_with(path, "trusted", Some(&data))
 }
 
 fn start_with(path: &Path, mode: &str, data_dir: Option<&Path>) -> Daemon {
@@ -111,33 +112,21 @@ fn wait_text(client: &SurfaceClient, surface_id: &str, needle: &str) {
 /// Attach and compare against the daemon's own view, retrying while the shell
 /// is still writing its prompt.
 fn assert_parity(client: &SurfaceClient, surface_id: &str) {
-    let mut last = String::new();
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(50));
-        let remote = client.attach(surface_id).expect("attach");
+    // One attach, then wait for the stream to catch up. Re-attaching inside the
+    // loop would hide a lossy stream behind a fresh snapshot.
+    let remote = client.attach(surface_id).expect("attach");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        std::thread::sleep(Duration::from_millis(20));
         let daemon = client.digest(surface_id).expect("digest");
         if remote.digest() == daemon {
             return;
         }
-        let local = remote.digest();
-        let mut at = 0usize;
-        for (index, (left, right)) in local.chars().zip(daemon.chars()).enumerate() {
-            if left != right {
-                at = index;
-                break;
-            }
-        }
-        let window =
-            |text: &str| -> String { text.chars().skip(at.saturating_sub(80)).take(200).collect() };
-        last = format!(
-            "first difference at {at}; len {} vs {};\nlocal:  {}\ndaemon: {}",
-            local.chars().count(),
-            daemon.chars().count(),
-            window(&local),
-            window(&daemon)
+        assert!(
+            Instant::now() < deadline,
+            "attached view never matched the daemon"
         );
     }
-    panic!("attached view differs from the daemon:\n{last}");
 }
 
 #[test]
@@ -163,7 +152,7 @@ fn probe_a_running_daemon_when_asked() {
 #[test]
 fn attach_renders_the_daemons_screen_and_survives_the_client() {
     let path = endpoint("attach");
-    let _daemon = start(&path);
+    let _daemon = start(&path, "main");
     let client = connect(&path);
 
     let surface_id = "srf_attach_test";
@@ -245,11 +234,10 @@ fn attach_renders_the_daemons_screen_and_survives_the_client() {
         "history lost after reattach:\n{history}"
     );
 
-    // A restore adopts instead of respawning: the close is a no-op once, and
-    // the spawn finds the same pid with the same screen.
+    // A restore adopts instead of respawning, and only the restore window is
+    // protected: a later close must really close the surface.
     client.adopt_existing();
     assert!(client.adopted().contains(&surface_id.to_string()));
-    client.close_surface(surface_id).expect("restore close");
     let respawned = client
         .spawn_surface(berth_core::SpawnRequest {
             env: vec![("BERTH_SURFACE_ID".into(), surface_id.to_string())],
@@ -263,14 +251,77 @@ fn attach_renders_the_daemons_screen_and_survives_the_client() {
         pid.as_u64().unwrap() as u32,
         "restore respawned the surface instead of adopting it"
     );
+    let adopted = client.view(surface_id).expect("adopted view");
     assert!(
-        client
-            .view(surface_id)
-            .map(|view| view_text(&view).contains("line60"))
-            .unwrap_or(false),
+        view_text(&adopted).contains("line60"),
         "the adopted screen lost its content"
     );
-    client.close_surface(surface_id).expect("final close");
+    assert!(
+        adopted.scrollback_len > 0,
+        "the attach did not replay the daemon's history"
+    );
+    client.release_adoptions();
+    client
+        .close_surface(surface_id)
+        .expect("close after restore");
+    let listed = client.list().expect("list after close");
+    assert!(
+        !listed["surfaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|surface| surface["surface_id"] == surface_id),
+        "the close after a restore did not remove the surface: {listed}"
+    );
+}
+
+#[test]
+fn attach_reports_an_exited_surface_as_dead() {
+    let path = endpoint("exit");
+    let _daemon = start(&path, "exit");
+    let client = connect(&path);
+    let surface_id = "srf_exit_test";
+    client
+        .spawn(surface_id, &[], None, &[], 80, 24)
+        .expect("spawn");
+    client.write(surface_id, b"exit\n").expect("type exit");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let alive = client
+            .list()
+            .ok()
+            .and_then(|listed| {
+                listed["surfaces"]
+                    .as_array()?
+                    .iter()
+                    .find(|surface| surface["surface_id"] == surface_id)
+                    .and_then(|surface| surface["alive"].as_bool())
+            })
+            .unwrap_or(true);
+        if !alive {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the surface never exited");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let remote = client.attach(surface_id).expect("attach dead surface");
+    assert!(!remote.is_alive(), "an exited surface attached as alive");
+    client.close_surface(surface_id).expect("close");
+}
+
+#[test]
+fn a_row_only_resize_keeps_the_local_grid() {
+    let path = endpoint("rows");
+    let _daemon = start(&path, "rows");
+    let client = connect(&path);
+    let surface_id = "srf_rows_test";
+    client
+        .spawn(surface_id, &[], None, &[], 80, 24)
+        .expect("spawn");
+    client.resize(surface_id, 80, 20).expect("resize rows");
+    let view = client.view(surface_id).expect("view");
+    assert_eq!((view.cols, view.rows), (80, 20));
+    client.close_surface(surface_id).expect("close");
 }
 
 #[test]

@@ -519,6 +519,11 @@ impl SurfaceClient {
         lock(&self.adopted).iter().cloned().collect()
     }
 
+    /// The restore is over: a later close must really close the surface.
+    pub fn release_adoptions(&self) {
+        lock(&self.adopted).clear();
+    }
+
     fn surface_or(&self, surface_id: &str) -> Result<Arc<SurfaceState>, String> {
         self.surface(surface_id)
             .ok_or_else(|| format!("no surface {surface_id}"))
@@ -739,23 +744,34 @@ impl SurfaceClient {
         })
     }
 
-    /// All history, oldest first, from the daemon's own buffer.
+    /// All history, oldest first, paged so one response cannot approach the
+    /// connection cap.
     pub fn scrollback_lines(&self, surface_id: &str) -> Result<Vec<String>, String> {
-        let result = self.request(
-            "scrollback",
-            json!({"surface_id": surface_id, "from": 0, "rows": 1_000_000}),
-        )?;
-        Ok(result
-            .get("lines")
-            .and_then(Value::as_array)
-            .map(|lines| {
-                lines
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default())
+        const PAGE: usize = 2000;
+        let mut all = Vec::new();
+        loop {
+            let result = self.request(
+                "scrollback",
+                json!({"surface_id": surface_id, "from": all.len(), "rows": PAGE}),
+            )?;
+            let total = result.get("total").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let page: Vec<String> = result
+                .get("lines")
+                .and_then(Value::as_array)
+                .map(|lines| {
+                    lines
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let got = page.len();
+            all.extend(page);
+            if got == 0 || all.len() >= total {
+                return Ok(all);
+            }
+        }
     }
 
     pub fn pid_info(&self, surface_id: &str) -> Result<PidInfo, String> {
@@ -839,6 +855,7 @@ impl SurfaceClient {
     pub fn attach(&self, surface_id: &str) -> Result<RemoteSurface, String> {
         // One subscription per surface per client. Reattaching detaches the old
         // one first, or the daemon would stream every chunk twice.
+        let needs_history = self.surface(surface_id).is_none();
         if let Some(previous) = lock(&self.subs).remove(surface_id) {
             let _ = self.request(
                 "detach",
@@ -853,7 +870,7 @@ impl SurfaceClient {
             json!({
                 "id": id,
                 "method": "attach",
-                "params": {"surface_id": surface_id},
+                "params": {"surface_id": surface_id, "history": needs_history},
                 "token": self.token,
             })
         );
@@ -1067,6 +1084,21 @@ fn attach_result(client: &Arc<SurfaceClient>, value: &Value) -> Result<Arc<Surfa
         .and_then(Value::as_u64)
         .unwrap_or(crate::DEFAULT_SCROLLBACK as u64) as usize;
     let state = SurfaceState::client(backend, cols, rows, scrollback, true);
+    // History is replayed before the screen, so a scroll-up and copy mode have
+    // the daemon's lines at the same absolute numbers. A reattach reuses the
+    // previous grid's history instead of paying for the transfer again.
+    let history = result
+        .get("history")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            lock(&client.surfaces)
+                .get(&surface_id)
+                .map(|previous| previous.scrollback_lines().join("\r\n"))
+        });
+    if let Some(history) = &history {
+        state.process(history.as_bytes());
+    }
     if let Some(repaint) = result.get("repaint").and_then(Value::as_str) {
         state.feed(repaint.as_bytes());
         state.discard_responses();
@@ -1075,12 +1107,16 @@ fn attach_result(client: &Arc<SurfaceClient>, value: &Value) -> Result<Arc<Surfa
         state.apply_meta(&meta_from_json(meta));
     }
     if let Some(marks) = result.get("marks") {
-        // Attach reconstructs the visible screen only, so history marks are
-        // rebased to it; older ones come back with paged scrollback.
-        let shift = result
-            .get("scrollback_len")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
+        // With the history replayed the marks keep the daemon's absolute
+        // lines. A screen-only attach has to rebase them to the visible rows.
+        let shift = if history.is_some() {
+            0
+        } else {
+            result
+                .get("scrollback_len")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize
+        };
         let marks: Vec<_> = marks_from_json(marks)
             .into_iter()
             .filter(|mark| mark.line >= shift)
@@ -1090,6 +1126,9 @@ fn attach_result(client: &Arc<SurfaceClient>, value: &Value) -> Result<Arc<Surfa
             })
             .collect();
         state.restore_marks(&marks);
+    }
+    if !result.get("alive").and_then(Value::as_bool).unwrap_or(true) {
+        state.mark_exited();
     }
     if let Some(subscription) = result.get("sub_id").and_then(Value::as_u64) {
         lock(&client.subs).insert(surface_id.clone(), subscription);

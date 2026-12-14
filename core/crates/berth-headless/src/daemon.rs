@@ -28,15 +28,59 @@ pub const MAX_PENDING_BYTES: usize = 4 << 20;
 pub struct Options {
     pub socket: PathBuf,
     pub mode: SocketMode,
-    /// Token required in `local` mode. `None` refuses to start there.
+    /// Token required in `local` mode. `None` leaves every method denied
+    /// except `hello` and `ping`.
     pub token: Option<String>,
     pub scrollback: usize,
     pub graphics: bool,
     pub backend: crate::engine::Backend,
 }
 
+/// Hold an exclusive lock for the daemon's lifetime. A second instance exits
+/// without unbinding the first one's socket.
+fn instance_lock() -> std::io::Result<std::fs::File> {
+    let path = berth_core::paths::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("berthd.lock");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    #[cfg(unix)]
+    {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)?;
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: the descriptor is valid for the call.
+        let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if held != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .share_mode(0)
+            .open(&path)
+    }
+}
+
 /// Bind the socket and serve until the process is killed.
 pub fn run(options: Options) -> std::io::Result<()> {
+    let _lock = match instance_lock() {
+        Ok(file) => file,
+        Err(error) => {
+            // Another daemon owns this user's terminals; the caller connects.
+            println!("berthd: already running ({error})");
+            return Ok(());
+        }
+    };
     let host = Arc::new(PtyHost::with_engine(
         options.backend,
         options.scrollback,
@@ -122,6 +166,12 @@ fn connection(
                 }
             };
             handle(&out, &host, &token, mode, request, &next_sub, &owned);
+            if !out.is_open() {
+                break;
+            }
+        }
+        if !out.is_open() {
+            break;
         }
     }
     // The connection is gone: drop its streams so the surface's subscriber
@@ -176,6 +226,9 @@ impl Out {
     }
 
     fn send(&self, value: Value) {
+        if !self.is_open() {
+            return;
+        }
         let line = value.to_string();
         let size = line.len() + 1;
         let total = self.pending.fetch_add(size, Ordering::Relaxed) + size;
@@ -390,6 +443,11 @@ fn attach(
     let state = host.surface_state(&surface_id)?;
     let capacity = host.scrollback_capacity();
     let backend = backend_name(host.backend());
+    let history = params
+        .get("history")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        .then(|| state.scrollback_lines().join("\r\n"));
     let sink: SurfaceSink = {
         // A weak handle: when the connection goes away the sink stops and the
         // writer thread is released instead of waiting on a surface close.
@@ -436,6 +494,8 @@ fn attach(
                     "meta": meta_json(&state.screen_meta()),
                     "marks": marks_json(&state.marks()),
                     "scrollback_len": view.scrollback_len,
+                    "alive": state.is_alive(),
+                    "history": history,
                 },
             }));
         },
@@ -480,7 +540,14 @@ fn resize(host: &PtyHost, params: &Value) -> Result<(), CoreError> {
     let surface_id = surface_id(params)?;
     let cols = dimension(params, "cols", 80);
     let rows = dimension(params, "rows", 24);
-    host.resize_pixels(surface_id, cols, rows, None)
+    let pixels = match (
+        params.get("pixel_width").and_then(Value::as_u64),
+        params.get("pixel_height").and_then(Value::as_u64),
+    ) {
+        (Some(width), Some(height)) => Some((width as u32, height as u32)),
+        _ => None,
+    };
+    host.resize_pixels(surface_id, cols, rows, pixels)
 }
 
 fn read_text(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {

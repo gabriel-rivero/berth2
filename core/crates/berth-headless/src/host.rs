@@ -62,6 +62,13 @@ impl SurfaceHost {
         matches!(self, Self::Remote(_))
     }
 
+    /// The restore is over: the next close must really close a surface.
+    pub fn release_adoptions(&self) {
+        if let Self::Remote(client) = self {
+            client.release_adoptions();
+        }
+    }
+
     pub fn backend(&self) -> Backend {
         match self {
             Self::Local(host) => host.backend(),

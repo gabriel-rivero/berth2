@@ -99,7 +99,7 @@ shell's private dependency:
 | method | returns |
 | --- | --- |
 | `spawn {surface_id, argv, env, cwd, cols, rows}` | `{pid, tty, cols, rows}`: idempotent by id; an existing live id is adopted, not respawned |
-| `attach {surface_id}` | a snapshot frame with a subscription id, then a byte stream |
+| `attach {surface_id, history?}` | a snapshot (with a subscription id, liveness and optional history), then a byte stream |
 | `detach {surface_id, sub_id}` | `{}` |
 | `write {surface_id, data}` | `{}` (base64 input) |
 | `resize {surface_id, cols, rows, pixel_width?, pixel_height?}` | `{}` |
@@ -133,18 +133,20 @@ corrupt screen while a dropped notification is not. The existing raw tap cannot
 serve attach either: it is a 1 MiB buffer drained by its first reader
 (`MAX_OUTPUT_TAP`, `core/crates/berth-headless/src/lib.rs:42`), so attach needs
 its own fan-out, one queue per connection. A client that falls past the 4 MiB
-cap has its connection closed and must attach again, which is lossless by
-construction above; S4 turns that close into an explicit `resync` marker.
+cap has its connection closed and the reader ends, so every pending request
+fails at once and the client reattaches; S4 turns that close into an explicit
+`resync` marker.
 Chunks are the reader's 16 KiB reads, so 33 % base64 overhead costs nothing
 measurable on a local socket (round trip measured at 0.05 ms p99,
 `docs/02-architecture.md` §9).
 
-**Scrollback is paged, not replayed.** Attach sends the visible screen only.
-The client pulls `scrollback` pages when the user scrolls past what it has.
-Pages are plain text in S2; styled pages are S4. This bounds attach to one
-screen of data and keeps a 10,000-line buffer from costing a multi-megabyte
-handshake. Prompt marks older than the visible screen are dropped on attach and
-come back with paged scrollback.
+**History is replayed at attach.** The daemon sends the buffer oldest first as
+plain text, before the screen; the client parses it so scrollback, copy mode and
+prompt marks keep the daemon's absolute line numbers. A reattach reuses the
+previous grid's history instead of transferring it again. Styles in history are
+not transferred (S4); the text and the lines are. `scrollback` pages at
+2000 lines per response, so opening copy mode or a search cannot approach the
+connection cap.
 
 **A resize reattaches.** The daemon reflows at the new width, which a client
 cannot reproduce from its old grid, so the window asks for a new snapshot at
@@ -195,8 +197,9 @@ Each slice is demoable and leaves the tree runnable.
    live output after attach, resize, 60 lines of scrollback, and a second
    process finding the same pid and screen after the first disconnects. Also
    landed: per-subscription `detach`, so a resize reattaches without doubling
-   the stream. Still open: styled scrollback pages and `resync` instead of a
-   closed connection.
+   the stream; history replay; and `alive` in the snapshot, so an exited
+   surface does not attach as live. Still open: styled history and `resync`
+   instead of a closed connection.
 3. **Portable window as a client** (2 sessions). Start or connect to the
    daemon at launch, adopt live surfaces by id instead of respawning, reattach
    after an app restart. This is the slice that ships the promise. Done when an
@@ -250,13 +253,16 @@ stated non-goal), tmux, moving the domain core.
   daemon whose protocol is too old, after saving.
 - **Process lifetime.** The daemon must not be in the app's process group, job
   object or session: `setsid` on Unix, a detached process group on Windows.
-  Otherwise closing the terminal that launched it takes the agents with it.
-- **Adoption, not respawn.** `PtyHost::spawn` is already idempotent by surface
-  id, but the app's restore path resets the tree first: `store::restore_with`
-  calls `state.reset(ops)` and closes every PTY before respawning
-  (`core/crates/berth-core/src/store.rs:400`). A client that resets before it
-  asks the daemon kills exactly what it was meant to preserve. The adapter must
-  ask for the live set first, adopt those ids, and only reset the rest.
+  Otherwise closing the terminal that launched it takes the agents with it. An
+  exclusive `berthd.lock` stops a second instance from unbinding the running
+  daemon's socket.
+- **Adoption, not respawn.** `PtyHost::spawn` is idempotent by surface id while
+  the child lives, and replaces a corpse under the same id. The window suppresses
+  a close only during the restore, then releases the adopted ids, so a user
+  close really ends the terminal. `store::restore_with` still resets a populated
+  state (`core/crates/berth-core/src/store.rs:400`); the restore is only safe
+  because the startup state is empty and the adopted ids are held until it
+  returns.
 - **Hooks when no app is running.** A daemon with no app has no agent model,
   so `berth agent-set` from a hook fails until S3. Read/send work. The daemon
   also hands its own environment to every child, so an inherited

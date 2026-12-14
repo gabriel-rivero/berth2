@@ -1270,19 +1270,24 @@ impl SurfaceOps for PtyHost {
             .ok_or_else(|| CoreError::internal("spawn request is missing BERTH_SURFACE_ID"))?;
 
         if let Some(existing) = lock(&self.surfaces).get(&surface_id).cloned() {
-            let (cols, rows) = existing
-                .master
-                .lock()
-                .ok()
-                .and_then(|master| master.get_size().ok())
-                .map(|size| (size.cols, size.rows))
-                .unwrap_or((80, 24));
-            return Ok(Spawned {
-                pid: existing.pid,
-                tty: existing.tty.clone(),
-                cols,
-                rows,
-            });
+            if existing.state.is_alive() {
+                let (cols, rows) = existing
+                    .master
+                    .lock()
+                    .ok()
+                    .and_then(|master| master.get_size().ok())
+                    .map(|size| (size.cols, size.rows))
+                    .unwrap_or((80, 24));
+                return Ok(Spawned {
+                    pid: existing.pid,
+                    tty: existing.tty.clone(),
+                    cols,
+                    rows,
+                });
+            }
+            // The child is gone. A restore that adopts this id needs a live
+            // terminal, so replace the corpse instead of reporting its pid.
+            lock(&self.surfaces).remove(&surface_id);
         }
 
         let rows = req.rows.max(1);
@@ -1389,7 +1394,7 @@ impl SurfaceOps for PtyHost {
         let state = Arc::new(state);
 
         spawn_reader(reader, Arc::clone(&state), Arc::clone(&self.waker));
-        spawn_waiter(child, Arc::clone(&state), Arc::clone(&self.waker));
+        spawn_waiter(child, Arc::clone(&self.waker));
 
         let surface = Arc::new(Surface {
             master: Mutex::new(master),
@@ -1601,16 +1606,14 @@ fn spawn_reader(mut reader: Box<dyn Read + Send>, state: Arc<SurfaceState>, wake
         });
 }
 
-fn spawn_waiter(
-    mut child: Box<dyn portable_pty::Child + Send + Sync>,
-    state: Arc<SurfaceState>,
-    waker: SharedWaker,
-) {
+fn spawn_waiter(mut child: Box<dyn portable_pty::Child + Send + Sync>, waker: SharedWaker) {
     let _ = thread::Builder::new()
         .name("berth-pty-wait".into())
         .spawn(move || {
             let _ = child.wait();
-            state.mark_exited();
+            // The reader's EOF is the exit signal: it runs after the last
+            // chunk has been parsed and streamed, so an exit cannot overtake
+            // the output that preceded it.
             notify(&waker);
         });
 }

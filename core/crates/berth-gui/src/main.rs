@@ -547,6 +547,9 @@ fn main() {
             Err(error) => eprintln!("berth-gui: restore skipped: {error}"),
         }
     }
+    // Suppressing the close is only for the restore's reset; from here on a
+    // user close must end the terminal.
+    host.release_adoptions();
     if lock(&state).workspaces.is_empty()
         && let Err(error) = lock(&state).create_workspace(Some("1"), None, None, host.as_ref())
     {
