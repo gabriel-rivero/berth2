@@ -232,6 +232,7 @@ pub fn run(options: Options) -> std::io::Result<()> {
         let host = Arc::clone(&host);
         let saved_screens = Arc::clone(&saved_screens);
         let shutdown = Arc::clone(&shutdown);
+        #[cfg(unix)]
         let socket = options.socket.clone();
         let save_screens = options.save_screens;
         thread::Builder::new()

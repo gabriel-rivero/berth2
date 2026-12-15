@@ -41,6 +41,9 @@
 
 - **Dropped `cmd` paths with `%` or `"` are refused** rather than typed wrong,
   matching the existing rule for control characters.
+- **The Windows build compiles the banner-click route.** `raise_window_for` is
+  available on every platform (the tray balloon now routes clicks too), and the
+  daemon/test Windows-only unused-variable warnings are gone.
 
 
 ## 0.31.2 — 2026-12-14

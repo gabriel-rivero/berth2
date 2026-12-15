@@ -562,5 +562,7 @@ fn crash_recovery_respawns_a_fresh_shell_with_the_last_screen_once() {
         unsafe {
             libc::kill(pid as i32, libc::SIGKILL);
         }
+        #[cfg(not(unix))]
+        let _ = pid;
     }
 }
