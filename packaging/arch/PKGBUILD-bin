@@ -3,7 +3,7 @@
 # every derivative (CachyOS, EndeavourOS, Manjaro). This is what an `-bin` AUR
 # package would ship.
 pkgname=berth-bin
-pkgver=0.31.2
+pkgver=0.32.0
 pkgrel=1
 pkgdesc="Terminal workspace for running coding agents side by side (prebuilt)"
 arch=('x86_64' 'aarch64')
@@ -33,7 +33,7 @@ source_x86_64=(
   "LICENSE::$url/raw/v$pkgver/LICENSE"
 )
 sha256sums_x86_64=(
-  'e77abbbe2c972a69f544b6f3ac3e6ed6fa7847028fadfb88c2e5460c559e65a1'
+  '0cab4040219e5deef68c1cfe4095e4b2b418c954e208968656f50e7609d57aa6'
   '1266bfa1e83f4c23a3838d08454b511eaa02f7306ae0fb3e657a85344d598269'
   '72dd890b129e153ae6c8538fc3300cf86865bd15b8ecac10ab429cc30d6afee1'
   '6f30425faf4b2ba7c96835b2f1378b99d7ab0f9f3f350d6240ee7f290ab1b65d'
