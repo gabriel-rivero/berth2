@@ -179,6 +179,17 @@ fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorCode::BadRequest, message)
 }
 
+/// One tab of a saved pane: where it started and what it ran.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedTab {
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+}
+
 /// A tree the user saved by name, so it can be opened again. The tree is the
 /// same [`crate::model::PaneNode`] the workspace uses, so restoring a layout is
 /// ordinary workspace creation, not a second shape to keep in sync.
@@ -199,6 +210,13 @@ pub struct SavedLayout {
     /// no longer runs what it ran before.
     #[serde(default)]
     pub env: std::collections::BTreeMap<String, Vec<(String, String)>>,
+    /// Every tab of each pane in strip order, by saved pane id. Older layouts
+    /// without this replay their single active tab from `cwd`/`argv`/`env`.
+    #[serde(default)]
+    pub tabs: std::collections::BTreeMap<String, Vec<SavedTab>>,
+    /// The selected tab index of each pane, by saved pane id.
+    #[serde(default)]
+    pub active_tab: std::collections::BTreeMap<String, usize>,
     #[serde(default)]
     pub saved_ms: u64,
 }

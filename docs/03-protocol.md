@@ -97,11 +97,11 @@ Event:
 | `launch.configure` | `{profiles:[Launch], commands:[Launch]}` | `{profiles:N, commands:M}` — the shell pushes its `config.json` launches in; names are validated |
 | `launch.list` | `{}` | `{profiles:[{name,label,argv,cwd,has_command}], commands:[…]}` — ordered by the core's recent choices, newest first |
 | `launch.open` | `{name, kind?: "tab"\|"workspace", pane_id?, cwd?, focus?}` | `{surface_id}` or `{workspace_id}` — resolves a configured profile; the shell pushes `profiles`/`commands` into the core from `config.json` and the core remembers which was opened last |
-| `layout.save` | `{name, workspace_id?}` | `{name}` — captures the workspace's tree, each pane's cwd and command |
+| `layout.save` | `{name, workspace_id?}` | `{name}` — captures the workspace's tree, each pane's tabs (cwd, argv, env), each pane's active tab, and the tree weights |
 | `layout.list` | `{}` | `{layouts:[name]}` |
 | `layout.open` | `{name}` | `{workspace_id}` — restores the tree with fresh pane ids |
 
-Layouts are in memory for the session. `surface.create` also takes `label`, so a profile's tab title survives without the core reading the config.
+Layouts are persisted by the shell in `layouts.json` (see below); the core holds the in-memory map. `surface.create` also takes `label`, so a profile's tab title survives without the core reading the config.
 
 ### workspace
 | method | params | result |
@@ -273,8 +273,11 @@ stay what subscribers consume; the snapshot stays what restore reads.
 
 `layout.save` and `layout.open` are file-backed in the shell, not the core: the
 core keeps no I/O. The portable window reads `layouts.json` from the data
-directory at launch and after every save, and a corrupt file is reported and left
-on disk rather than overwritten, so its last good contents can be repaired.
+directory at launch, before opening the palette, and after every save. A corrupt
+file is reported and left on disk rather than overwritten, so its last good
+contents can be repaired. A layout saves every tab of each pane and its active
+tab index; older files without `tabs`/`active_tab` replay the single saved
+`cwd`/`argv`/`env` entry. The AppKit shell reads no layouts.
 
 ### Events
 
@@ -365,10 +368,12 @@ Events are derived from Ghostty actions where possible: `SET_TITLE`, `PWD`, `PRO
 4. macOS notification, deduped per agent per 60 s, suppressed when the tab is focused.
 5. `⌘⇧U` jumps to the newest unacked attention item; repeat to cycle through them.
 
-No notification sound in v1. Per-provider mute is `muteProviders` (or the `agent.mute`
-method with a provider list): the sidebar row, ring and attention list still update, only
-the desktop banner is skipped, and macOS banners are also suppressed for the workspace
-currently being viewed.
+Notification sound is controlled by `notificationSound` (default `true`; Settings →
+Notification sound). Per-provider mute is `muteProviders` (or the `agent.mute` method with
+a provider list): the sidebar row, ring and attention list still update, only the desktop
+banner is skipped, and macOS banners are also suppressed for the workspace currently being
+viewed. A banner click routes back to the workspace, pane and surface on macOS, Linux
+(`notify-send --wait` action) and Windows (tray balloon click).
 
 ## 7. Integration paths
 
@@ -376,9 +381,26 @@ Three tiers, all writing the same typed state — tier 1 needs no cooperation at
 
 1. **Passive**: shell reports foreground pid/argv (`ghostty_surface_foreground_pid`, `tty_name`) plus Ghostty actions (title, OSC 9/99/777, progress, bell) → core matches provider table → `state: unknown`, live cwd/ports from `/proc`-equivalent (`lsof`), no registration.
 2. **Wrapper**: `berth run -- claude` creates a surface with `BERTH_AGENT_ID`, registers on start, forwards exit status → `done`/`errored`. Zero per-project setup; the argv is recorded as the resume payload automatically.
-3. **Hooks**: `berth hooks install` writes Claude Code `settings.json` hooks, an opencode plugin, a Copilot CLI hooks file and Command Code hooks in `~/.commandcode/settings.json`. Each event calls `berth hook claude`, `berth hook copilot <event>`, `berth hook cmd <event>` or `berth agent-set --surface …`, updating state/detail and recording the provider session id for `--resume` on the next launch. Copilot's `agentStop`, `preCompact` and `sessionEnd` events carry the session id from the first turn end; Command Code's `SessionStart` carries it immediately. One socket round trip, so hook latency is negligible.
+3. **Hooks**: `berth hooks install` writes Claude Code `settings.json` hooks, an opencode plugin, a Copilot CLI hooks file, Command Code hooks in `~/.commandcode/settings.json`, Gemini CLI hooks in `~/.gemini/settings.json`, Cursor CLI hooks in `~/.cursor/hooks.json` and an Amp plugin in `~/.config/amp/plugins/berth.ts`. Each event calls `berth hook claude`, `berth hook copilot <event>`, `berth hook cmd <event>`, `berth hook gemini <event>`, `berth hook cursor <event>` or `berth agent-set --surface …`, updating state/detail and recording the provider session id for `--resume` on the next launch. Copilot's `agentStop`, `preCompact` and `sessionEnd` events carry the session id from the first turn end; Command Code's `SessionStart`, Gemini's `SessionStart` and Cursor's `sessionStart` carry it immediately, and Amp's `session.start` supplies its thread id. The provider table now pins resume and bypass flags for Gemini (`--resume`, `--approval-mode=yolo`), Cursor (`--resume`, `--force`) and Amp (`threads continue`, `--dangerously-allow-all`). One socket round trip, so hook latency is negligible.
 
 The wrapper is the recommended default: it makes Tier 2 (and therefore correct restore) universal.
+
+## 7a. Daemon wire (`berthd`, shell-private)
+
+The window attaches to `berthd` on `<runtime>/berthd.sock` (`\.\pipe\berthd-<user>` on
+Windows), separate from the automation socket. Same NDJSON envelope, uid check and token
+file as the app socket. Clients send `hello` first and require
+`{protocol: 1, app: "berthd", version}`; a mismatch is not accepted — the window asks the
+stale daemon to `shutdown` and starts a replacement. Besides `hello`, `ping`, `spawn`,
+`attach`, `detach`, `write`, `resize`, `read_text`, `scrollback`, `pid_info`, `digest`,
+`close` and `list` (documented in `docs/16-durability.md`), the daemon exposes
+`take_last_screen {surface_id}` (returns and consumes a screen saved on clean shutdown) and
+`shutdown {}` (saves screens only when `--save-screens` was passed, unlinks the socket,
+exits). The attach response is one snapshot followed by `output` and `exit` events on the
+same connection; when the connection ends, the client tries to start a replacement daemon
+and respawn every previously live surface as a fresh shell, never the saved agent argv.
+The window's protocol handshake also accepts no `shutdown` on a daemon too old to answer;
+that path is why the wire stays additive.
 
 ## 8. CLI surface (thin, protocol-only)
 
@@ -407,12 +429,15 @@ berth agent-set AGENT_ID [--state S] [--detail D] [--progress 0.4] [--clear-prog
 berth agent-set --surface SURFACE_ID [--state S] [--detail D]
 berth inbox [--workspace ID] [--agent ID] [--limit N]
 berth working [--workspace W] [--json] # agents working, and agents needing you
-berth hooks install [claude|opencode|copilot|cmd|all]  # idempotent; embeds this binary's path
-berth hooks print [claude|opencode|copilot|cmd|all]    # recipes without writing
-berth skills install [claude|opencode|copilot|cmd|all] # node the harness reads; idempotent
-berth skills print [claude|opencode|copilot|cmd|all]   # the document without writing
+berth hooks install [claude|opencode|copilot|cmd|gemini|cursor|amp|all]  # idempotent; embeds this binary's path
+berth hooks print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]    # recipes without writing
+berth skills install [claude|opencode|copilot|cmd|gemini|cursor|amp|all] # node the harness reads; idempotent
+berth skills print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]   # the document without writing
 berth hook claude                     # stdin hook payload; used by generated config
-berth hook cmd <event>                # Command Code hook payload; prints nothing
+berth hook copilot <event>            # Copilot CLI hook payload
+berth hook cmd <event>                # Command Code hook payload
+berth hook gemini <event>             # Gemini CLI hook payload
+berth hook cursor <event>             # Cursor CLI hook payload
 berth run [--name N] [--provider P] [--cwd DIR] [--workspace W | --pane P] [--no-focus] -- <argv…>
 berth events [--types a,b] [--since N] # streams NDJSON
 berth snapshot                        # session.dump to stdout

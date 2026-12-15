@@ -45,6 +45,31 @@ fn is_link(text: &str) -> bool {
         || text.starts_with("www.")
         || (text.starts_with('/') && text.len() > 1)
         || text.starts_with("~/")
+        || terminal_address(text).is_some()
+}
+
+/// A short terminal address like `t7` or `workspace/t7`, the clickable form an
+/// agent can print to name a terminal. The number is one-based.
+pub fn terminal_address(text: &str) -> Option<(Option<String>, usize)> {
+    let (workspace, terminal) = match text.rsplit_once('/') {
+        Some((workspace, terminal)) => {
+            if workspace.is_empty()
+                || workspace.contains(char::is_whitespace)
+                || workspace.starts_with('.')
+                || workspace.starts_with(':')
+            {
+                return None;
+            }
+            (Some(workspace.to_string()), terminal)
+        }
+        None => (None, text),
+    };
+    let digits = terminal.strip_prefix('t')?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let index: usize = digits.parse().ok()?;
+    (index >= 1).then_some((workspace, index))
 }
 
 /// The address to hand the platform opener. A bare `www.` host gets a scheme.
@@ -137,6 +162,20 @@ mod tests {
         assert!(link_at("cargo test --workspace", 8).is_none());
         assert!(link_at("", 0).is_none());
         assert!(link_at("word", 99).is_none());
+    }
+
+    #[test]
+    fn given_a_short_terminal_address_then_it_is_clickable() {
+        assert_eq!(terminal_address("t7"), Some((None, 7)));
+        assert_eq!(
+            terminal_address("vps/t12"),
+            Some((Some("vps".to_string()), 12))
+        );
+        assert!(terminal_address("t0").is_none());
+        assert!(terminal_address("t").is_none());
+        assert!(terminal_address("text").is_none());
+        assert!(terminal_address("/t7").is_none());
+        assert!(link_at("see t7 now", 4).is_some_and(|(_, _, link)| link == "t7"));
     }
 
     #[test]

@@ -89,6 +89,10 @@ impl TerminalEngine for BuiltinEngine {
         (rows.get(), cols.get())
     }
 
+    fn row_wrapped(&self, row: u16) -> bool {
+        self.screen().row_wrapped(row)
+    }
+
     fn cursor(&self) -> (u16, u16) {
         self.screen().cursor_position()
     }

@@ -3,10 +3,11 @@
 Schedule assumes one developer, evenings + weekends, on an Apple Silicon Mac. Dates are *ordering*, not promises. Each milestone ends with a demoable app; no milestone may leave `main` unable to run a terminal.
 
 M0–M4 are closed at **0.14.1**, and the pull-forward milestones have shipped since: 0.15
-(the terminal floor), 0.16 (the window model), and 0.17 (shell integration and recall,
-finished by 0.21.1). What is left is durability and agent depth (0.18) and distribution
-(1.0). The evidence for every item below, including what competitors ship and what the
-code actually does, is [docs/11-competitive-gaps.md](11-competitive-gaps.md).
+(the terminal floor), 0.16 (the window model), 0.17 (shell integration and recall,
+finished by 0.21.1), and 0.18 (durability and agent depth, closed by 0.31.x). What is
+left is distribution (1.0). The evidence for every item below, including what
+competitors ship and what the code actually does, is
+[docs/11-competitive-gaps.md](11-competitive-gaps.md).
 
 ## Shipped
 
@@ -17,6 +18,7 @@ code actually does, is [docs/11-competitive-gaps.md](11-competitive-gaps.md).
 | **M2 Core + protocol** | before 0.9 | `berth-core` model/router/events, UniFFI bridge, authenticated NDJSON transport, replay ring, subscriptions, backpressure, CLI, generated schema; `scripts/m2-acceptance.sh` drives the real app. |
 | **M3 Agent layer** | 0.8.x | Typed `AgentSurface` state machine, attention ladder, one-second passive detection, `berth run`, resume payloads, agent-aware restore. |
 | **M4 Daily driver** | 0.9–0.14 | Perf budgets met (cold start 135–143 ms, idle ~0 % CPU, 161 MB at 8 panes), crash hardening, hooks for five providers, notarization script ready. |
+| **0.18 Durability and agent depth** | 0.29–0.31.x | Detached `berthd` owning the PTYs with attach/adoption, clean shutdown screen save, crash recovery with fresh shell and last-screen divider, provider hooks and skill targets for Gemini/Cursor/Amp, inbox, cost meter, notification depth, accessibility panels and high contrast, and the remaining 0.17-known-gaps follow-ups. |
 
 The three defects that daily use found (split-resize feedback crash, detection deadlock,
 half-size rendering on 1× displays) are fixed and recorded in `CHANGELOG.md`. The
@@ -41,10 +43,10 @@ Items that did **not** close, and where they went:
 | Item | Now |
 | --- | --- |
 | Geometric focus | 0.16 |
-| Journal stores snapshots, not replayable events | 0.18 |
-| Headless app-test loop for the real GUI | 0.18 |
-| Notification list filters, bulk ack, dock badge | 0.18 |
-| Windows notifications are a stub | 1.0 |
+| Journal stores snapshots, not replayable events | 0.18, decided 0.30.0 |
+| Headless app-test loop for the real GUI | 0.18, protocol loop 0.30.0; GUI frame smokes remain |
+| Notification list filters, bulk ack, dock badge | 0.18, closed 0.31.x (filters 0.30.0, badge/menu-bar 0.31.x) |
+| Windows notifications are a balloon, not a packaged toast | 0.18, balloon + click route in 0.31.x; real toast in 1.0 |
 
 ## The 1.0 bar
 
@@ -222,7 +224,7 @@ admin preset is an elevated launch and stays at 1.0 with
 [the rest of the elevated-pane work](#known-gaps-after-0170). The AppKit shell reaches none
 of this through a picker yet; see [the Swift gap table](#not-implemented-in-the-swift-appkit-shell).
 
-## 0.18 — Durability and agent depth (≈3 weeks)
+## 0.18 — Durability and agent depth (≈3 weeks) — closed at 0.31.x
 
 Goal: an app update should not kill a running agent, and the typed agent model should
 show its history.
@@ -232,14 +234,16 @@ show its history.
   mechanism because it would sit between every program and the 0.15 reader-side
   floor. The daemon owns the PTYs and the screen, the app keeps the domain state, and
   attach is a locked screen snapshot plus a reliable byte stream. The AppKit shell
-  cannot join until Ghostty exposes an external PTY. Slices 1–3 shipped in
+  cannot join until Ghostty exposes an external PTY. Slices 1–5 shipped in
   [docs/16-durability.md](16-durability.md): the window starts or connects to the
-  daemon and adopts the live surface across a relaunch; slices 4–5 (supervision and
-  crash recovery) stay open. Herdr's recovery contract is kept verbatim: a kept
-  terminal recovers with a fresh shell and **never reruns the task**, a normal exit
-  still ends it, and the lost program's last screen can be shown above the new shell
-  behind a divider, consumed once
-  ([docs/13-herdr-teardown.md](13-herdr-teardown.md) §4).
+  daemon and adopts the live surface across a relaunch, verifies the protocol
+  handshake and restarts a stale daemon, saves screens on clean SIGTERM/shutdown
+  when `scrollbackRestore` is on, and recovers a crashed daemon with a fresh shell
+  and the cached last screen behind a divider, never rerunning the task. Herdr's
+  recovery contract is kept verbatim: a kept terminal recovers with a fresh shell
+  and **never reruns the task**, a normal exit still ends it, and the lost
+  program's last screen is shown above the new shell behind a divider, consumed
+  once ([docs/13-herdr-teardown.md](13-herdr-teardown.md) §4).
 - **Agent inbox**: persist the per-agent timeline (state transitions, notifications,
   cost) and show it in a panel; the events already exist, this is storage and UI.
   **Landed in 0.29.0** for the portable window: the core records registration,
@@ -265,12 +269,9 @@ show its history.
   resume argv or bypass flag is guessed: a wrong spelling would restore the wrong
   conversation, so those stay out until pinned. The OSC sources landed in 0.26.0.
 - **Harness skills for the new providers.** `berth skills install` ships a
-  `berth-terminal-control` skill for Claude Code, opencode, Copilot and Command
-  Code. Extend it to Gemini CLI, Cursor CLI and Amp as they arrive, and cover it
-  in the acceptance script (`berth skills install|print` is in place). Give the skill a
-  **`berth wait`** verb and a parent/child link on `AgentSurface`, so an agent can start
-  a helper, block on it, and have the helper's report delivered into the parent's pane
-  instead of the user copying between windows.
+  `berth-terminal-control` skill for Claude Code, opencode, Copilot, Command Code,
+  Gemini CLI, Cursor CLI and Amp; ``berth wait``, ``berth report`` and `berth inbox`
+  are in the skill body and the CLI. The remaining targets landed in 0.31.x.
 - **Journal**: replayable structural events, or an explicit decision to keep snapshots
   and say why in the protocol doc. **Decided in 0.30.0**: snapshots stay, and
   [03-protocol.md](03-protocol.md#session) states why (a PTY cannot be recreated from
@@ -279,33 +280,38 @@ show its history.
   **Landed in 0.30.0** for the protocol: `scripts/m2-acceptance.sh` starts
   `berth-headless` on a private socket when no app answers, so the whole create-type-read
   contract runs with no display. The GUI itself still has only the frame smokes.
-- **Push instead of polling**: `SurfaceOps.surface_exited` and a screen-meta callback, so
-  a shell or the daemon does not poll; a graceful snapshot on SIGINT/SIGTERM. Left to the
-  durability work: it is the same seam a detached PTY host reshapes.
+- **Push instead of polling**: the detached daemon's attach stream pushes `output` and
+  `exit` events through the client waker, and a graceful session snapshot runs on
+  SIGINT/SIGTERM for both the window and `berthd` (which saves screens on SIGTERM when
+  `--save-screens` is on). Local screen-meta reads stay a request at the event-loop tick,
+  by design; there is no polling timer.
 - **Notification depth**: filters, bulk acknowledge, dock/taskbar badge, optional sound, a
   macOS menu-bar item, a mute row in Settings, and a notifications entry reachable from
   the sidebar. Activating a banner selects the workspace, pane and surface that raised it:
   **landed for macOS in the portable window** (workspace, pane, surface and both acks), on a
-  signed bundle only, since macOS gives an ad-hoc build no notification identity. Still
-  open: the Windows balloon raises the window and stops there, and Linux has no click
-  channel. **Filters and the mute row landed in 0.30.0**: `f` in the attention panel
-  cycles all / needs you / errors, and Settings gains an **Agent banners** row that mutes
-  every provider through `agent.mute` without a relaunch. Still open: the macOS dock badge
-  and menu-bar item, and the Windows and Linux banner-click gaps above.
+  signed bundle only, since macOS gives an ad-hoc build no notification identity.
+  **Completed in 0.31.x**: Windows balloon clicks route to the same notification target,
+  Linux uses `notify-send --wait` with an action, the macOS dock badge and menu-bar
+  attention item mirror the unacknowledged count, `notificationSound` and its Settings row
+  control sound, the attention panel filters by level or groups by workspace (`f`/`g`),
+  and the **Agent banners** row mutes every provider through `agent.mute` without a
+  relaunch.
 - **Accessibility beyond the pane**: sidebar, tabs and panels in the AccessKit tree, and a
-  high-contrast mode. **Sidebar and tabs landed in 0.30.0**: workspace rows carry their
-  name and agent state, each tab is a `Tab` node with its selected state, and the tree
-  republishes when either changes, not only when the grid does. Panels and high-contrast
-  mode are still open.
+  high-contrast mode. **Sidebar and tabs landed in 0.30.0**; **completed in 0.31.x**:
+  the active panel is a `Dialog` node with its query and selectable row nodes, and
+  `highContrast` switches the palette to black surfaces, white text and yellow focus
+  colours (Settings row included).
 
 **Done when:** relaunching or updating the app leaves agent sessions alive, and a
 workspace's inbox shows every transition since it was created, up to the 1000-entry
-cap. The inbox half and every other bullet except live process durability are in as of
-0.30.0, with three named remainders: hook files for Gemini CLI, Cursor CLI and Amp; the
-macOS dock badge and menu-bar item; high-contrast mode. The durability half now holds in
-the portable window: a window restart adopts the live process instead of respawning it
-([docs/16-durability.md](16-durability.md)). The AppKit shell is parked and still owns
-its PTYs in one process; daemon supervision and crash recovery are slices 4–5.
+cap. **Met at 0.31.x**: the inbox and every other bullet landed by 0.30.0, the
+remaining named hooks, skills targets, dock badge/menu-bar item and high-contrast mode
+landed with the durability follow-ups in 0.31.x, and the portability window keeps its
+sessions through relaunch and update, adopts a live surface, recovers a crashed daemon
+with a fresh shell plus an optional last-screen divider, and serves the CLI without a
+window through `berthd` ([docs/16-durability.md](16-durability.md)). The AppKit shell
+is parked and owns its PTYs in one process; it is not part of this milestone's
+acceptance.
 
 ## 1.0 — Distribution and the macOS shell (≈2 weeks)
 
@@ -456,17 +462,17 @@ not an oversight.
 | Window geometry, single-instance handoff, sidebar filter and pickers, per-agent rows | 0.16 |
 | Agent inbox | 0.18, landed 0.29.0 (portable window) |
 | Cost meter, provider coverage and detection, mute row | 0.18, landed 0.30.0 |
-| Harness skills for the remaining providers | 0.18 (skill body updated 0.30.0; targets still four) |
-| Notification filters, sound | 0.18, filters landed 0.30.0; sound open |
-| Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18, journal + headless acceptance 0.30.0; push callbacks with durability |
-| Accessibility beyond the pane, high contrast | 0.18, sidebar + tabs 0.30.0; panels + high contrast open |
-| Live process durability (detached PTY host or tmux attach) | 0.18, slices 1–3 in [16-durability.md](16-durability.md); 4–5 open |
-| Herdr: a kept core recovers with a fresh shell and never reruns the task; last screen optional | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
+| Harness skills for the remaining providers | 0.18, closed 0.31.x (seven targets) |
+| Notification filters, sound, dock badge, menu-bar item, banner clicks | 0.18, closed 0.31.x |
+| Journal semantics, headless app test, push callbacks, graceful SIGTERM | 0.18, closed 0.31.x |
+| Accessibility beyond the pane, high contrast | 0.18, closed 0.31.x (panels in tree, `highContrast`) |
+| Live process durability (detached PTY host or tmux attach) | 0.18, slices 1–5 closed in [16-durability.md](16-durability.md) |
+| Herdr: a kept core recovers with a fresh shell and never reruns the task; last screen optional | 0.18, closed 0.31.x (divider consumed once) |
 | Herdr: OSC 7501 program status and OSC 7577 program resume as sources into the typed model | **0.26.0** (7577 carried, unverified) |
 | Herdr: `berth wait`, parent/child links, report-back into the parent's pane | **0.26.0** |
 | Herdr: draft-aware `surface.send_text`, held until quiet and capped | **0.26.0** (`sendHoldMs`) |
-| Herdr: layouts on disk with hot reload, last-good-on-error, config `AGENTS.md` | **0.30.0** for `layouts.json`; `AGENTS.md` open |
-| Herdr: peek overlay, short clickable terminal addresses, done→idle once looked at | 0.18, [13-herdr-teardown.md](13-herdr-teardown.md) |
+| Herdr: layouts on disk with hot reload, last-good-on-error, config `AGENTS.md` | **0.30.0** `layouts.json`; 0.31.x config-dir `AGENTS.md` guide |
+| Herdr: peek overlay, short clickable terminal addresses, done→idle once looked at | 0.18, closed 0.31.x (`Peek`, `t7`/`workspace/t7`, done→idle on view) |
 | Herdr: settings cog, sidebar toggle, shaped tabs with hover | **0.26.0**, portable window |
 | Herdr: bench script with fixed workloads and a Ghostty comparison | **0.30.0**, `scripts/bench.sh` |
 | Notarization, Sparkle, Homebrew, AppImage or Flatpak, AUR, Windows package, autostart | 1.0 |
@@ -539,30 +545,30 @@ longer listed here.
 | --- | --- |
 | Paste history is portable-only; the AppKit shell ignores the key and `Cmd+Shift+V` pastes through Ghostty | 1.0 AppKit parity |
 | Profiles and commands are offered in the portable palette only; the AppKit palette does not index them | 1.0 AppKit parity |
-| Palette rows are rebuilt on every paint; the list is uncapped, so a very large session makes each frame allocate | 0.18 |
+| Palette rows are rebuilt on every paint; the list is uncapped, so a very large session makes each frame allocate | **Closed 0.31.x**: cached per query and capped at 500 rows |
 | AppKit has no palette entry for profiles, commands, layouts or session rows | 1.0 AppKit parity |
 | File drops are portable-only; the AppKit shell does not accept a dropped file yet | 1.0 AppKit parity |
-| A drop uses the last pointer position, which winit freezes during a native drag, so a multi-pane release can target the wrong pane | 0.18 |
-| `cmd` cannot escape `"` or `%` inside a path, so such a path is emitted without the quote and `%` is left unexpanded | 0.18 |
+| A drop uses the last pointer position, which winit freezes during a native drag, so a multi-pane release can target the wrong pane | 1.0 platform coverage (Windows reads the cursor; macOS/Linux use the last reported position) |
+| `cmd` cannot escape `"` or `%` inside a path, so such a path is emitted without the quote and `%` is left unexpanded | **Closed 0.31.x**: such paths are refused for `cmd` instead of typed wrong |
 | Scrollback restore is portable-only and captured at clean exit, so a crash restores the previous screen or none | 1.0 AppKit parity |
 | Output rules and session logging are portable-only; the AppKit shell reads neither key | 1.0 AppKit parity |
-| Output rules tint a row but cannot match across a wrapped line, and cannot rewrite text (no capture-group substitution) | 0.18 |
-| A saved layout captures only each pane's active tab, not every tab | 0.18 follow-up; per-pane `env` captured 0.30.0 |
+| Output rules tint a row but cannot match across a wrapped line, and cannot rewrite text (no capture-group substitution) | **Closed 0.31.x**: logical lines joined across wrapped rows, `replace` with capture groups; wrapped matching is engine-reported (builtin yes, optional Alacritty/WezTerm engines still per-row) |
+| A saved layout captures only each pane's active tab, not every tab | **Closed 0.31.x**: layouts save every tab and active index; per-pane `env` captured 0.30.0 |
 | `layout.open` leaves a saved layout's weights unnormalised, so a hand-made layout can jump on the first resize | **Closed 0.30.0**: `open_layout` normalises the tree it rebuilds |
 | Saved layouts live in memory for the session; nothing writes them to disk or to `config.json` | **Closed 0.30.0**: `layouts.json` in the data directory, reloaded before a palette or `layout.open` read |
 | Quick terminal registers no OS-wide hotkey in the AppKit shell; it is menu- and shortcut-only | 1.0 AppKit parity |
-| The quick terminal has one display placement, not a per-display dropdown, and is not positioned inside the work area's menu-bar/dock insets | 0.18 |
-| A global `quickHotkey` colliding with an in-app binding is not detected; the OS takes the key silently | 0.18 |
-| The OS-wide quick chord is X11/macOS/Windows only; a pure-Wayland session falls back to the menu | 0.18 |
-| Paste history is one ring shared by every native window, not per window | 0.18 |
-| Picking a single-line history entry does not move it to the front, while a confirmed multi-line one does | 0.18 |
+| The quick terminal has one display placement, not a per-display dropdown, and is not positioned inside the work area's menu-bar/dock insets | 1.0 platform coverage (follows the current monitor) |
+| A global `quickHotkey` colliding with an in-app binding is not detected; the OS takes the key silently | **Closed 0.31.x**: validated against the shortcut table at startup and logged/refused |
+| The OS-wide quick chord is X11/macOS/Windows only; a pure-Wayland session falls back to the menu | **Closed 0.31.x**: pure-Wayland sessions log the fallback and keep the menu/chord |
+| Paste history is one ring shared by every native window, not per window | **Closed 0.31.x**: stashed per window |
+| Picking a single-line history entry does not move it to the front, while a confirmed multi-line one does | **Closed 0.31.x**: both paths record and promote the picked entry |
 | The AppKit shell has no prompt gutter: it inherits Ghostty's marks and `jump_to_prompt` but draws no gutter | 1.0 AppKit parity |
-| Prompt marks are dropped on a column change rather than remapped through the reflow | 0.18 |
-| Search indexes each pane's active surface only, so a non-active tab in a pane is not searched | 0.18 palette/session search |
-| Search captures its buffers when the panel opens; output that arrives while it is open is not indexed | 0.18 session search |
+| Prompt marks are dropped on a column change rather than remapped through the reflow | **Closed 0.31.x**: marks follow matching row text through the reflow |
+| Search indexes each pane's active surface only, so a non-active tab in a pane is not searched | **Closed 0.31.x**: every tab in every pane is indexed |
+| Search captures its buffers when the panel opens; output that arrives while it is open is not indexed | **Closed 0.31.x**: buffers refresh while the panel is open |
 | The AppKit find bar is focused-surface only and has no regex or whole-word toggles (Ghostty owns the matching) | 1.0 AppKit parity |
 | Copy mode has no `vi` operator-pending grammar (`d`/`c`), no block selection and no in-mode `/` search | After 1.0 |
-| Copy mode captures its buffer on entry, so output that arrives mid-session is not selectable | 0.18 |
+| Copy mode captures its buffer on entry, so output that arrives mid-session is not selectable | **Closed 0.31.x**: copy-mode buffer refreshes while open |
 
 ## Known gaps after 0.29.0
 
@@ -575,14 +581,15 @@ longer listed here.
 
 | Gap | Where it goes |
 | --- | --- |
-| Gemini CLI, Cursor CLI and Amp are detected but install no hooks and have no pinned resume argv or bypass flag | 0.18 remainder; each needs its hook file and flags verified before it is written |
-| `berth skills install` still targets the four original harnesses | 0.18 remainder, with the hooks above |
-| The attention panel filters by level only; there is no per-workspace grouping | 0.18 follow-up |
-| macOS still has no dock badge or menu-bar item; Windows banners raise the window and stop; Linux has no click channel | 0.18 remainder |
-| Panels are not in the AccessKit tree and there is no high-contrast mode | 0.18 remainder |
+| Gemini CLI, Cursor CLI and Amp are detected but install no hooks and have no pinned resume argv or bypass flag | **Closed 0.31.x**: hooks/plugin installed, resume and bypass pinned |
+| `berth skills install` still targets the four original harnesses | **Closed 0.31.x**: seven targets (claude, opencode, copilot, cmd, gemini, cursor, amp) |
+| The attention panel filters by level only; there is no per-workspace grouping | **Closed 0.31.x**: `g` toggles grouping by workspace |
+| macOS still has no dock badge or menu-bar item; Windows banners raise the window and stop; Linux has no click channel | **Closed 0.31.x**: dock badge + menu-bar attention item, Windows balloon route, Linux `notify-send --wait` action |
+| Panels are not in the AccessKit tree and there is no high-contrast mode | **Closed 0.31.x**: panel dialog/rows published, `highContrast` palette + Settings row |
 | `layouts.json` is portable-only; the AppKit shell reads no layouts | 1.0 AppKit parity |
-| A saved layout still captures only each pane's active tab | 0.18 follow-up |
+| A saved layout still captures only each pane's active tab | **Closed 0.31.x**: all tabs and active index saved |
 | `scripts/bench.sh` measures the headless core; the GUI's own numbers still come from the Instruments trace | 1.0 platform coverage |
+| Wrapped-line output-rule matching needs engine row-wrap flags; builtin reports them, Alacritty and WezTerm do not yet | 1.0 engine parity |
 
 ## Not implemented in the Swift (AppKit) shell
 

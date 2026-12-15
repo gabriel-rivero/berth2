@@ -32,9 +32,15 @@ CachyOS machine can take it in one step.
 ```
 
 `berth`, `berth-gui` and `berthd` are the whole product. The window starts `berthd`
-detached on first launch and attaches to it, so terminals survive closing the window;
-there is still no service unit and no config directory created behind your back. The
-window serves the automation socket and the CLI finds it through `BERTH_SOCKET_PATH`.
+detached on first launch and attaches to it, so terminals survive closing the window.
+Service entries let a reboot bring the daemon up before the window:
+`packaging/systemd/berthd.service` (copy to `~/.config/systemd/user/`, then
+`systemctl --user enable --now berthd`), `packaging/launchd/dev.berth.berthd.plist`
+(copy to `~/Library/LaunchAgents/` and `launchctl bootstrap gui/$(id -u) …`, editing
+the binary path if needed), and `packaging/windows/berthd-task.xml`
+(`schtasks /Create /TN BerthDaemon /XML packaging\windows\berthd-task.xml`, editing
+the install path if needed). The window serves the automation socket and the CLI
+finds it through `BERTH_SOCKET_PATH`.
 
 ## Runtime dependencies
 
@@ -64,9 +70,11 @@ pacman -Qi berth-bin # Arch: version, depends, optdepends
 berth help           # the CLI's command list, works with no instance running
 ```
 
-`berth` is a client: every command except `help` talks to a running `berth-gui` over the
-socket, so `berth ls` on a fresh install says it cannot connect. That is the expected answer,
-not a broken package.
+`berth` is a client: agent and workspace commands talk to a running `berth-gui` over the
+socket. When no window is running, `berth ls`, `read` and `send` fall back to `berthd`, so
+terminals started by the daemon remain inspectable with the window closed. On a fresh
+install with no daemon running, `berth ls` says it cannot connect; that is expected, not a
+broken package.
 
 ## Uninstalling
 

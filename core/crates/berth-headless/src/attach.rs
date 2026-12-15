@@ -9,9 +9,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use berth_core::{PidInfo, ReadScope, Readback, SpawnRequest, Spawned};
 use serde_json::{Value, json};
@@ -23,6 +23,52 @@ use crate::{CursorStyle, MouseEncoding, MouseMode, ScreenMeta, ScreenView, Surfa
 
 /// How long one request waits for its response.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The divider drawn between a recovered screen and the fresh shell below it.
+pub const RECOVERY_DIVIDER: &str =
+    "──────── berth: previous screen lost when the daemon stopped ────────";
+
+/// Wrap a lost screen as restore text: the last screen, a divider, and a
+/// fresh line so the new shell's prompt draws below it. Capped like any other
+/// restored screen. Consumed once by the spawn that replays it.
+pub fn recovery_screen(text: &str) -> String {
+    let captured = berth_core::scrollback::capture(text, berth_core::scrollback::MAX_BYTES);
+    if captured.is_empty() {
+        return String::new();
+    }
+    format!("{captured}{RECOVERY_DIVIDER}\r\n")
+}
+
+/// The visible text of a cached surface, unless it is a full-screen view.
+fn state_visible_text(state: &SurfaceState) -> Option<String> {
+    let view = state.screen_view();
+    if !berth_core::scrollback::should_replay(view.alternate_screen) {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for row in 0..view.rows {
+        lines.push(state.line_text(row).trim_end().to_string());
+    }
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let raw = lines.join("\n");
+    (!raw.trim().is_empty()).then_some(raw)
+}
+
+#[derive(Clone)]
+struct SpawnSpec {
+    cwd: Option<String>,
+    env: Vec<(String, String)>,
+    cols: u16,
+    rows: u16,
+}
+
+impl SpawnSpec {
+    fn env_json(&self) -> Value {
+        Value::Array(self.env.iter().map(|(k, v)| json!([k, v])).collect())
+    }
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -447,6 +493,23 @@ pub struct SurfaceClient {
     backend: Mutex<Backend>,
     /// Told after output or an exit, so the window repaints.
     waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// The daemon's socket path, for reconnecting after a crash.
+    path: std::path::PathBuf,
+    /// The daemon's reported version from the connect handshake.
+    daemon_version: Mutex<String>,
+    /// Whether the last screen of a surface may be kept across a crash.
+    scrollback_restore: AtomicBool,
+    /// Starts a replacement daemon after a crash; `None` disables recovery.
+    relaunch: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
+    /// The last spawn of each surface, so a crash can respawn a fresh shell
+    /// at the same id and shape.
+    spawn_specs: Mutex<HashMap<String, SpawnSpec>>,
+    /// Surfaces recovered after a daemon crash, until the window drains them.
+    recovered: Mutex<Vec<String>>,
+    /// A clean shutdown must not look like a crash and start a new daemon.
+    intentional_shutdown: AtomicBool,
+    recovering: AtomicBool,
+    connected: AtomicBool,
 }
 
 impl SurfaceClient {
@@ -466,12 +529,86 @@ impl SurfaceClient {
             socket_path: Mutex::new(None),
             backend: Mutex::new(Backend::Builtin),
             waker: Mutex::new(None),
+            path: path.to_path_buf(),
+            daemon_version: Mutex::new(String::new()),
+            scrollback_restore: AtomicBool::new(false),
+            relaunch: Mutex::new(None),
+            spawn_specs: Mutex::new(HashMap::new()),
+            recovered: Mutex::new(Vec::new()),
+            intentional_shutdown: AtomicBool::new(false),
+            recovering: AtomicBool::new(false),
+            connected: AtomicBool::new(true),
         });
-        let weak = Arc::downgrade(&client);
-        std::thread::Builder::new()
-            .name("berth-attach-reader".into())
-            .spawn(move || read_loop(reader, weak))?;
+        start_reader(&client, reader)?;
+        client.handshake().map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("daemon handshake: {error}"),
+            )
+        })?;
         Ok(client)
+    }
+
+    fn handshake(&self) -> Result<(), String> {
+        let hello = self.request("hello", json!({}))?;
+        if hello.get("app").and_then(Value::as_str) != Some("berthd") {
+            return Err("not a berthd daemon".into());
+        }
+        let protocol = hello.get("protocol").and_then(Value::as_u64).unwrap_or(0);
+        if protocol != crate::daemon::DAEMON_PROTOCOL {
+            return Err(format!(
+                "protocol {protocol} differs from {}; restart the daemon",
+                crate::daemon::DAEMON_PROTOCOL
+            ));
+        }
+        if let Some(version) = hello.get("version").and_then(Value::as_str) {
+            *lock(&self.daemon_version) = version.to_string();
+        }
+        Ok(())
+    }
+
+    /// Enable or disable keeping a lost screen across a daemon crash. Off by
+    /// default, matching the `scrollbackRestore` config key.
+    pub fn set_scrollback_restore(&self, enabled: bool) {
+        self.scrollback_restore.store(enabled, Ordering::SeqCst);
+    }
+
+    /// Ask a daemon at `path` to shut down cleanly. Used when the handshake
+    /// says its protocol is too old to serve this window.
+    pub fn request_shutdown_at(
+        path: &std::path::Path,
+        token: &Option<String>,
+    ) -> Result<(), String> {
+        let mut stream = berth_transport::connect(path).map_err(|e| e.to_string())?;
+        let mut request = json!({"id": 1, "method": "shutdown", "params": {}});
+        if let Some(token) = token {
+            request["token"] = json!(token);
+        }
+        let line = format!("{request}\n");
+        stream
+            .write_all(line.as_bytes())
+            .and_then(|_| stream.flush())
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(())
+    }
+
+    /// Install the hook that starts a replacement daemon after a crash.
+    pub fn set_relauncher(&self, relaunch: Arc<dyn Fn() -> bool + Send + Sync>) {
+        *lock(&self.relaunch) = Some(relaunch);
+    }
+
+    pub fn daemon_version(&self) -> String {
+        lock(&self.daemon_version).clone()
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::SeqCst)
+    }
+
+    /// Surfaces that were respawned as fresh shells after a daemon crash.
+    pub fn take_recovered(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.recovered))
     }
 
     /// Install the repaint hook the window passes to a local host.
@@ -625,6 +762,25 @@ impl SurfaceClient {
         } else {
             req.argv.clone()
         };
+        lock(&self.spawn_specs).insert(
+            surface_id.clone(),
+            SpawnSpec {
+                cwd: req.cwd.clone(),
+                env: env.clone(),
+                cols: req.cols,
+                rows: req.rows,
+            },
+        );
+        let mut restore_text = req.restore_text.clone();
+        if self.scrollback_restore.load(Ordering::SeqCst)
+            && let Ok(saved) = self.request("take_last_screen", json!({"surface_id": surface_id}))
+            && let Some(text) = saved.get("text").and_then(Value::as_str)
+        {
+            let recovered = recovery_screen(text);
+            if !recovered.is_empty() {
+                restore_text = Some(recovered);
+            }
+        }
         let spawned = self.request(
             "spawn",
             json!({
@@ -634,7 +790,7 @@ impl SurfaceClient {
                 "env": env,
                 "cols": req.cols,
                 "rows": req.rows,
-                "restore_text": req.restore_text,
+                "restore_text": restore_text,
             }),
         )?;
         let state = self.ensure_attached(&surface_id)?;
@@ -975,7 +1131,142 @@ impl SurfaceClient {
     }
 
     pub fn shutdown(&self) -> Result<(), String> {
-        self.request("shutdown", json!({})).map(|_| ())
+        self.intentional_shutdown.store(true, Ordering::SeqCst);
+        let result = self.request("shutdown", json!({})).map(|_| ());
+        if result.is_err() {
+            self.intentional_shutdown.store(false, Ordering::SeqCst);
+        }
+        result
+    }
+
+    /// Reconnect to a replacement daemon and respawn every previously live
+    /// surface as a fresh shell, never the agent command that was running.
+    fn recover(self: &Arc<Self>) -> Result<(), String> {
+        let relaunch = lock(&self.relaunch)
+            .clone()
+            .ok_or_else(|| "no daemon relauncher".to_string())?;
+        if !relaunch() {
+            return Err("could not start a replacement berthd".into());
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let stream = loop {
+            match berth_transport::connect(&self.path) {
+                Ok(stream) => break stream,
+                Err(error) if Instant::now() < deadline => {
+                    let _ = error;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => return Err(format!("reconnect: {error}")),
+            }
+        };
+        let reader = berth_transport::try_clone(&stream).map_err(|e| e.to_string())?;
+        *lock(&self.stream) = stream;
+        start_reader(self, reader).map_err(|e| e.to_string())?;
+        self.handshake()?;
+        self.connected.store(true, Ordering::SeqCst);
+        // A dropped connection (for example a lagging attach stream closed by
+        // the daemon) leaves the daemon and its PTYs alive. In that case this
+        // is a resync: reattach the existing surfaces without respawning or
+        // reporting a crash. Only ids the daemon no longer lists are respawned.
+        let live_ids: HashSet<String> = self
+            .request("list", json!({}))
+            .ok()
+            .and_then(|listed| {
+                listed
+                    .get("surfaces")
+                    .and_then(Value::as_array)
+                    .map(|surfaces| {
+                        surfaces
+                            .iter()
+                            .filter(|surface| {
+                                surface
+                                    .get("alive")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false)
+                            })
+                            .filter_map(|surface| surface.get("surface_id").and_then(Value::as_str))
+                            .map(str::to_string)
+                            .collect()
+                    })
+            })
+            .unwrap_or_default();
+        let ids: Vec<String> = lock(&self.spawn_specs).keys().cloned().collect();
+        for surface_id in ids {
+            let Some(spec) = lock(&self.spawn_specs).get(&surface_id).cloned() else {
+                continue;
+            };
+            let old = lock(&self.surfaces).remove(&surface_id);
+            lock(&self.subs).remove(&surface_id);
+            if live_ids.contains(&surface_id) {
+                if let Err(error) = self.attach(&surface_id) {
+                    eprintln!("berthd recovery: reattach {surface_id}: {error}");
+                }
+                continue;
+            }
+            let Some(old) = old else { continue };
+            if !old.is_alive() {
+                continue;
+            }
+            let restore = if self.scrollback_restore.load(Ordering::SeqCst) {
+                state_visible_text(&old)
+                    .map(|text| recovery_screen(&text))
+                    .filter(|text| !text.is_empty())
+            } else {
+                None
+            };
+            let argv = lock(&self.default_shell).clone();
+            let mut request = json!({
+                "surface_id": surface_id,
+                "argv": argv,
+                "cwd": spec.cwd,
+                "env": spec.env_json(),
+                "cols": spec.cols,
+                "rows": spec.rows,
+            });
+            if let Some(text) = restore {
+                request["restore_text"] = json!(text);
+            }
+            match self.request("spawn", request) {
+                Ok(_) => {
+                    if let Err(error) = self.attach(&surface_id) {
+                        eprintln!("berthd recovery: attach {surface_id}: {error}");
+                    }
+                }
+                Err(error) => {
+                    eprintln!("berthd recovery: respawn {surface_id}: {error}");
+                    continue;
+                }
+            }
+            lock(&self.recovered).push(surface_id);
+        }
+        self.wake();
+        Ok(())
+    }
+
+    fn maybe_recover(self: &Arc<Self>) {
+        if lock(&self.relaunch).is_none() || self.intentional_shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.recovering.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("berth-daemon-recover".into())
+            .spawn(move || {
+                let Some(client) = weak.upgrade() else {
+                    return;
+                };
+                let result = client.recover();
+                client.recovering.store(false, Ordering::SeqCst);
+                match result {
+                    Ok(()) => eprintln!("berthd recovered after a daemon stop"),
+                    Err(error) => {
+                        eprintln!("berthd recovery failed: {error}");
+                        client.wake();
+                    }
+                }
+            });
     }
 
     fn surface(&self, surface_id: &str) -> Option<Arc<SurfaceState>> {
@@ -1002,6 +1293,17 @@ impl RemoteSurface {
     pub fn is_alive(&self) -> bool {
         self.state.is_alive()
     }
+}
+
+fn start_reader(
+    client: &Arc<SurfaceClient>,
+    reader: berth_transport::LocalStream,
+) -> std::io::Result<()> {
+    let weak = Arc::downgrade(client);
+    std::thread::Builder::new()
+        .name("berth-attach-reader".into())
+        .spawn(move || read_loop(reader, weak))
+        .map(|_| ())
 }
 
 fn read_loop(reader: berth_transport::LocalStream, client: std::sync::Weak<SurfaceClient>) {
@@ -1048,6 +1350,9 @@ fn read_loop(reader: berth_transport::LocalStream, client: std::sync::Weak<Surfa
     for (_, attach) in lock(&client.attaches).drain() {
         let _ = attach.reply.send(Err("daemon disconnected".into()));
     }
+    client.connected.store(false, Ordering::SeqCst);
+    client.maybe_recover();
+    client.wake();
 }
 
 fn response_result(value: &Value) -> Result<Value, String> {

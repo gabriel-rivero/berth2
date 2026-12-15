@@ -122,12 +122,17 @@ fn skill_path(target: &str, home: &Path) -> Option<PathBuf> {
         "opencode" => home.join(".config/opencode/skills"),
         "copilot" => home.join(".copilot/skills"),
         "cmd" => home.join(".commandcode/skills"),
+        "gemini" => home.join(".gemini/skills"),
+        "cursor" => home.join(".cursor/skills"),
+        "amp" => home.join(".config/agents/skills"),
         _ => return None,
     };
     Some(dir.join(SKILL_NAME).join("SKILL.md"))
 }
 
-pub const TARGETS: &[&str] = &["claude", "opencode", "copilot", "cmd"];
+pub const TARGETS: &[&str] = &[
+    "claude", "opencode", "copilot", "cmd", "gemini", "cursor", "amp",
+];
 
 /// The document installed for one target.
 pub fn document() -> String {
@@ -229,8 +234,8 @@ mod tests {
     }
 
     #[test]
-    fn given_all_then_install_targets_are_the_four_harnesses() {
-        assert_eq!(resolve_targets("all").unwrap().len(), 4);
+    fn given_all_then_install_targets_are_the_seven_harnesses() {
+        assert_eq!(resolve_targets("all").unwrap().len(), 7);
         assert!(resolve_targets("codex").is_err());
         assert_eq!(resolve_targets("cmd").unwrap(), vec!["cmd"]);
     }
@@ -249,7 +254,7 @@ mod tests {
     #[test]
     fn given_print_all_then_every_harness_gets_the_same_document() {
         let printed = print("all").unwrap();
-        assert_eq!(printed.len(), 4);
+        assert_eq!(printed.len(), 7);
         assert!(printed.iter().all(|(_, doc)| doc == &document()));
     }
 
@@ -258,14 +263,14 @@ mod tests {
         let home = std::env::temp_dir().join(format!("berth-skills-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let written = install("all", &home).unwrap();
-        assert_eq!(written.len(), 4);
+        assert_eq!(written.len(), 7);
         for (_, path) in &written {
             assert!(path.is_file(), "{}", path.display());
             assert_eq!(std::fs::read_to_string(path).unwrap(), document());
         }
         // Idempotent: installing twice leaves the same single file.
         let again = install("all", &home).unwrap();
-        assert_eq!(again.len(), 4);
+        assert_eq!(again.len(), 7);
         let _ = std::fs::remove_dir_all(&home);
     }
 

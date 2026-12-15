@@ -1,7 +1,8 @@
 # Competitive gap analysis
 
 Audited 2026-11-26 at 0.21.3, with the Windows surfaces re-checked on 2026-11-28
-for 0.22.0; earlier items are marked as they land. Berth's column is read
+for 0.22.0 and the 0.18 close-out rows updated on 2026-12-14 for 0.31.2; earlier
+items are marked as they land. Berth's column is read
 from source in this tree; the competitor columns come from vendor docs and release notes of
 the same month, not from memory. The purpose is to separate three things that get
 confused: **already shipped**, **missing and worth building**, and **deliberately not
@@ -69,16 +70,16 @@ is portable-only, and every macOS gap is UI-only.
 | | triggers on output | ● | ○ | ○ | iTerm2, Alacritty |
 | | file drag-and-drop | ● | ○ | ○ | iTerm2, kitty |
 | **Agents** | typed lifecycle, attention, events | ● | ● | ◐ (free-form) | Berth only |
-| | hook install for providers | ● (5 hooks, 8 detected) | ● (4) | ● (13) | — |
+| | hook install for providers | ● (7 hooks, 8 detected) | ● (4) | ● (13) | — |
 | | resume across relaunch | ● | ● | ● | — |
 | | multi-agent rows in the sidebar | ◐ (count) | ◐ (count) | ● | — |
 | | per-agent inbox / timeline | ○ | ○ | ● | — |
 | | token and cost meter | ● (per agent and per workspace) | ◐ (per row) | ○ | Warp |
 | | OS notifications | ● | ● | ● | ● |
-| | dock badge, sounds, menu bar item | ◐ (tray icon, taskbar badge) | ◐ | ● | iTerm2 |
+| | dock badge, sounds, menu bar item | ◐ (portable window: badge, sound, menu-bar item; AppKit no) | ◐ | ● | iTerm2 |
 | **Session** | layout, tabs, cwd restore | ● | ● | ● | ● |
 | | agent resume | ● | ● | ● | — |
-| | live processes survive quit/update | ○ | ○ | ◐ (tmux/zellij) | WezTerm mux |
+| | live processes survive quit/update | ● (portable window via `berthd`; AppKit no) | ○ | ◐ (tmux/zellij) | WezTerm mux |
 | | single-instance handoff | ◐ (Windows raises it) | ○ | ● | ● |
 | | window geometry persisted | ● | ● | ● | ● |
 | **Platform** | macOS / Linux / Windows | ● | ● (macOS) | ○ | — |
@@ -149,7 +150,7 @@ not run there; the portable window is the only terminal of this shape that does.
 | **Status bar and toolbar** | ● status bar, ○ toolbar |
 | **Taskbar progress and jump lists** | ● progress, badge and jump list |
 | Named configurations, portable XML settings | ◐ one `config.json` |
-| Attach/detach a running console | ○ planned as 0.18 durability |
+| Attach/detach a running console | ● portable window via `berthd` (0.31.x); AppKit no |
 | Far Manager child GUI, DOSBox | N/A; ConPTY makes the hook layer obsolete |
 
 What is worth taking, in order:
@@ -193,8 +194,8 @@ Browser panes, cookie import, SSH workspaces, remote tmux mirroring, iOS, cloud 
 teams, plugin marketplaces, a TUI client, telemetry. They are excluded in
 [docs/01-vision.md](01-vision.md#4-non-goals-for-v1) and appear here only so that a
 competitor shipping one is not mistaken for a defect. Live-process durability is the one
-borderline case: it is deferred to 0.18 as an architectural question (own daemon versus
-attach), not as a copy of cmux's tmux fallback.
+borderline case: it is now implemented as `berthd` (own daemon, 0.18), not as a copy of
+cmux's tmux fallback.
 
 ## 7. Sources
 

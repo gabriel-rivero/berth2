@@ -316,21 +316,9 @@ fn provider_for(argv: &[String]) -> String {
         .map(|a| program_basename(a).to_ascii_lowercase())
         .unwrap_or_default();
     let program = program.strip_suffix(".exe").unwrap_or(&program);
-    if program.starts_with("claude") {
-        "claude-code".into()
-    } else if program.starts_with("codex") {
-        "codex".into()
-    } else if program.starts_with("opencode") {
-        "opencode".into()
-    } else if program == "cmdc"
-        || program == "command-code"
-        || program.starts_with("command-code-")
-        || (cfg!(not(windows)) && program == "cmd")
-    {
-        "command-code".into()
-    } else {
-        "custom".into()
-    }
+    berth_core::providers::detect(Some(program), argv)
+        .map(|provider| provider.id.to_string())
+        .unwrap_or_else(|| "custom".into())
 }
 
 /// Ghostty launches commands through a login shell with a minimal environment,
@@ -720,6 +708,325 @@ fn install_cmd_hooks(berth: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+fn gemini_hook_state<'a>(event: &str, detail: &'a str) -> Option<(&'static str, &'a str)> {
+    match event {
+        "SessionStart" => Some(("idle", "session started")),
+        "BeforeAgent" => Some(("thinking", "working")),
+        "BeforeTool" => Some(("tool", detail)),
+        "AfterTool" => Some(("thinking", "thinking")),
+        "AfterAgent" => Some(("idle", "turn complete")),
+        "Notification" => {
+            if detail.to_ascii_lowercase().contains("permission") {
+                Some(("blocked", detail))
+            } else {
+                Some(("waiting_input", detail))
+            }
+        }
+        "PreCompress" => Some(("thinking", "compacting context")),
+        "SessionEnd" => Some(("done", "session ended")),
+        _ => None,
+    }
+}
+
+fn run_gemini_hook(c: &mut Client, event: &str) -> Result<(), String> {
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|e| e.to_string())?;
+    let payload: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
+    let event = if event.is_empty() {
+        payload["hook_event_name"].as_str().unwrap_or_default()
+    } else {
+        event
+    };
+    let detail = payload["tool_name"]
+        .as_str()
+        .or_else(|| payload["message"].as_str())
+        .unwrap_or_default();
+    let Some((state, fallback)) = gemini_hook_state(event, detail) else {
+        return Ok(());
+    };
+    let agent_id = hook_agent(c)?;
+    let detail = if detail.is_empty() { fallback } else { detail };
+    let mut params = json!({"agent_id": agent_id.clone(), "state": state, "detail": detail});
+    if event == "SessionStart"
+        && let Some(session) = payload["session_id"].as_str()
+    {
+        ensure_resume_payload(c, &agent_id, session, payload["cwd"].as_str())?;
+        params["session_ref"] = json!(session);
+    }
+    c.call("agent.update", params)?;
+    Ok(())
+}
+
+fn gemini_hook_command(berth: &str, event: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!("{} hook gemini {event} >NUL 2>&1", shell_quote(berth))
+    }
+    #[cfg(not(windows))]
+    {
+        format!(
+            "{} hook gemini {event} >/dev/null 2>&1 || true",
+            shell_quote(berth)
+        )
+    }
+}
+
+const GEMINI_HOOK_EVENTS: &[&str] = &[
+    "SessionStart",
+    "BeforeAgent",
+    "BeforeTool",
+    "AfterTool",
+    "AfterAgent",
+    "Notification",
+    "PreCompress",
+    "SessionEnd",
+];
+
+fn gemini_hook_entry(event: &str, berth: &str) -> Value {
+    json!({
+        "matcher": "*",
+        "hooks": [{
+            "name": "berth",
+            "type": "command",
+            "command": gemini_hook_command(berth, event),
+            "timeout": 5000
+        }]
+    })
+}
+
+fn gemini_hook_settings(berth: &str) -> Value {
+    let mut hooks = serde_json::Map::new();
+    for event in GEMINI_HOOK_EVENTS {
+        hooks.insert(
+            (*event).to_string(),
+            json!([gemini_hook_entry(event, berth)]),
+        );
+    }
+    json!({"hooks": hooks})
+}
+
+fn install_gemini_hooks(berth: &str) -> Result<PathBuf, String> {
+    let path = home_dir()?.join(".gemini/settings.json");
+    let mut root: Value = if path.exists() {
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text)
+            .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?
+    } else {
+        json!({})
+    };
+    if !root.is_object() {
+        return Err(format!("{} must contain a JSON object", path.display()));
+    }
+    if !root["hooks"].is_object() {
+        root["hooks"] = json!({});
+    }
+    let hooks = root["hooks"].as_object_mut().unwrap();
+    for event in GEMINI_HOOK_EVENTS {
+        let groups = hooks
+            .entry((*event).to_string())
+            .or_insert_with(|| json!([]));
+        if !groups.is_array() {
+            return Err(format!("hooks.{event} must be an array"));
+        }
+        let groups = groups.as_array_mut().unwrap();
+        groups.retain(|group| !group.to_string().contains(" hook gemini "));
+        groups.push(gemini_hook_entry(event, berth));
+    }
+    let text = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?
+    );
+    write_atomic(&path, &text)?;
+    Ok(path)
+}
+
+fn cursor_hook_state<'a>(event: &str, detail: &'a str) -> Option<(&'static str, &'a str)> {
+    match event {
+        "sessionStart" => Some(("idle", "session started")),
+        "beforeSubmitPrompt" => Some(("thinking", "working")),
+        "preToolUse" => Some(("tool", detail)),
+        "postToolUse" => Some(("thinking", "thinking")),
+        "stop" => Some(("idle", "turn complete")),
+        "sessionEnd" => Some(("done", "session ended")),
+        _ => None,
+    }
+}
+
+fn run_cursor_hook(c: &mut Client, event: &str) -> Result<(), String> {
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|e| e.to_string())?;
+    let payload: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
+    let event = if event.is_empty() {
+        payload["hook_event_name"].as_str().unwrap_or_default()
+    } else {
+        event
+    };
+    let tool = payload["tool_name"].as_str().unwrap_or_default();
+    let (state, fallback) = if event == "stop" && payload["status"].as_str() == Some("error") {
+        ("errored", "turn error")
+    } else {
+        let Some(mapped) = cursor_hook_state(event, tool) else {
+            return Ok(());
+        };
+        mapped
+    };
+    let agent_id = hook_agent(c)?;
+    let detail = if tool.is_empty() { fallback } else { tool };
+    let mut params = json!({"agent_id": agent_id.clone(), "state": state, "detail": detail});
+    if event == "sessionStart" {
+        let session = payload["session_id"]
+            .as_str()
+            .or_else(|| payload["conversation_id"].as_str());
+        if let Some(session) = session {
+            let cwd = payload["cwd"]
+                .as_str()
+                .or_else(|| payload["workspace_roots"][0].as_str());
+            ensure_resume_payload(c, &agent_id, session, cwd)?;
+            params["session_ref"] = json!(session);
+        }
+    }
+    c.call("agent.update", params)?;
+    Ok(())
+}
+
+fn cursor_hook_command(berth: &str, event: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!("{} hook cursor {event} >NUL 2>&1", shell_quote(berth))
+    }
+    #[cfg(not(windows))]
+    {
+        format!(
+            "{} hook cursor {event} >/dev/null 2>&1 || true",
+            shell_quote(berth)
+        )
+    }
+}
+
+const CURSOR_HOOK_EVENTS: &[&str] = &[
+    "sessionStart",
+    "beforeSubmitPrompt",
+    "preToolUse",
+    "postToolUse",
+    "stop",
+    "sessionEnd",
+];
+
+fn cursor_hook_settings(berth: &str) -> Value {
+    let mut hooks = serde_json::Map::new();
+    for event in CURSOR_HOOK_EVENTS {
+        hooks.insert(
+            (*event).to_string(),
+            json!([{"command": cursor_hook_command(berth, event)}]),
+        );
+    }
+    json!({"version": 1, "hooks": hooks})
+}
+
+fn install_cursor_hooks(berth: &str) -> Result<PathBuf, String> {
+    let path = home_dir()?.join(".cursor/hooks.json");
+    let mut root: Value = if path.exists() {
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text)
+            .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?
+    } else {
+        json!({})
+    };
+    if !root.is_object() {
+        return Err(format!("{} must contain a JSON object", path.display()));
+    }
+    root["version"] = json!(1);
+    if !root["hooks"].is_object() {
+        root["hooks"] = json!({});
+    }
+    let hooks = root["hooks"].as_object_mut().unwrap();
+    for event in CURSOR_HOOK_EVENTS {
+        let entries = hooks
+            .entry((*event).to_string())
+            .or_insert_with(|| json!([]));
+        if !entries.is_array() {
+            return Err(format!("hooks.{event} must be an array"));
+        }
+        let entries = entries.as_array_mut().unwrap();
+        entries.retain(|entry| !entry.to_string().contains(" hook cursor "));
+        entries.push(json!({"command": cursor_hook_command(berth, event)}));
+    }
+    let text = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?
+    );
+    write_atomic(&path, &text)?;
+    Ok(path)
+}
+
+fn amp_plugin(berth: &str) -> String {
+    format!(
+        r#"// berth — report Amp session activity to the running Berth instance.
+// Installed by `berth hooks install amp`; safe to delete.
+import {{ spawn }} from "node:child_process";
+import type {{ PluginAPI }} from "@ampcode/plugin";
+
+const BERTH = {berth:?};
+
+function update(state: string, detail: string, sessionRef?: string): Promise<void> {{
+  const agent = process.env.BERTH_AGENT_ID;
+  const surface = process.env.BERTH_SURFACE_ID;
+  if (!agent && !surface) return Promise.resolve();
+  const args = [BERTH, "agent-set"];
+  if (agent) args.push(agent); else args.push("--surface", surface!);
+  args.push("--state", state, "--detail", detail);
+  if (sessionRef) args.push("--session-ref", sessionRef);
+  return new Promise((resolve) => {{
+    const child = spawn(BERTH, args, {{ stdio: "ignore", env: process.env }});
+    child.on("error", () => resolve());
+    child.on("close", () => resolve());
+  }});
+}}
+
+export const description = "Report Amp session state to Berth";
+
+export default function (amp: PluginAPI) {{
+  amp.on("session.start", async (event: any) => {{
+    await update("idle", "session started", event?.thread?.id);
+  }});
+  amp.on("agent.start", async () => {{
+    await update("thinking", "working");
+  }});
+  amp.on("tool.call", async (event: any) => {{
+    await update("tool", typeof event?.tool === "string" ? event.tool : "tool");
+  }});
+  amp.on("agent.end", async (event: any) => {{
+    if (event?.status === "error") {{
+      await update("errored", "turn failed");
+    }} else {{
+      await update("idle", "turn complete");
+    }}
+  }});
+}}
+"#,
+        berth = berth
+    )
+}
+
+fn install_amp_plugin(berth: &str) -> Result<PathBuf, String> {
+    let path = home_dir()?.join(".config/amp/plugins/berth.ts");
+    if path.exists() {
+        let existing = std::fs::read_to_string(&path).unwrap_or_default();
+        if !existing.contains("Installed by `berth hooks install amp`") {
+            let backup = path.with_extension("ts.bak");
+            std::fs::write(&backup, existing).map_err(|e| format!("{}: {e}", backup.display()))?;
+        }
+    }
+    write_atomic(&path, &amp_plugin(berth))?;
+    Ok(path)
+}
+
 fn home_dir() -> Result<PathBuf, String> {
     berth_core::paths::home_dir().ok_or_else(|| "no home directory is set".to_string())
 }
@@ -933,8 +1240,14 @@ fn hooks_install(target: &str) -> Result<(), String> {
     let opencode = target == "opencode" || target == "all";
     let copilot = target == "copilot" || target == "all";
     let cmd = target == "cmd" || target == "all";
-    if !claude && !opencode && !copilot && !cmd {
-        return Err("hooks install: target must be claude, opencode, copilot, cmd, or all".into());
+    let gemini = target == "gemini" || target == "all";
+    let cursor = target == "cursor" || target == "all";
+    let amp = target == "amp" || target == "all";
+    if !claude && !opencode && !copilot && !cmd && !gemini && !cursor && !amp {
+        return Err(
+            "hooks install: target must be claude, opencode, copilot, cmd, gemini, cursor, amp, or all"
+                .into(),
+        );
     }
     if claude {
         println!("claude: {}", install_claude_hooks(&berth)?.display());
@@ -947,6 +1260,15 @@ fn hooks_install(target: &str) -> Result<(), String> {
     }
     if cmd {
         println!("cmd: {}", install_cmd_hooks(&berth)?.display());
+    }
+    if gemini {
+        println!("gemini: {}", install_gemini_hooks(&berth)?.display());
+    }
+    if cursor {
+        println!("cursor: {}", install_cursor_hooks(&berth)?.display());
+    }
+    if amp {
+        println!("amp: {}", install_amp_plugin(&berth)?.display());
     }
     Ok(())
 }
@@ -1009,6 +1331,30 @@ fn hooks_print(target: &str) -> Result<(), String> {
             serde_json::to_string_pretty(&cmd_hook_settings(&berth)).unwrap()
         );
     }
+    if target == "gemini" || target == "all" {
+        if target == "all" {
+            println!();
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&gemini_hook_settings(&berth)).unwrap()
+        );
+    }
+    if target == "cursor" || target == "all" {
+        if target == "all" {
+            println!();
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&cursor_hook_settings(&berth)).unwrap()
+        );
+    }
+    if target == "amp" || target == "all" {
+        if target == "all" {
+            println!();
+        }
+        println!("{}", amp_plugin(&berth));
+    }
     Ok(())
 }
 
@@ -1068,13 +1414,15 @@ usage:
   berth wait AGENT_OR_SURFACE [--until a,b] [--children all] [--timeout MS]
                                 # block until the agent reaches a state (or the timeout)
   berth mute [PROVIDER...]       # silence OS notifications; empty clears
-  berth hooks install [claude|opencode|copilot|cmd|all]
-  berth hooks print [claude|opencode|copilot|cmd|all]
-  berth skills install [claude|opencode|copilot|cmd|all]  # teach the harness to drive berth
-  berth skills print [claude|opencode|copilot|cmd|all]    # without writing
+  berth hooks install [claude|opencode|copilot|cmd|gemini|cursor|amp|all]
+  berth hooks print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]
+  berth skills install [claude|opencode|copilot|cmd|gemini|cursor|amp|all]  # teach the harness to drive berth
+  berth skills print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]    # without writing
   berth hook claude             read a Claude Code hook payload on stdin
   berth hook copilot <event>    read a Copilot CLI hook payload on stdin
   berth hook cmd <event>        read a Command Code hook payload on stdin
+  berth hook gemini <event>     read a Gemini CLI hook payload on stdin
+  berth hook cursor <event>     read a Cursor CLI hook payload on stdin
   berth run [--name N] [--provider P] [--cwd DIR] [--workspace W | --pane P] [--no-focus]
                 [--bypass] [--parent AGENT_ID] -- <argv…>   start an agent in a new tab and register it
   berth events [--types a,b] [--since SEQ]
@@ -1119,6 +1467,189 @@ fn format_inbox_event(event: &Value) -> String {
     line
 }
 
+/// A thin client for the detached `berthd`, used when no window answers.
+struct DaemonClient {
+    stream: BufReader<LocalStream>,
+    writer: LocalStream,
+    next_id: u64,
+    token: Option<String>,
+}
+
+impl DaemonClient {
+    fn connect() -> Result<Self, String> {
+        let path = berth_core::paths::daemon_socket_path();
+        let stream = berth_transport::connect(&path).map_err(|e| {
+            format!(
+                "no window is running and no daemon answers at {} ({e})",
+                path.display()
+            )
+        })?;
+        let writer = berth_transport::try_clone(&stream).map_err(|e| e.to_string())?;
+        let mut client = Self {
+            stream: BufReader::new(stream),
+            writer,
+            next_id: 1,
+            token: token(),
+        };
+        let hello = client.call("hello", json!({}))?;
+        if hello.get("app").and_then(Value::as_str) != Some("berthd") {
+            return Err("the daemon did not identify itself".into());
+        }
+        let protocol = hello.get("protocol").and_then(Value::as_u64).unwrap_or(0);
+        if protocol != berth_core::protocol::DAEMON_PROTOCOL {
+            return Err(format!(
+                "daemon speaks protocol {protocol}, this client speaks {}",
+                berth_core::protocol::DAEMON_PROTOCOL
+            ));
+        }
+        Ok(client)
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut request = json!({"id": id, "method": method, "params": params});
+        if let Some(token) = &self.token {
+            request["token"] = json!(token);
+        }
+        let line = request.to_string();
+        self.writer
+            .write_all(format!("{line}\n").as_bytes())
+            .map_err(|e| e.to_string())?;
+        loop {
+            let mut buf = String::new();
+            let n = self.stream.read_line(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("daemon closed the connection".into());
+            }
+            let v: Value = serde_json::from_str(buf.trim()).map_err(|e| e.to_string())?;
+            if v.get("id").and_then(Value::as_i64) == Some(id as i64) {
+                if v.get("ok").and_then(Value::as_bool) == Some(true) {
+                    return Ok(v.get("result").cloned().unwrap_or(Value::Null));
+                }
+                let err = v.get("error").cloned().unwrap_or(Value::Null);
+                return Err(format!(
+                    "{}: {}",
+                    err.get("code").and_then(Value::as_str).unwrap_or("error"),
+                    err.get("message").and_then(Value::as_str).unwrap_or("")
+                ));
+            }
+        }
+    }
+}
+
+fn base64_encode_cli(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        let second = chunk.get(1).copied().unwrap_or(0);
+        let third = chunk.get(2).copied().unwrap_or(0);
+        out.push(ALPHABET[(first >> 2) as usize] as char);
+        out.push(ALPHABET[(((first & 0x03) << 4) | (second >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[(((second & 0x0f) << 2) | (third >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[(third & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Commands that need only the terminals work without a window: they fall
+/// through to `berthd`. Agent and workspace verbs still need the app.
+fn run_daemon_fallback(cmd: &str, rest: &[String]) -> Option<Result<(), String>> {
+    if !matches!(cmd, "ping" | "ls" | "read" | "send" | "close-surface") {
+        return None;
+    }
+    Some((|| {
+        let mut daemon = DaemonClient::connect()?;
+        match cmd {
+            "ping" => {
+                let hello = daemon.call("hello", json!({}))?;
+                println!("{}", json!({"pong": true, "daemon": hello}));
+            }
+            "ls" => {
+                let listed = daemon.call("list", json!({}))?;
+                let mut surfaces = Vec::new();
+                for surface in listed["surfaces"].as_array().into_iter().flatten() {
+                    let id = surface["surface_id"].as_str().unwrap_or("?");
+                    let alive = surface["alive"].as_bool().unwrap_or(false);
+                    if rest.iter().any(|a| a == "--json") {
+                        surfaces.push(json!({
+                            "id": id,
+                            "surface_id": id,
+                            "workspace_id": "berthd",
+                            "title": id,
+                            "pid": surface["pid"],
+                            "cols": surface["cols"],
+                            "rows": surface["rows"],
+                            "alive": alive,
+                        }));
+                    } else {
+                        println!(
+                            "{id}  {}x{}  pid {}  {}",
+                            surface["cols"].as_u64().unwrap_or(0),
+                            surface["rows"].as_u64().unwrap_or(0),
+                            surface["pid"].as_u64().unwrap_or(0),
+                            if alive { "live" } else { "exited" }
+                        );
+                    }
+                }
+                if rest.iter().any(|a| a == "--json") {
+                    let combined = json!({
+                        "workspaces": [{
+                            "id": "berthd",
+                            "name": "berthd (no window)",
+                            "unread": 0
+                        }],
+                        "groups": [],
+                        "selected_workspace": "berthd",
+                        "surfaces": surfaces,
+                        "agents": [],
+                    });
+                    println!("{}", serde_json::to_string_pretty(&combined).unwrap());
+                }
+            }
+            "read" => {
+                let pos = positional(rest);
+                let sid = pos.first().ok_or("read: missing SURFACE_ID")?;
+                let mut params = json!({"surface_id": sid, "scope": "screen"});
+                if rest.iter().any(|a| a == "--scrollback") {
+                    params["scope"] = json!("scrollback");
+                }
+                if let Some(value) = arg_after(rest, "--max-bytes") {
+                    let n: u64 = value.parse().map_err(|_| "max-bytes must be a number")?;
+                    params["max_bytes"] = json!(n);
+                }
+                let v = daemon.call("read_text", params)?;
+                print!("{}", v["text"].as_str().unwrap_or(""));
+            }
+            "send" => {
+                let pos = positional(rest);
+                let sid = pos.first().ok_or("send: missing SURFACE_ID")?;
+                let text = pos.get(1..).map(|t| t.join(" ")).unwrap_or_default();
+                daemon.call(
+                    "write",
+                    json!({"surface_id": sid, "data": base64_encode_cli(text.as_bytes())}),
+                )?;
+            }
+            "close-surface" => {
+                let pos = positional(rest);
+                let sid = pos.first().ok_or("close-surface: missing SURFACE_ID")?;
+                daemon.call("close", json!({"surface_id": sid}))?;
+            }
+            _ => {}
+        }
+        Ok(())
+    })())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().cloned().unwrap_or_else(|| "ls".into());
@@ -1157,7 +1688,15 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    let mut c = Client::connect()?;
+    let mut c = match Client::connect() {
+        Ok(client) => client,
+        Err(app_error) => {
+            if let Some(result) = run_daemon_fallback(&cmd, rest) {
+                return result;
+            }
+            return Err(app_error);
+        }
+    };
 
     match cmd.as_str() {
         "ping" => println!("{}", c.call("system.ping", json!({}))?),
@@ -1813,6 +2352,14 @@ fn run() -> Result<(), String> {
                     let event = rest.get(1).map(String::as_str).unwrap_or_default();
                     run_cmd_hook(&mut c, event)?;
                 }
+                "gemini" => {
+                    let event = rest.get(1).map(String::as_str).unwrap_or_default();
+                    run_gemini_hook(&mut c, event)?;
+                }
+                "cursor" => {
+                    let event = rest.get(1).map(String::as_str).unwrap_or_default();
+                    run_cursor_hook(&mut c, event)?;
+                }
                 other => return Err(format!("hook: unknown provider {other}")),
             }
         }
@@ -2189,6 +2736,101 @@ mod tests {
     }
 
     #[test]
+    fn gemini_hooks_map_to_agent_states() {
+        assert_eq!(
+            gemini_hook_state("SessionStart", ""),
+            Some(("idle", "session started"))
+        );
+        assert_eq!(
+            gemini_hook_state("BeforeAgent", ""),
+            Some(("thinking", "working"))
+        );
+        assert_eq!(
+            gemini_hook_state("BeforeTool", "run_shell_command"),
+            Some(("tool", "run_shell_command"))
+        );
+        assert_eq!(
+            gemini_hook_state("AfterTool", "run_shell_command"),
+            Some(("thinking", "thinking"))
+        );
+        assert_eq!(
+            gemini_hook_state("AfterAgent", ""),
+            Some(("idle", "turn complete"))
+        );
+        assert_eq!(
+            gemini_hook_state("Notification", "Tool permission required"),
+            Some(("blocked", "Tool permission required"))
+        );
+        assert_eq!(
+            gemini_hook_state("SessionEnd", ""),
+            Some(("done", "session ended"))
+        );
+        assert_eq!(gemini_hook_state("Unknown", ""), None);
+    }
+
+    #[test]
+    fn gemini_hook_settings_cover_the_known_events() {
+        let settings = gemini_hook_settings("/opt/berth");
+        for event in GEMINI_HOOK_EVENTS {
+            let entry = &settings["hooks"][event][0];
+            assert_eq!(entry["matcher"], "*");
+            let command = entry["hooks"][0]["command"].as_str().unwrap();
+            assert!(command.contains("hook gemini"));
+            assert!(command.contains(event));
+        }
+    }
+
+    #[test]
+    fn cursor_hooks_map_to_agent_states() {
+        assert_eq!(
+            cursor_hook_state("sessionStart", ""),
+            Some(("idle", "session started"))
+        );
+        assert_eq!(
+            cursor_hook_state("beforeSubmitPrompt", ""),
+            Some(("thinking", "working"))
+        );
+        assert_eq!(
+            cursor_hook_state("preToolUse", "Shell"),
+            Some(("tool", "Shell"))
+        );
+        assert_eq!(
+            cursor_hook_state("postToolUse", "Shell"),
+            Some(("thinking", "thinking"))
+        );
+        assert_eq!(
+            cursor_hook_state("stop", ""),
+            Some(("idle", "turn complete"))
+        );
+        assert_eq!(
+            cursor_hook_state("sessionEnd", ""),
+            Some(("done", "session ended"))
+        );
+        assert_eq!(cursor_hook_state("unknown", ""), None);
+    }
+
+    #[test]
+    fn cursor_hook_settings_have_version_one_and_the_known_events() {
+        let settings = cursor_hook_settings("/opt/berth");
+        assert_eq!(settings["version"], 1);
+        for event in CURSOR_HOOK_EVENTS {
+            let command = settings["hooks"][event][0]["command"].as_str().unwrap();
+            assert!(command.contains("hook cursor"));
+            assert!(command.contains(event));
+        }
+    }
+
+    #[test]
+    fn amp_plugin_uses_berth_agent_set_and_lifecycle_events() {
+        let plugin = amp_plugin("/opt/berth");
+        assert!(plugin.contains("const BERTH = \"/opt/berth\""));
+        assert!(plugin.contains("session.start"));
+        assert!(plugin.contains("agent.start"));
+        assert!(plugin.contains("agent.end"));
+        assert!(plugin.contains("agent-set"));
+    }
+
+    #[test]
     fn provider_for_recognises_command_code() {
         assert_eq!(provider_for(&["command-code".to_string()]), "command-code");
         assert_eq!(provider_for(&["cmdc".to_string()]), "command-code");
@@ -2200,6 +2842,17 @@ mod tests {
         }
         // A loose prefix must not swallow unrelated programs.
         assert_eq!(provider_for(&["cmdfoo".to_string()]), "custom");
+    }
+
+    #[test]
+    fn provider_for_covers_every_detected_provider() {
+        assert_eq!(provider_for(&["gemini".to_string()]), "gemini");
+        assert_eq!(provider_for(&["cursor-agent".to_string()]), "cursor");
+        assert_eq!(provider_for(&["amp".to_string()]), "amp");
+        assert_eq!(provider_for(&["copilot".to_string()]), "copilot");
+        assert_eq!(provider_for(&["claude".to_string()]), "claude-code");
+        assert_eq!(provider_for(&["codex".to_string()]), "codex");
+        assert_eq!(provider_for(&["opencode".to_string()]), "opencode");
     }
 
     #[test]

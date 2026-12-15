@@ -2168,6 +2168,39 @@ mod tests {
     }
 
     #[test]
+    fn given_a_pane_with_multiple_tabs_then_the_layout_saves_and_reopens_all_of_them() {
+        let mut st = AppState::default();
+        call(&mut st, "workspace.create", json!({"name": "shell"}));
+        let first = first_surface(&mut st);
+        let pane = pane_of(&st, &first);
+        let second = call(&mut st, "surface.create", json!({"pane_id": pane}))["surface_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let third = call(&mut st, "surface.create", json!({"pane_id": pane}))["surface_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_ne!(second, third);
+        let pane_before = &st.panes[&pane];
+        assert_eq!(pane_before.surfaces.len(), 3);
+        let active_before = pane_before.active;
+
+        call(&mut st, "layout.save", json!({"name": "tabs"}));
+        let opened = call(&mut st, "layout.open", json!({"name": "tabs"}));
+        let workspace_id = opened["workspace_id"].as_str().unwrap();
+        let ws = st.workspace(workspace_id).expect("opened workspace");
+        let leaf = ws.root.leaves()[0].to_string();
+        let pane_after = &st.panes[&leaf];
+        assert_eq!(
+            pane_after.surfaces.len(),
+            3,
+            "only the active tab came back"
+        );
+        assert_eq!(pane_after.active, active_before, "active tab index changed");
+    }
+
+    #[test]
     fn given_a_split_layout_then_each_pane_keeps_its_own_cwd_in_tree_order() {
         let mut st = AppState::default();
         call(&mut st, "workspace.create", json!({"name": "shell"}));

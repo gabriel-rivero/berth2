@@ -70,4 +70,4 @@ Working name **Berth** (a place where a vessel ties up; the thing next to the te
 
 - **GhosttyKit is not a stable public API.** It is the app's internal C surface. Mitigation: pin a Ghostty tag, keep every C call behind one adapter file, budget a day per Ghostty upgrade.
 - **Agent ecosystems move fast.** Claude Code hooks, Codex, opencode all change shape monthly. Mitigation: the core owns a small adapter table; providers are data, not code paths.
-- **Attention UI is easy to make annoying.** Mitigation: one escalation ladder, aggressive dedupe, per-workspace mute, and no sound in v1.
+- **Attention UI is easy to make annoying.** Mitigation: one escalation ladder, aggressive dedupe, per-workspace mute, and `notificationSound` to turn banner sound off.

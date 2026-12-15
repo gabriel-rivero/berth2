@@ -221,14 +221,15 @@ session id has nothing to resume, and the row comes back `unknown · not resumed
 ```sh
 make cli
 ./core/target/release/berth hooks print claude    # inspect before writing
-./core/target/release/berth hooks install         # claude + opencode + copilot + cmd
+./core/target/release/berth hooks install         # claude + opencode + copilot + cmd + gemini + cursor + amp
 ```
 
 `hooks install` embeds the absolute path of the binary you invoked, so run it
 from the build you want hooks to call. It merges into
-`~/.claude/settings.json` (other hooks are preserved), writes
-`~/.config/opencode/plugins/berth.ts`, `~/.copilot/hooks/berth.json` and
-`~/.commandcode/settings.json`.
+`~/.claude/settings.json`, `~/.gemini/settings.json` and `~/.cursor/hooks.json`
+(other hooks are preserved), and writes `~/.config/opencode/plugins/berth.ts`,
+`~/.copilot/hooks/berth.json`, `~/.commandcode/settings.json` and
+`~/.config/amp/plugins/berth.ts`.
 
 Check:
 
@@ -265,15 +266,16 @@ command by hand with a sample payload:
 
 ```sh
 ./core/target/release/berth skills print all      # inspect before writing
-./core/target/release/berth skills install all    # four harnesses
+./core/target/release/berth skills install all    # seven harnesses
 ```
 
 Check:
 
-- [ ] Four files exist: `~/.claude/skills/berth-terminal-control/SKILL.md`,
-      `~/.config/opencode/skills/...`, `~/.copilot/skills/...` and
-      `~/.commandcode/skills/...`.
-- [ ] `berth skills install all` twice leaves the same four files, unchanged.
+- [ ] Seven files exist: `~/.claude/skills/berth-terminal-control/SKILL.md`,
+      `~/.config/opencode/skills/...`, `~/.copilot/skills/...`,
+      `~/.commandcode/skills/...`, `~/.gemini/skills/...`,
+      `~/.cursor/skills/...` and `~/.config/agents/skills/...`.
+- [ ] `berth skills install all` twice leaves the same seven files, unchanged.
 - [ ] `~/.agents/skills` is untouched: the dotfiles allowlist still owns it.
 - [ ] Start a new harness session in a pane and ask it what it can do with Berth;
       it should name the `berth-terminal-control` skill.

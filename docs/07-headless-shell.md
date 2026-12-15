@@ -50,8 +50,10 @@ Unix socket / named pipe  ←  berth CLI, hooks, any client
   stream), write, resize, read back, paged scrollback, pid info and close, with
   the uid and token gates. `SurfaceClient`/`RemoteSurface` in `src/attach.rs`
   drive it, and `SurfaceHost` in `src/host.rs` is the window's local-or-remote
-  seam. The portable window starts it detached and adopts live surfaces across a
-  relaunch; supervision and crash recovery remain docs/16-durability.md slices 4–5.
+  seam. The portable window starts it detached, adopts live surfaces across a
+  relaunch, verifies the `hello` protocol, saves screens on a clean shutdown with
+  `--save-screens`, and recovers a crashed daemon with a fresh shell plus an
+  optional last-screen divider (docs/16-durability.md slices 1–5).
 
 The acceptance test is `core/crates/berth-headless/tests/headless.rs`: it starts
 a real server, creates a workspace (which spawns a real shell), sends

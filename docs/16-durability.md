@@ -1,9 +1,10 @@
 # Durability: a detached PTY host
 
-Status: decided 2026-12-11. Slices 1–3 have landed
-([Slices](#slices)): the portable window is a client of a detached `berthd` and
-adopts the live surface across a relaunch. Slices 4–5 (supervision, clean
-shutdown, crash recovery) stay open.
+Status: decided 2026-12-11; complete in 0.31.x. All five slices have landed
+([Slices](#slices)): the portable window is a client of a detached `berthd`,
+adopts the live surface across a relaunch, restarts a stale daemon after a
+protocol mismatch, saves last screens on a clean SIGTERM/shutdown, and recovers
+from a daemon crash with a fresh shell and an optional last-screen divider.
 
 The question: an app quit or update must not kill a running agent. Today every
 PTY dies with the window process, whether that is `berth-gui` or the AppKit
@@ -67,7 +68,7 @@ Durability is not one behaviour. Each row needs its own rule:
 | Daemon crash or kill | Die | Die | Fresh shell, last screen optional above it, **never rerun the task** |
 | Child program exits | Surface stays, dead | `errored` (`process_exit`) | A normal exit always ends it; no silent restart |
 | Machine reboot | Die | Die | Today's restore from `session.json` (resume argv when a hook recorded a session id) |
-| Protocol version skew | Either | Either | App restarts a stale daemon after saving, then restores; the only case where an update ends programs |
+| Protocol version skew | Either | Either | Client fails the `hello` handshake, asks the stale daemon to `shutdown`, and starts a replacement; the old daemon saves last screens if `--save-screens` was on. This is the only case where an update ends programs |
 
 The last row is why the daemon protocol is additive and versioned
 (`system.hello`), and why the daemon should outlive app updates rather than be
@@ -109,6 +110,9 @@ shell's private dependency:
 | `close {surface_id}` | `{}` |
 | `list {}` | live surfaces and their shape |
 | `digest {surface_id}` | the daemon's canonical view, for parity checks |
+| `take_last_screen {surface_id}` | `{text, cols?, rows?}` from a clean shutdown, consumed once |
+| `shutdown {}` | save last screens (when enabled), unlink the socket and exit |
+| `hello {}` | `{protocol, app:"berthd", version}`; checked on every connect |
 
 **The snapshot is taken under the read lock the streamer feeds through, and the
 subscription is registered in the same critical section.** In the extracted
@@ -134,8 +138,9 @@ serve attach either: it is a 1 MiB buffer drained by its first reader
 (`MAX_OUTPUT_TAP`, `core/crates/berth-headless/src/lib.rs:42`), so attach needs
 its own fan-out, one queue per connection. A client that falls past the 4 MiB
 cap has its connection closed and the reader ends, so every pending request
-fails at once and the client reattaches; S4 turns that close into an explicit
-`resync` marker.
+fails at once and the client reconnects; when the daemon still lists the
+surface alive the client reattaches (a resync, no respawn and no crash report),
+and only surface ids the daemon no longer lists take the crash-recovery path.
 Chunks are the reader's 16 KiB reads, so 33 % base64 overhead costs nothing
 measurable on a local socket (round trip measured at 0.05 ms p99,
 `docs/02-architecture.md` §9).
@@ -144,7 +149,8 @@ measurable on a local socket (round trip measured at 0.05 ms p99,
 plain text, before the screen; the client parses it so scrollback, copy mode and
 prompt marks keep the daemon's absolute line numbers. A reattach reuses the
 previous grid's history instead of transferring it again. Styles in history are
-not transferred (S4); the text and the lines are. `scrollback` pages at
+not transferred (a decision recorded under Decisions on the former open questions);
+the text and the lines are. `scrollback` pages at
 2000 lines per response, so opening copy mode or a search cannot approach the
 connection cap.
 
@@ -198,8 +204,9 @@ Each slice is demoable and leaves the tree runnable.
    process finding the same pid and screen after the first disconnects. Also
    landed: per-subscription `detach`, so a resize reattaches without doubling
    the stream; history replay; and `alive` in the snapshot, so an exited
-   surface does not attach as live. Still open: styled history and `resync`
-   instead of a closed connection.
+   surface does not attach as live. History stays plain text and a dropped
+   connection is handled by the client reconnecting and reattaching any surface
+   the daemon still lists, so it is a resync rather than a respawn or crash.
 3. **Portable window as a client** (2 sessions). Start or connect to the
    daemon at launch, adopt live surfaces by id instead of respawning, reattach
    after an app restart. This is the slice that ships the promise. Done when an
@@ -219,10 +226,32 @@ Each slice is demoable and leaves the tree runnable.
    shutdown save on SIGTERM, stale socket recovery, launchd/systemd/Task entry,
    version check and restart-on-skew. Done when a reboot brings the daemon up
    before the app and `berth ls` works with no window open.
+   **Landed**: `SurfaceClient::connect` performs the `hello` handshake and
+   rejects a protocol mismatch (`ErrorKind::InvalidData`); the window asks a
+   stale daemon to `shutdown` and starts its replacement. `berthd` handles
+   SIGTERM/SIGINT/SIGHUP and the `shutdown` verb, writes `<data>/last-screens.json`
+   only when launched with `--save-screens` (the window passes it when
+   `scrollbackRestore` is on), unlinks its socket, and serves `take_last_screen`
+   once per id. `berthd` unlinks stale sockets under its exclusive lock. Service
+   entries ship in `packaging/systemd/berthd.service`,
+   `packaging/launchd/dev.berth.berthd.plist` and
+   `packaging/windows/berthd-task.xml`. The CLI falls back to `berthd` for
+   `ping`, `ls`, `read`, `send` and `close-surface` when no window answers, so
+   `berth ls` works with no window open.
 5. **Crash recovery contract** (1 session). Daemon death: fresh shell, last
    screen once behind a divider when `scrollbackRestore` is on, never a rerun.
    Done when `kill -9` on the daemon during an agent run leaves a shell with the
    last screen above it and no task restarted.
+   **Landed**: the client sees EOF on the daemon stream, marks surfaces
+   disconnected, starts a replacement through the relauncher and respawns each
+   previously live id with the default shell only (never the saved agent argv),
+   seeding `restore_text` with the cached visible screen and a divider
+   (`recovery_screen`) when `scrollbackRestore` is on. The recovered id list is
+   drained by the window, which marks its agents `errored` with detail
+   "daemon stopped"; the text is not persisted, so it cannot replay twice. A
+   clean shutdown's saved screens are wrapped the same way by
+   `take_last_screen` on the next spawn. `tests/attach.rs` pins both paths,
+   including the agent command not being rerun and the divider appearing once.
 
 Out of scope: the AppKit shell (above), multi-user or remote daemons (SSH is a
 stated non-goal), tmux, moving the domain core.
@@ -271,15 +300,21 @@ stated non-goal), tmux, moving the domain core.
 - **Windows ConPTY.** The daemon owns the ConPTY handles, so they survive app
   death; this is compile- and CI-tested today but not manually smoked.
 
-## Open questions
+## Decisions on the former open questions
 
-1. One daemon per user (shared by every window and instance) or one per app
-   instance? This design assumes per user, with the app owning selection state.
-2. Does `berth` fall back to the daemon for `ls`/`read`/`send` when the app is
-   closed? S2 says yes for terminals; agent verbs need S3.
-3. Scrollback page size and whether pages carry styles or plain text.
-4. Should the daemon persist last screens on crash (`scrollbackRestore`) or
-   leave the last screen to the client's cached copy?
+1. One daemon per user (shared by every window and instance) under the exclusive
+   `berthd.lock`; the app owns selection state.
+2. `berth` falls back to the daemon for `ping`, `ls`, `read`, `send` and
+   `close-surface` when the app socket is absent. Agent and workspace verbs
+   still need the app, because the daemon does not hold the domain model.
+3. Scrollback pages are plain text, 2000 lines per response; styles and marks
+   arrive with the snapshot. History styles were considered and left out: the
+   repaint carries full styles and the history is re-parsed as plain lines.
+4. Last screens are saved by the daemon on clean SIGTERM/`shutdown` only when
+   `scrollbackRestore` is enabled, written to `last-screens.json` in the data
+   directory (0600 on Unix) and consumed once. A hard crash (`kill -9`) cannot
+   be saved by the daemon, so the client's cached screen supplies the divider
+   text; with `scrollbackRestore` off neither path writes or replays a screen.
 
 ## Evidence
 

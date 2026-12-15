@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **0.18 close-out: durable daemons, provider depth and the remaining polish.**
+  `berthd` now verifies its protocol in a `hello` handshake, exits cleanly on
+  SIGTERM/SIGINT/SIGHUP and the `shutdown` verb, saves last screens to
+  `last-screens.json` when launched with `--save-screens` (only with
+  `scrollbackRestore` on), and serves `take_last_screen` once per surface. The
+  window replaces a stale-protocol daemon, and after a hard crash respawns each
+  live surface as a fresh shell (never the agent command) with the cached last
+  screen behind a divider once. `berth` falls back to `berthd` for
+  `ping`/`ls`/`read`/`send`/`close-surface` with no window open. Service entries
+  ship for systemd, launchd and Windows Task Scheduler.
+- **Gemini CLI, Cursor CLI and Amp get hooks, skills and pinned resume/bypass
+  flags.** `berth hooks install|print` writes `~/.gemini/settings.json`,
+  `~/.cursor/hooks.json` and `~/.config/amp/plugins/berth.ts`; `berth skills
+  install|print` targets `~/.gemini/skills`, `~/.cursor/skills` and
+  `~/.config/agents/skills`. Provider detection now covers every CLI in
+  `berth run --bypass`, with verified resume commands.
+- **Notification depth.** macOS gets a dock badge and menu-bar attention item,
+  Windows tray balloons and Linux `notify-send --wait` banners route clicks to
+  their workspace/pane/surface, `notificationSound` has a Settings row, and the
+  attention panel groups by workspace with `g`.
+- **Accessibility and contrast.** The active panel is published in the AccessKit
+  tree (dialog, query, rows, selection), and `highContrast` switches the palette
+  with a Settings row.
+- **The remaining follow-ups.** Palette rows are cached per query and capped at
+  500. Search indexes every tab and keeps buffers live; copy mode refreshes its
+  buffer; paste history is per-window and promotes single-line picks; prompt
+  marks are remapped through reflow; output rules match across wrapped logical
+  lines and support `replace` capture-group rewrites; layouts save every tab and
+  the active tab; quick hotkeys are checked against in-app bindings and log a
+  pure-Wayland fallback; a config-dir `AGENTS.md` explains Berth's files.
+  `t7`/`workspace/t7` text is clickable to open a Peek overlay, and a viewed
+  `done` agent collapses to `idle`.
+
+### Fixes
+
+- **Dropped `cmd` paths with `%` or `"` are refused** rather than typed wrong,
+  matching the existing rule for control characters.
+
+
 ## 0.31.2 — 2026-12-14
 
 ### Fixes

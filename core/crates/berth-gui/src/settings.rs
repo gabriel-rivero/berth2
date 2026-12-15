@@ -21,6 +21,7 @@ pub enum Field {
     FontSize,
     FontScale,
     Theme,
+    HighContrast,
     Opacity,
     Wallpaper,
     WallpaperOpacity,
@@ -36,6 +37,7 @@ pub enum Field {
     CopyOnSelect,
     /// Mute the OS banners for every provider, leaving in-app attention alone.
     MuteNotifications,
+    NotificationSound,
     ReinstallHooks,
     ReinstallSkills,
     SocketMode,
@@ -112,6 +114,11 @@ pub fn rows(
             field: Field::Theme,
             label: "Theme".into(),
             value: theme_name(config).to_string(),
+        },
+        Row {
+            field: Field::HighContrast,
+            label: "High contrast".into(),
+            value: if config.high_contrast { "on" } else { "off" }.to_string(),
         },
         Row {
             field: Field::Opacity,
@@ -195,6 +202,16 @@ pub fn rows(
                 "on"
             } else {
                 "muted"
+            }
+            .to_string(),
+        },
+        Row {
+            field: Field::NotificationSound,
+            label: "Notification sound".into(),
+            value: if config.notification_sound {
+                "on"
+            } else {
+                "off"
             }
             .to_string(),
         },
@@ -442,6 +459,14 @@ pub fn adjust(config: &mut Config, field: Field, delta: i32) -> Change {
             let next = (index + delta).rem_euclid(names.len() as i32) as usize;
             config.theme = names[next].to_string();
             Change::Theme
+        }
+        Field::HighContrast => {
+            config.high_contrast = !config.high_contrast;
+            Change::Theme
+        }
+        Field::NotificationSound => {
+            config.notification_sound = !config.notification_sound;
+            Change::View
         }
         Field::Opacity => {
             let step = f32::from(delta as i16) * 0.05;
@@ -798,7 +823,7 @@ mod tests {
     fn given_the_settings_rows_when_built_then_every_action_has_a_row() {
         let config = Config::default();
         let rows = rows(&config, None, None, None);
-        assert_eq!(rows.len(), 21 + Action::ALL.len());
+        assert_eq!(rows.len(), 23 + Action::ALL.len());
         assert_eq!(rows[0].label, "Font");
         assert_eq!(rows[1].label, "Window font");
         assert_eq!(rows[2].label, "Font size");

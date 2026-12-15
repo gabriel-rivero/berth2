@@ -15,9 +15,9 @@ use std::sync::Mutex;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    NOTIFYICONDATAW_0, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NOTIFYICON_VERSION_4,
+    NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
@@ -66,6 +66,8 @@ static WINDOW: Mutex<isize> = Mutex::new(0);
 static TASKBAR_CREATED: Mutex<u32> = Mutex::new(0);
 /// The registered message a second launch posts to raise this window.
 static ACTIVATE_MESSAGE: Mutex<u32> = Mutex::new(0);
+/// The route of the last balloon shown, so a click selects its workspace.
+static PENDING_ROUTE: Mutex<Option<String>> = Mutex::new(None);
 
 /// Create the tray icon. Safe to call more than once; later calls replace the
 /// proxy and re-add the icon instead of creating a second window.
@@ -87,16 +89,28 @@ pub fn install(proxy: EventLoopProxy<UserEvent>) {
 }
 
 /// Show one balloon notification, the Windows form of a desktop banner.
-pub fn show(title: &str, body: &str) -> std::io::Result<()> {
+pub fn show(
+    title: &str,
+    body: &str,
+    sound: bool,
+    route: Option<&crate::notice::Route>,
+) -> std::io::Result<()> {
     let hwnd = window();
     if hwnd == 0 {
         return Err(std::io::Error::other("the tray icon is not installed"));
+    }
+    if let Ok(mut slot) = PENDING_ROUTE.lock() {
+        *slot = route.map(crate::notice::Route::encode);
     }
     let mut data = data_for(HWND(hwnd as *mut core::ffi::c_void));
     data.uFlags = NIF_INFO;
     data.szInfo = wide_256(body);
     data.szInfoTitle = wide_64(title);
-    data.dwInfoFlags = NIIF_INFO;
+    data.dwInfoFlags = if sound {
+        NIIF_INFO
+    } else {
+        NIIF_INFO | NIIF_NOSOUND
+    };
     data.Anonymous = NOTIFYICONDATAW_0 { uTimeout: 6000 };
     let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
     if ok.as_bool() {
@@ -302,7 +316,21 @@ unsafe extern "system" fn wndproc(
             let event = (lparam.0 as u32) & 0xFFFF;
             match event {
                 WM_CONTEXTMENU | WM_RBUTTONUP => open_tray_menu(hwnd),
-                WM_LBUTTONUP | NIN_BALLOONUSERCLICK => send(TrayCommand::Focus),
+                WM_LBUTTONUP => send(TrayCommand::Focus),
+                NIN_BALLOONUSERCLICK => {
+                    let route = PENDING_ROUTE
+                        .lock()
+                        .ok()
+                        .and_then(|mut slot| slot.take())
+                        .and_then(|encoded| crate::notice::Route::decode(&encoded));
+                    if let (Some(route), Ok(slot)) = (route, PROXY.lock())
+                        && let Some(proxy) = slot.as_ref()
+                    {
+                        let _ = proxy.send_event(UserEvent::NotificationActivated { route });
+                    } else {
+                        send(TrayCommand::Focus);
+                    }
+                }
                 _ => {}
             }
             LRESULT(0)

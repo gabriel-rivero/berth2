@@ -58,7 +58,7 @@ impl Syntax {
 pub fn drop_text(paths: &[String], syntax: Syntax) -> String {
     let safe: Vec<String> = paths
         .iter()
-        .filter(|path| is_typable(path))
+        .filter(|path| is_typable_for(path, syntax))
         .map(|path| quote(path, syntax))
         .collect();
     if safe.is_empty() {
@@ -74,6 +74,19 @@ pub fn drop_text(paths: &[String], syntax: Syntax) -> String {
 /// are refused rather than escaped: there is no quoting that survives `^U`.
 pub fn is_typable(path: &str) -> bool {
     !path.chars().any(|ch| ch.is_control() && ch != '\t')
+}
+
+/// Whether a path can be typed correctly for a given shell. `cmd.exe` has no
+/// escape for `"` inside a quoted string and expands `%VAR%` even inside
+/// quotes, so those paths are refused rather than emitted broken.
+pub fn is_typable_for(path: &str, syntax: Syntax) -> bool {
+    if !is_typable(path) {
+        return false;
+    }
+    match syntax {
+        Syntax::Cmd => !path.contains('"') && !path.contains('%'),
+        Syntax::Posix | Syntax::PowerShell => true,
+    }
 }
 
 /// Quote one path for the target shell.
@@ -263,11 +276,12 @@ mod tests {
     }
 
     #[test]
-    fn given_a_windows_path_with_percent_then_it_is_quoted_so_cmd_does_not_expand_it() {
+    fn given_a_cmd_path_with_percent_or_quote_then_it_is_refused() {
         assert!(needs_windows_quotes(r"C:\a%b"));
-        // cmd cannot escape a quote inside a path at all, so it is dropped
-        // rather than closing the string and running the rest of the path.
-        assert_eq!(quote(r#"C:\a"b"#, Syntax::Cmd), r#""C:\ab""#);
+        assert!(!is_typable_for(r"C:\a%b", Syntax::Cmd));
+        assert!(!is_typable_for(r#"C:\a"b"#, Syntax::Cmd));
+        assert!(drop_text(&paths(&[r"C:\a%b", r#"C:\a"b"#]), Syntax::Cmd).is_empty());
+        assert!(is_typable_for(r"C:\a%b", Syntax::PowerShell));
     }
 
     #[test]

@@ -49,6 +49,10 @@ fn start(path: &Path, tag: &str) -> Daemon {
 }
 
 fn start_with(path: &Path, mode: &str, data_dir: Option<&Path>) -> Daemon {
+    start_with_save(path, mode, data_dir, false)
+}
+
+fn start_with_save(path: &Path, mode: &str, data_dir: Option<&Path>, save: bool) -> Daemon {
     let mut command = Command::new(env!("CARGO_BIN_EXE_berthd"));
     command
         .arg("--socket")
@@ -60,8 +64,31 @@ fn start_with(path: &Path, mode: &str, data_dir: Option<&Path>) -> Daemon {
     if let Some(data_dir) = data_dir {
         command.env("BERTH_DATA_DIR", data_dir);
     }
+    if save {
+        command.arg("--save-screens");
+    }
     Daemon {
         child: command.spawn().expect("start berthd"),
+    }
+}
+
+fn temp_data(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("berth-attach-data-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("data dir");
+    dir
+}
+
+fn wait_for<F: FnMut() -> bool>(what: &str, mut check: F) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if check() {
+            return;
+        }
+        if Instant::now() > deadline {
+            panic!("timed out waiting for {what}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -358,4 +385,182 @@ fn local_mode_refuses_a_client_without_the_token() {
     let token = std::fs::read_to_string(data.join("token")).expect("token");
     let client = SurfaceClient::connect(&path, Some(token.trim().to_string())).expect("connect");
     assert!(client.list().is_ok());
+}
+
+#[test]
+fn clean_shutdown_saves_the_last_screen_for_one_replay() {
+    let path = endpoint("sigterm");
+    let data = temp_data("sigterm");
+    let _daemon = start_with_save(&path, "trusted", Some(&data), true);
+    let client = connect(&path);
+    let surface_id = "srf_sigterm";
+    client
+        .spawn(surface_id, &[], None, &[], 90, 30)
+        .expect("spawn");
+    client
+        .write(surface_id, b"echo clean-shutdown-marker\r")
+        .expect("type");
+    wait_text(&client, surface_id, "clean-shutdown-marker");
+
+    #[cfg(unix)]
+    {
+        let daemon = &_daemon.child;
+        let pid = daemon.id() as i32;
+        // SAFETY: the pid is our child daemon.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    }
+    #[cfg(not(unix))]
+    {
+        client.shutdown().expect("shutdown");
+    }
+    drop(client);
+    let mut daemon = _daemon;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = daemon.child.try_wait().expect("wait") {
+            assert!(status.success(), "berthd exited with {status}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "berthd did not exit on SIGTERM");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !path.exists(),
+        "the daemon left its socket behind after a clean shutdown"
+    );
+    let saved = std::fs::read_to_string(data.join("last-screens.json")).expect("last screens");
+    assert!(
+        saved.contains("clean-shutdown-marker"),
+        "the last screen was not saved: {saved}"
+    );
+
+    let _second = start_with_save(&path, "trusted", Some(&data), true);
+    let client = connect(&path);
+    client.set_scrollback_restore(true);
+    client
+        .spawn_surface(berth_core::SpawnRequest {
+            env: vec![("BERTH_SURFACE_ID".into(), surface_id.to_string())],
+            cols: 90,
+            rows: 30,
+            ..Default::default()
+        })
+        .expect("respawn after clean shutdown");
+    let view = client.view(surface_id).expect("view");
+    let text = view_text(&view);
+    assert!(
+        text.contains("clean-shutdown-marker") && text.contains("previous screen"),
+        "the saved screen was not replayed behind the divider:\n{text}"
+    );
+    let taken = client
+        .request(
+            "take_last_screen",
+            serde_json::json!({"surface_id": surface_id}),
+        )
+        .expect("take again");
+    assert!(
+        taken["text"].is_null(),
+        "the saved screen replayed twice: {taken}"
+    );
+}
+
+#[test]
+fn crash_recovery_respawns_a_fresh_shell_with_the_last_screen_once() {
+    let path = endpoint("crash");
+    let data = temp_data("crash");
+    let first = start_with_save(&path, "trusted", Some(&data), false);
+    let client = connect(&path);
+    client.set_scrollback_restore(true);
+    let relaunch_path = path.clone();
+    let relaunch_data = data.clone();
+    let launched = Arc::new(std::sync::Mutex::new(Vec::<u32>::new()));
+    let launched_in_closure = Arc::clone(&launched);
+    client.set_relauncher(Arc::new(move || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_berthd"));
+        command
+            .arg("--socket")
+            .arg(&relaunch_path)
+            .arg("--mode")
+            .arg("trusted")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env("BERTH_DATA_DIR", &relaunch_data);
+        match command.spawn() {
+            Ok(child) => {
+                if let Ok(mut pids) = launched_in_closure.lock() {
+                    pids.push(child.id());
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    }));
+    let surface_id = "srf_crash";
+    let task_argv = if cfg!(windows) {
+        vec![
+            "cmd".to_string(),
+            "/C".to_string(),
+            "echo CRASH-TASK-MARKER & ping -n 60 127.0.0.1 >NUL".to_string(),
+        ]
+    } else {
+        vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            "echo CRASH-TASK-MARKER; echo TASK-RAN-OUTPUT; sleep 30".to_string(),
+        ]
+    };
+    let spawned = client
+        .spawn_surface(berth_core::SpawnRequest {
+            argv: task_argv,
+            env: vec![("BERTH_SURFACE_ID".into(), surface_id.to_string())],
+            cols: 90,
+            rows: 30,
+            ..Default::default()
+        })
+        .expect("spawn agent shell");
+    let old_pid = spawned.pid;
+    wait_text(&client, surface_id, "TASK-RAN-OUTPUT");
+
+    // Kill the daemon hard: the cached screen is the only copy.
+    let mut first = first;
+    let _ = first.child.kill();
+    let _ = first.child.wait();
+
+    wait_for("the recovered surface", || {
+        client.take_recovered().iter().any(|id| id == surface_id)
+    });
+    wait_for("the divider on the recovered screen", || {
+        client
+            .scrollback_lines(surface_id)
+            .map(|lines| lines.join("\n").contains("previous screen"))
+            .unwrap_or(false)
+    });
+    let history = client
+        .scrollback_lines(surface_id)
+        .expect("scrollback after recovery")
+        .join("\n");
+    assert!(
+        history.contains("CRASH-TASK-MARKER"),
+        "last screen lost:\n{history}"
+    );
+    assert_eq!(
+        history.matches("TASK-RAN-OUTPUT").count(),
+        1,
+        "the crashed task was rerun instead of a fresh shell:\n{history}"
+    );
+    let surfaces = client.list().expect("list after recovery");
+    let new_pid = surfaces["surfaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s["surface_id"] == surface_id)
+        .and_then(|s| s["pid"].as_u64())
+        .expect("recovered surface in list");
+    assert_ne!(new_pid, u64::from(old_pid), "the task process was kept");
+
+    for pid in launched.lock().unwrap().drain(..) {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
 }

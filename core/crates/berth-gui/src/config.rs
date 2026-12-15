@@ -403,6 +403,10 @@ pub struct Config {
     pub font_metrics: HashMap<String, FaceMetrics>,
     /// Palette name; empty and unknown names use the dark default.
     pub theme: String,
+    /// Override the palette with the high-contrast tokens.
+    pub high_contrast: bool,
+    /// Play a sound with a desktop notification. On by default.
+    pub notification_sound: bool,
     /// Window opacity, 0.3..=1.0. One is opaque.
     pub opacity: f32,
     /// Image drawn behind the terminal: a path, or the desktop's own wallpaper
@@ -467,6 +471,8 @@ impl Default for Config {
             font_features: Vec::new(),
             font_metrics: HashMap::new(),
             theme: String::new(),
+            high_contrast: false,
+            notification_sound: true,
             opacity: 1.0,
             wallpaper: Wallpaper::default(),
             bell: BellMode::default(),
@@ -688,6 +694,8 @@ struct FileConfig {
     font_features: Option<Vec<String>>,
     font_metrics: Option<HashMap<String, FaceMetrics>>,
     theme: Option<String>,
+    high_contrast: Option<bool>,
+    notification_sound: Option<bool>,
     opacity: Option<f32>,
     wallpaper: Option<String>,
     wallpaper_follow_desktop: Option<bool>,
@@ -731,6 +739,10 @@ pub struct OutputRule {
     pub bg: Option<String>,
     #[serde(default)]
     pub bold: bool,
+    /// Text replacement, with regex capture groups like `$1`. `None` only
+    /// tints the row.
+    #[serde(default)]
+    pub replace: Option<String>,
 }
 
 /// Build the launch set, dropping it when it is malformed. A duplicate or
@@ -894,6 +906,10 @@ impl Config {
                 .sidebar_width
                 .unwrap_or(defaults.sidebar_width)
                 .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
+            high_contrast: file.high_contrast.unwrap_or(defaults.high_contrast),
+            notification_sound: file
+                .notification_sound
+                .unwrap_or(defaults.notification_sound),
             socket: file.socket,
             shortcuts: Shortcuts::build(&file.shortcuts),
             launches: launches_from(file.profiles, file.commands),
@@ -951,7 +967,40 @@ impl Config {
     /// OS appearance; a named palette overrides it; an unknown name keeps the
     /// dark theme.
     pub fn theme_with(&self, system_light: bool) -> crate::theme::Theme {
-        crate::theme::Theme::resolve(&self.theme, system_light)
+        let base = crate::theme::Theme::resolve(&self.theme, system_light);
+        if self.high_contrast {
+            base.high_contrast()
+        } else {
+            base
+        }
+    }
+
+    /// Write the config directory's `AGENTS.md` guide when it is missing, so
+    /// an agent opening a terminal knows which files Berth owns and where the
+    /// keys are documented. Never overwrites a user-edited guide.
+    pub fn ensure_agents_guide() {
+        let path = berth_core::paths::config_path()
+            .parent()
+            .map(|dir| dir.join("AGENTS.md"));
+        let Some(path) = path else { return };
+        if path.exists() {
+            return;
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let body = "# Berth configuration\n\n\
+Berth stores its config in `config.json` beside this file (`~/.config/berth/config.json`).\n\
+Run `berth help` for the socket CLI; every config key, its type and default are in\n\
+`docs/config.md` in the Berth repository.\n\n\
+- `config.json`: user settings written by Settings or edited by hand. Unknown keys\n\
+  are ignored; an invalid value falls back to its default and is reported at launch.\n\
+- `layouts.json`: named `layout.save` trees, hot-reloaded when the palette opens.\n\
+  A corrupt file is reported and left on disk, never overwritten.\n\
+- Data directory (not beside this file): `session.json` and `journal.ndjson` are the\n\
+  session snapshot and crash tail, `last-screens.json` is only written when\n\
+  `scrollbackRestore` is on, and `token` authenticates the local socket.\n";
+        let _ = std::fs::write(&path, body);
     }
 
     /// The renderer options for the window chrome. Same weight and metrics as
@@ -1039,6 +1088,15 @@ impl Config {
         } else {
             object.remove("opacity");
         }
+        if self.high_contrast {
+            object.insert("highContrast".into(), serde_json::json!(true));
+        } else {
+            object.remove("highContrast");
+        }
+        object.insert(
+            "notificationSound".into(),
+            serde_json::json!(self.notification_sound),
+        );
         object.insert("bell".into(), serde_json::json!(self.bell.name()));
         // Off is written explicitly so a wallpaper cleared in the panel does
         // not come back on the next launch from a stale document.

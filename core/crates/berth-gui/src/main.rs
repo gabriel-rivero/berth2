@@ -234,6 +234,7 @@ fn print_help() {
 /// fires; the manager has to stay alive for the chord to stay registered.
 fn register_quick_hotkey(
     chord: &str,
+    shortcuts: &config::Shortcuts,
     proxy: &EventLoopProxy<UserEvent>,
 ) -> Option<global_hotkey::GlobalHotKeyManager> {
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -247,6 +248,27 @@ fn register_quick_hotkey(
         eprintln!("berth-gui: quick terminal: unusable hotkey {chord:?}");
         return None;
     };
+    if let Some((action, bound)) = shortcuts
+        .entries()
+        .into_iter()
+        .find(|(_, bound)| !bound.trim().is_empty() && quick::parse(bound) == Some(hotkey))
+    {
+        log::line(&format!(
+            "quick terminal: {chord} collides with in-app binding {action} ({bound}); not registered"
+        ));
+        eprintln!(
+            "berth-gui: quick terminal: {chord} collides with {bound}; the in-app binding wins"
+        );
+        return None;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_none() {
+        log::line("quick terminal: pure Wayland has no global hotkey; use the menu or chord");
+        eprintln!(
+            "berth-gui: quick terminal: a pure Wayland session has no OS-wide hotkey; use the menu or chord"
+        );
+        return None;
+    }
     let manager = match GlobalHotKeyManager::new() {
         Ok(manager) => manager,
         Err(error) => {
@@ -315,46 +337,50 @@ fn portable_data_dir() {
     }
 }
 
-/// Connect to the surface daemon, starting `berthd` beside this executable if
-/// it is not running. `None` falls back to an in-process host.
-fn remote_host(
-    config: &Config,
+/// Everything needed to start `berthd` detached, kept by the recovery hook.
+struct DaemonLaunch {
     mode: SocketMode,
-    token: &Option<String>,
-) -> Option<Arc<SurfaceHost>> {
-    let path = paths::daemon_socket_path();
-    if let Ok(client) = SurfaceClient::connect(&path, token.clone()) {
-        client.adopt_existing();
-        log::line("durability: attached to a running berthd");
-        return Some(SurfaceHost::remote(client));
-    }
-    let exe = std::env::current_exe()
-        .ok()?
-        .with_file_name(if cfg!(windows) {
+    scrollback_lines: usize,
+    backend: &'static str,
+    graphics: bool,
+    save_screens: bool,
+}
+
+/// Start `berthd` beside this executable. Returns false when the binary is
+/// absent or the OS refuses the spawn.
+fn spawn_daemon(launch: &DaemonLaunch, path: &std::path::Path) -> bool {
+    let Some(exe) = std::env::current_exe().ok().map(|exe| {
+        exe.with_file_name(if cfg!(windows) {
             "berthd.exe"
         } else {
             "berthd"
-        });
+        })
+    }) else {
+        return false;
+    };
     if !exe.is_file() {
-        log::line("durability: berthd is not beside this executable; hosting PTYs in-process");
-        return None;
+        return false;
     }
     let mut command = std::process::Command::new(&exe);
     command
         .arg("--socket")
-        .arg(&path)
+        .arg(path)
         .arg("--mode")
-        .arg(mode.as_str())
+        .arg(launch.mode.as_str())
         .arg("--scrollback")
-        .arg(config.scrollback_lines.to_string())
+        .arg(launch.scrollback_lines.to_string())
         .arg("--backend")
-        .arg(config.terminal_backend.name())
+        .arg(launch.backend);
+    if !launch.graphics {
+        command.arg("--no-graphics");
+    }
+    if launch.save_screens {
+        command.arg("--save-screens");
+    }
+    command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    if !config.graphics {
-        command.arg("--no-graphics");
-    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -373,20 +399,83 @@ fn remote_host(
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP.
         command.creation_flags(0x0000_0008 | 0x0000_0200);
     }
-    if let Err(error) = command.spawn() {
-        log::line(&format!("durability: could not start berthd: {error}"));
+    command.spawn().is_ok()
+}
+
+/// Connect to the surface daemon, starting `berthd` beside this executable if
+/// it is not running. A daemon that speaks an older protocol is asked to shut
+/// down cleanly and replaced. `None` falls back to an in-process host.
+fn remote_host(
+    config: &Config,
+    mode: SocketMode,
+    token: &Option<String>,
+) -> Option<Arc<SurfaceHost>> {
+    let path = paths::daemon_socket_path();
+    let launch = DaemonLaunch {
+        mode,
+        scrollback_lines: config.scrollback_lines,
+        backend: config.terminal_backend.name(),
+        graphics: config.graphics,
+        save_screens: config.scrollback_restore,
+    };
+    match SurfaceClient::connect(&path, token.clone()) {
+        Ok(client) => {
+            client.adopt_existing();
+            log::line("durability: attached to a running berthd");
+            configure_client(&client, config, &launch, &path);
+            return Some(SurfaceHost::remote(client));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            // The daemon speaks a different protocol. Ask it to stop, wait for
+            // the lock to release, then start a daemon this window speaks to.
+            log::line(&format!("durability: stale daemon: {error}"));
+            let _ = SurfaceClient::request_shutdown_at(&path, token);
+            log::line("durability: restarted a stale berthd after protocol skew");
+        }
+        Err(_) => {}
+    }
+    if !spawn_daemon(&launch, &path) {
+        log::line("durability: berthd is not beside this executable; hosting PTYs in-process");
         return None;
     }
     for _ in 0..250 {
         if let Ok(client) = SurfaceClient::connect(&path, token.clone()) {
             client.adopt_existing();
             log::line("durability: started berthd");
+            configure_client(&client, config, &launch, &path);
             return Some(SurfaceHost::remote(client));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
     log::line("durability: berthd did not come up; hosting PTYs in-process");
     None
+}
+
+fn configure_client(
+    client: &Arc<SurfaceClient>,
+    config: &Config,
+    launch: &DaemonLaunch,
+    path: &std::path::Path,
+) {
+    client.set_scrollback_restore(config.scrollback_restore);
+    let mode = launch.mode;
+    let scrollback_lines = launch.scrollback_lines;
+    let backend = launch.backend;
+    let graphics = launch.graphics;
+    let save_screens = launch.save_screens;
+    let spawn_path = path.to_path_buf();
+    client.set_relauncher(Arc::new(move || {
+        spawn_daemon(
+            &DaemonLaunch {
+                mode,
+                scrollback_lines,
+                backend,
+                graphics,
+                save_screens,
+            },
+            &spawn_path,
+        )
+    }));
 }
 
 fn main() {
@@ -402,6 +491,7 @@ fn main() {
     };
 
     let (mut config, warning) = Config::load();
+    Config::ensure_agents_guide();
     if let Some(warning) = warning {
         eprintln!("berth-gui: config skipped: {warning}");
     }
@@ -507,7 +597,7 @@ fn main() {
     // The global hotkey needs an event loop on this thread; winit has one here.
     // A chord the platform refuses is logged rather than fatal: the quick
     // terminal is still reachable from the menu and the CLI.
-    let hotkey = register_quick_hotkey(&config.quick.hotkey, &proxy);
+    let hotkey = register_quick_hotkey(&config.quick.hotkey, &config.shortcuts, &proxy);
 
     let state = Arc::new(Mutex::new(AppState::default()));
     lock(&state).set_muted_providers(config.mute_providers.clone());
@@ -678,6 +768,7 @@ fn main() {
         a11y_text: String::new(),
         a11y_signature: String::new(),
         attention_filter: AttentionFilter::default(),
+        attention_grouped: false,
         proxy: proxy.clone(),
         wake: Arc::clone(&wake),
         blink_shown: true,
@@ -721,6 +812,7 @@ fn main() {
         logged: HashMap::new(),
         dropped: Vec::new(),
         recent: Vec::new(),
+        live_refresh_at: Instant::now(),
         picking_wallpaper: false,
         osc_surfaces: HashMap::new(),
         held_sends: VecDeque::new(),
@@ -782,7 +874,6 @@ enum UserEvent {
         body: String,
     },
     /// The user clicked a banner: select what raised it.
-    #[cfg(target_os = "macos")]
     NotificationActivated {
         route: Route,
     },
@@ -821,6 +912,17 @@ fn native_menus() -> bool {
 
 /// The panel lists the newest rows; `agent.inbox` serves the rest.
 const INBOX_PANEL_ROWS: usize = 200;
+
+/// One attention row: notification id, workspace, surface and display row.
+type AttentionEntry = (String, Option<String>, Option<String>, panel::PanelRow);
+/// The same row with its workspace name for grouping.
+type GroupedAttentionRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    panel::PanelRow,
+    Option<String>,
+);
 
 /// How long ago an inbox entry happened, in the shortest readable form.
 fn age_label(ts_ms: u64, now_ms: u64) -> String {
@@ -938,6 +1040,9 @@ enum Overlay {
     Palette {
         query: String,
         selected: usize,
+        /// The filtered rows for `query`, built once when the query changes
+        /// instead of on every paint.
+        entries: Vec<PaletteEntry>,
     },
     Attention {
         selected: usize,
@@ -993,6 +1098,10 @@ enum Overlay {
         pane_id: Option<String>,
         selected: usize,
     },
+    /// A read-only preview of another terminal without leaving this tab.
+    Peek {
+        surface_id: String,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1013,7 +1122,7 @@ impl Overlay {
                 *selected
             }
             Overlay::TabMenu { selected, .. } | Overlay::Context { selected, .. } => *selected,
-            Overlay::Rename { .. } | Overlay::Confirm { .. } => 0,
+            Overlay::Rename { .. } | Overlay::Confirm { .. } | Overlay::Peek { .. } => 0,
             Overlay::Search { selected, .. } => *selected,
         }
     }
@@ -1029,10 +1138,14 @@ impl Overlay {
             | Overlay::PasteHistory { selected }
             | Overlay::TabMenu { selected, .. }
             | Overlay::Context { selected, .. } => *selected = index,
-            Overlay::Rename { .. } | Overlay::Confirm { .. } => {}
+            Overlay::Rename { .. } | Overlay::Confirm { .. } | Overlay::Peek { .. } => {}
         }
     }
 }
+
+/// Hard cap on palette rows so a huge session cannot make each frame allocate
+/// without bound.
+const MAX_PALETTE_ROWS: usize = 500;
 
 /// One row in the command palette. The palette indexes more than the chord
 /// table, so a row is what to run rather than only which action it is.
@@ -1321,6 +1434,8 @@ struct Gui {
     a11y_signature: String,
     /// The attention panel's level filter; survives switching windows.
     attention_filter: AttentionFilter,
+    /// Group the attention list by workspace instead of newest-first.
+    attention_grouped: bool,
     proxy: EventLoopProxy<UserEvent>,
     wake: Arc<Wake>,
     /// Blink phase of the last frame, so a phase flip is what schedules a
@@ -1410,6 +1525,8 @@ struct Gui {
     /// When the user last typed into each surface. Shared with `GuiOps`, which
     /// stamps the same map when a held send is requested.
     drafts: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Last time search and copy-mode buffers were refreshed from the host.
+    live_refresh_at: Instant,
 }
 
 /// How long a surface that reported OSC 7501 is exempt from passive detection.
@@ -1465,6 +1582,7 @@ struct WinStash {
     sidebar_filter: String,
     sidebar_filter_active: bool,
     copy_mode: Option<copymode::CopyMode>,
+    paste_history: paste_history::PasteHistory,
     recent: Vec<String>,
 }
 
@@ -1869,7 +1987,6 @@ impl ApplicationHandler<UserEvent> for Gui {
             UserEvent::Notify { route, title, body } => {
                 self.show_notification(&route, &title, &body)
             }
-            #[cfg(target_os = "macos")]
             UserEvent::NotificationActivated { route } => self.activate_notification(route),
             UserEvent::HeldSend {
                 surface_id,
@@ -1986,6 +2103,10 @@ impl ApplicationHandler<UserEvent> for Gui {
             self.request_redraw();
         }
         self.expire_flashes();
+        self.poll_daemon_recovery();
+        self.refresh_live_panels();
+        #[cfg(target_os = "macos")]
+        self.sync_macos_attention();
         #[cfg(windows)]
         self.sync_taskbar();
         // A deferred pty wake paints once the gap since the last frame has
@@ -2018,6 +2139,104 @@ fn blinks_needing_timer(window_focused: bool, cursor_blinks: bool, cell_blinks: 
 }
 
 impl Gui {
+    /// Keep search and copy-mode buffers live: output that arrives while
+    /// either is open becomes searchable and selectable, at a bounded refresh
+    /// rate so a fast producer does not copy scrollback on every tick.
+    fn refresh_live_panels(&mut self) {
+        if self.live_refresh_at.elapsed() < Duration::from_millis(300) {
+            return;
+        }
+        let search_open = matches!(self.overlay, Some(Overlay::Search { .. }));
+        let copy_open = self.copy_mode.is_some();
+        if !search_open && !copy_open {
+            return;
+        }
+        self.live_refresh_at = Instant::now();
+        if search_open {
+            let fresh = self.search_buffers();
+            if let Some(Overlay::Search {
+                panes,
+                query,
+                options,
+                compiled,
+                hits,
+                selected,
+            }) = self.overlay.as_mut()
+            {
+                let changed = fresh.len() != panes.len()
+                    || fresh
+                        .iter()
+                        .zip(panes.iter())
+                        .any(|(a, b)| a.surface_id != b.surface_id || a.lines != b.lines);
+                if changed {
+                    *panes = fresh;
+                    let (new_compiled, new_hits) = Self::search_run(panes, query, *options);
+                    *compiled = new_compiled;
+                    *hits = new_hits;
+                    *selected = panel::clamp_selection(*selected, hits.len());
+                    self.request_redraw();
+                }
+            }
+        }
+        if let Some(mode) = self.copy_mode.as_ref() {
+            let surface_id = mode.surface_id.clone();
+            if let Ok(lines) = self.host.scrollback_lines(&surface_id)
+                && lines != mode.lines
+                && let Some(mode) = self.copy_mode.as_mut()
+            {
+                mode.refresh(lines);
+                self.request_redraw();
+            }
+        }
+    }
+
+    /// A daemon that stopped killed every agent it hosted. Its surfaces were
+    /// respawned as fresh shells; mark the agents errored so nobody mistakes
+    /// them for still running, and let the user see what happened.
+    fn poll_daemon_recovery(&mut self) {
+        let recovered = self.host.take_recovered();
+        if recovered.is_empty() {
+            return;
+        }
+        let agents: Vec<String> = {
+            let state = lock(&self.state);
+            state
+                .agents
+                .values()
+                .filter(|agent| recovered.contains(&agent.surface_id))
+                .filter(|agent| agent.state != berth_core::AgentState::Errored)
+                .map(|agent| agent.id.clone())
+                .collect()
+        };
+        for agent_id in agents {
+            let _ = self.dispatch(
+                "agent.update",
+                serde_json::json!({
+                    "agent_id": agent_id,
+                    "state": "errored",
+                    "detail": "daemon stopped",
+                }),
+            );
+        }
+        log::line(&format!(
+            "durability: recovered {} surface(s) after daemon stop",
+            recovered.len()
+        ));
+        self.request_redraw();
+    }
+
+    /// Mirror the unacknowledged attention count onto the macOS dock badge
+    /// and menu-bar item, so a hidden window still signals what needs a look.
+    #[cfg(target_os = "macos")]
+    fn sync_macos_attention(&self) {
+        let count = lock(&self.state)
+            .notifications
+            .iter()
+            .filter(|notification| !notification.acked)
+            .count() as u32;
+        macos_menu::set_attention(count);
+    }
+
     /// Mirror progress and the attention count onto every window's taskbar
     /// button, so a window the user is not looking at still shows both.
     #[cfg(windows)]
@@ -2557,6 +2776,8 @@ impl Gui {
                 .map_err(|error| error.to_string())?,
         );
         self.scale = window.scale_factor();
+        self.copy_mode = None;
+        self.paste_history = paste_history::PasteHistory::new();
         // Follow the OS appearance when the config asks for it. The window
         // reports the platform's current theme at creation and again through
         // `ThemeChanged` when the user switches.
@@ -2661,6 +2882,7 @@ impl Gui {
             sidebar_filter: std::mem::take(&mut self.sidebar_filter),
             sidebar_filter_active: self.sidebar_filter_active,
             copy_mode: self.copy_mode.take(),
+            paste_history: std::mem::take(&mut self.paste_history),
             recent: std::mem::take(&mut self.recent),
         };
         self.stash.insert(id, stash);
@@ -2694,6 +2916,7 @@ impl Gui {
         self.sidebar_filter = stash.sidebar_filter;
         self.sidebar_filter_active = stash.sidebar_filter_active;
         self.copy_mode = stash.copy_mode;
+        self.paste_history = stash.paste_history;
         self.recent = stash.recent;
         // Transient input state must not follow the pointer between windows.
         self.preedit = None;
@@ -2814,8 +3037,9 @@ impl Gui {
         let notice = desktop::Notice {
             title,
             body,
-            #[cfg(target_os = "macos")]
+            sound: self.config.notification_sound,
             route: Some(route),
+            proxy: Some(&self.proxy),
         };
         if let Err(error) = desktop::notify(&notice) {
             log::line(&format!("desktop notification failed: {error}"));
@@ -3862,7 +4086,7 @@ impl Gui {
                 // well as to new output without a second copy of the line. With
                 // no rules configured the row strings are pointless, so skip
                 // building them.
-                let rule_tints = if self.output_rules.is_empty() {
+                let rule_formats = if self.output_rules.is_empty() {
                     Vec::new()
                 } else {
                     let rule_rows: Vec<String> = (0..usize::from(screen.rows))
@@ -3877,7 +4101,7 @@ impl Gui {
                                 .collect::<String>()
                         })
                         .collect();
-                    self.output_rules.row_tints(&rule_rows)
+                    self.output_rules.row_formats(&rule_rows, &screen.wrapped)
                 };
                 let pointer = (
                     self.pointer.0.max(0.0) as usize,
@@ -3903,7 +4127,7 @@ impl Gui {
                     exited,
                     search: &search_hits,
                     search_current,
-                    rules: &rule_tints,
+                    rules: &rule_formats,
                     hover_link,
                     // Blinking text stays solid while the window is unfocused,
                     // since no timer runs to flip the phase.
@@ -4514,11 +4738,45 @@ impl Gui {
     }
 
     fn open_link_under_pointer(&mut self) {
-        if let Some(link) = self.link_under_pointer()
-            && let Err(error) = links::open(&link)
-        {
+        let Some(link) = self.link_under_pointer() else {
+            return;
+        };
+        if let Some((workspace_name, number)) = links::terminal_address(&link) {
+            if let Some(surface_id) =
+                self.terminal_address_target(workspace_name.as_deref(), number)
+            {
+                self.overlay = Some(Overlay::Peek { surface_id });
+                self.request_redraw();
+            }
+            return;
+        }
+        if let Err(error) = links::open(&link) {
             eprintln!("berth-gui: open {link}: {error}");
         }
+    }
+
+    /// Resolve `t7` or `workspace/t7` to a surface: the one-based terminal
+    /// index in that workspace's pane tree (the active workspace when absent).
+    fn terminal_address_target(
+        &self,
+        workspace_name: Option<&str>,
+        number: usize,
+    ) -> Option<String> {
+        let state = lock(&self.state);
+        let workspace = match workspace_name {
+            Some(name) => state
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.name.eq_ignore_ascii_case(name))?,
+            None => ui::active_workspace(&state).and_then(|id| state.workspace(&id))?,
+        };
+        let mut surfaces = Vec::new();
+        for pane_id in workspace.root.leaves() {
+            if let Some(pane) = state.panes.get(pane_id) {
+                surfaces.extend(pane.surfaces.iter().cloned());
+            }
+        }
+        surfaces.get(number.saturating_sub(1)).cloned()
     }
 
     /// Pointer shape for the element under it.
@@ -5470,6 +5728,29 @@ impl Gui {
         if let Err(error) = self.dispatch("surface.activate", params) {
             eprintln!("berth-gui: activate {surface_id}: {error}");
         }
+        // Looking at a finished agent turns its `done` into `idle`, the same
+        // way herdr acknowledges a finished worker once it is on screen.
+        let finished: Vec<String> = {
+            let state = lock(&self.state);
+            state
+                .agents
+                .values()
+                .filter(|agent| {
+                    agent.surface_id == surface_id && agent.state == berth_core::AgentState::Done
+                })
+                .map(|agent| agent.id.clone())
+                .collect()
+        };
+        for agent_id in finished {
+            let _ = self.dispatch(
+                "agent.update",
+                serde_json::json!({
+                    "agent_id": agent_id,
+                    "state": "idle",
+                    "detail": "looked at",
+                }),
+            );
+        }
     }
 
     fn close_surface(&mut self, surface_id: &str) {
@@ -5634,6 +5915,31 @@ impl Gui {
         let params = serde_json::json!({"workspace_id": workspace_id});
         if let Err(error) = self.dispatch("workspace.select", params) {
             eprintln!("berth-gui: workspace.select: {error}");
+            return;
+        }
+        if let Some(surface_id) = self.active_surface() {
+            let finished: Vec<String> = {
+                let state = lock(&self.state);
+                state
+                    .agents
+                    .values()
+                    .filter(|agent| {
+                        agent.surface_id == surface_id
+                            && agent.state == berth_core::AgentState::Done
+                    })
+                    .map(|agent| agent.id.clone())
+                    .collect()
+            };
+            for agent_id in finished {
+                let _ = self.dispatch(
+                    "agent.update",
+                    serde_json::json!({
+                        "agent_id": agent_id,
+                        "state": "idle",
+                        "detail": "looked at",
+                    }),
+                );
+            }
         }
     }
 
@@ -6037,9 +6343,11 @@ impl Gui {
                 // One read per open, not per repaint: a hand edit to
                 // layouts.json shows up the next time the palette is opened.
                 self.reload_layouts();
+                let entries = self.palette_entries("");
                 self.overlay = Some(Overlay::Palette {
                     query: String::new(),
                     selected: 0,
+                    entries,
                 })
             }
             Command::ShowAttention => self.overlay = Some(Overlay::Attention { selected: 0 }),
@@ -6456,6 +6764,8 @@ impl Gui {
                     .unwrap_or(usize::MAX)
             });
         }
+        // A very large session should not make the palette unbounded.
+        entries.truncate(MAX_PALETTE_ROWS);
         entries
     }
 
@@ -6545,9 +6855,9 @@ impl Gui {
         lock(&self.state).layouts.keys().cloned().collect()
     }
 
-    fn palette_rows(&self, query: &str) -> Vec<panel::PanelRow> {
-        self.palette_entries(query)
-            .into_iter()
+    fn palette_rows_for(&self, entries: &[PaletteEntry]) -> Vec<panel::PanelRow> {
+        entries
+            .iter()
             .map(|entry| entry.row(&self.config.shortcuts))
             .collect()
     }
@@ -6572,9 +6882,9 @@ impl Gui {
         self.request_redraw();
     }
 
-    fn attention_entries(&self) -> Vec<(String, Option<String>, Option<String>, panel::PanelRow)> {
+    fn attention_entries(&self) -> Vec<AttentionEntry> {
         let state = lock(&self.state);
-        state
+        let mut rows: Vec<GroupedAttentionRow> = state
             .notifications
             .iter()
             .rev()
@@ -6607,9 +6917,67 @@ impl Gui {
                         detail,
                         color,
                     },
+                    workspace,
                 )
             })
-            .collect()
+            .collect();
+        if !self.attention_grouped {
+            return rows
+                .into_iter()
+                .map(|(id, workspace, surface, row, _)| (id, workspace, surface, row))
+                .collect();
+        }
+        let order: Vec<String> = state.workspaces.iter().map(|w| w.name.clone()).collect();
+        rows.sort_by_key(|(_, _, _, _, workspace)| {
+            workspace
+                .as_ref()
+                .and_then(|name| order.iter().position(|item| item == name))
+                .unwrap_or(usize::MAX)
+        });
+        let mut out = Vec::new();
+        let mut current: Option<Option<String>> = None;
+        for (id, workspace_id, surface_id, row, workspace) in rows {
+            if current.as_ref() != Some(&workspace) {
+                let label = workspace.clone().unwrap_or_else(|| "No workspace".into());
+                out.push((
+                    String::new(),
+                    None,
+                    None,
+                    panel::PanelRow {
+                        label,
+                        detail: "workspace".into(),
+                        color: Some(self.theme.accent),
+                    },
+                ));
+                current = Some(workspace);
+            }
+            out.push((id, workspace_id, surface_id, row));
+        }
+        out
+    }
+
+    /// Move the attention selection to the next notification row, skipping
+    /// group headers.
+    fn attention_step(&self, current: usize, delta: i32) -> usize {
+        let entries = self.attention_entries();
+        if entries.is_empty() {
+            return 0;
+        }
+        let selectable: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, (id, _, _, _))| !id.is_empty())
+            .map(|(index, _)| index)
+            .collect();
+        if selectable.is_empty() {
+            return 0;
+        }
+        let pos = selectable
+            .iter()
+            .position(|index| *index == current)
+            .unwrap_or(0) as i32;
+        let next = (pos + delta).rem_euclid(selectable.len() as i32) as usize;
+        selectable[next]
     }
 
     /// The window's inbox, newest first. Entries outlive the agent they
@@ -6701,7 +7069,7 @@ impl Gui {
     /// so it must measure the value it holds, not `self.overlay`.
     fn overlay_rows_len(&self, overlay: &Overlay) -> usize {
         match overlay {
-            Overlay::Palette { query, .. } => self.palette_entries(query).len(),
+            Overlay::Palette { entries, .. } => entries.len(),
             Overlay::Attention { .. } => self.attention_entries().len(),
             Overlay::Inbox { .. } => self.inbox_entries().len(),
             Overlay::Settings { recording, .. } => settings::rows(
@@ -6722,6 +7090,11 @@ impl Gui {
                 .map(|pane| pane.surfaces.len())
                 .unwrap_or(0),
             Overlay::Context { .. } => Self::context_labels().len(),
+            Overlay::Peek { surface_id } => self
+                .host
+                .read_text(surface_id, ReadScope::Screen, 1 << 20)
+                .map(|read| read.text.lines().count().max(1))
+                .unwrap_or(1),
         }
     }
 
@@ -6754,25 +7127,18 @@ impl Gui {
         let mut jump_to: Option<search::Hit> = None;
         let mut marks: Option<HashMap<String, Vec<search::Span>>> = None;
         match &mut overlay {
-            Overlay::Palette { query, .. } => match &event.logical_key {
+            Overlay::Palette { query, entries, .. } => match &event.logical_key {
                 Key::Named(NamedKey::Escape) => close = true,
                 Key::Named(NamedKey::Enter) => activate = true,
                 Key::Named(NamedKey::ArrowDown) => {
-                    next_selected = Some(panel::move_selection(
-                        current,
-                        1,
-                        self.palette_entries(query).len(),
-                    ));
+                    next_selected = Some(panel::move_selection(current, 1, entries.len()));
                 }
                 Key::Named(NamedKey::ArrowUp) => {
-                    next_selected = Some(panel::move_selection(
-                        current,
-                        -1,
-                        self.palette_entries(query).len(),
-                    ));
+                    next_selected = Some(panel::move_selection(current, -1, entries.len()));
                 }
                 Key::Named(NamedKey::Backspace) => {
                     query.pop();
+                    *entries = self.palette_entries(query);
                     next_selected = Some(0);
                 }
                 Key::Character(text)
@@ -6781,6 +7147,7 @@ impl Gui {
                         && !self.modifiers.alt_key() =>
                 {
                     query.push_str(text);
+                    *entries = self.palette_entries(query);
                     next_selected = Some(0);
                 }
                 _ => {}
@@ -6802,19 +7169,20 @@ impl Gui {
                     self.attention_filter = self.attention_filter.next();
                     next_selected = Some(0);
                 }
+                Key::Character(text)
+                    if text.eq_ignore_ascii_case("g")
+                        && !self.modifiers.control_key()
+                        && !self.modifiers.super_key()
+                        && !self.modifiers.alt_key() =>
+                {
+                    self.attention_grouped = !self.attention_grouped;
+                    next_selected = Some(0);
+                }
                 Key::Named(NamedKey::ArrowDown) => {
-                    next_selected = Some(panel::move_selection(
-                        current,
-                        1,
-                        self.attention_entries().len(),
-                    ));
+                    next_selected = Some(self.attention_step(current, 1));
                 }
                 Key::Named(NamedKey::ArrowUp) => {
-                    next_selected = Some(panel::move_selection(
-                        current,
-                        -1,
-                        self.attention_entries().len(),
-                    ));
+                    next_selected = Some(self.attention_step(current, -1));
                 }
                 _ => {}
             },
@@ -6835,6 +7203,11 @@ impl Gui {
                         self.inbox_entries().len(),
                     ));
                 }
+                _ => {}
+            },
+            Overlay::Peek { .. } => match &event.logical_key {
+                Key::Named(NamedKey::Escape) => close = true,
+                Key::Named(NamedKey::Enter) => activate = true,
                 _ => {}
             },
             Overlay::Settings {
@@ -7320,11 +7693,18 @@ impl Gui {
                 .root
                 .leaves()
                 .iter()
-                .filter_map(|pane_id| {
-                    let pane = state.panes.get(*pane_id)?;
-                    let surface_id = pane.active_surface()?.to_string();
-                    let surface = state.surface(&surface_id)?;
-                    Some((surface_id, ui::tab_title(surface, pane.active)))
+                .flat_map(|pane_id| {
+                    let Some(pane) = state.panes.get(*pane_id) else {
+                        return Vec::new();
+                    };
+                    pane.surfaces
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, surface_id)| {
+                            let surface = state.surface(surface_id)?;
+                            Some((surface_id.clone(), ui::tab_title(surface, index)))
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>()
         };
@@ -7665,7 +8045,9 @@ impl Gui {
             self.request_redraw();
             return;
         }
+        self.paste_history.record(&text);
         self.send_paste(&text);
+        self.request_redraw();
     }
 
     /// Open copy mode on the focused pane, or close it if it is already open.
@@ -8070,15 +8452,23 @@ impl Gui {
     /// Title, optional query, rows, selection and footer hint for the panel.
     fn panel_data(&self) -> Option<PanelContent> {
         match self.overlay.as_ref()? {
-            Overlay::Palette { query, selected } => Some(PanelContent {
+            Overlay::Palette {
+                query,
+                selected,
+                entries,
+            } => Some(PanelContent {
                 title: "Command Palette".to_string(),
                 query: Some(query.clone()),
-                rows: self.palette_rows(query),
+                rows: self.palette_rows_for(entries),
                 selected: *selected,
                 hint: "↑↓ move · enter run · esc close".to_string(),
             }),
             Overlay::Attention { selected } => Some(PanelContent {
-                title: format!("Attention · {}", self.attention_filter.label()),
+                title: if self.attention_grouped {
+                    format!("Attention · {} · by workspace", self.attention_filter.label())
+                } else {
+                    format!("Attention · {}", self.attention_filter.label())
+                },
                 query: None,
                 rows: self
                     .attention_entries()
@@ -8086,7 +8476,7 @@ impl Gui {
                     .map(|(_, _, _, row)| row)
                     .collect(),
                 selected: *selected,
-                hint: "↑↓ move · enter jump and acknowledge · ctrl+a acknowledge all · f filter · esc close"
+                hint: "↑↓ move · enter jump and acknowledge · ctrl+a acknowledge all · f filter · g group · esc close"
                     .to_string(),
             }),
             Overlay::Inbox { selected } => Some(PanelContent {
@@ -8286,6 +8676,38 @@ impl Gui {
                 selected: *selected,
                 hint: "↑↓ move · enter run · esc close".to_string(),
             }),
+            Overlay::Peek { surface_id } => {
+                let title = lock(&self.state)
+                    .surface(surface_id)
+                    .map(|surface| {
+                        surface
+                            .user_title
+                            .clone()
+                            .filter(|title| !title.is_empty())
+                            .unwrap_or_else(|| surface.title.clone())
+                    })
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| surface_id.clone());
+                let text = self
+                    .host
+                    .read_text(surface_id, ReadScope::Screen, 1 << 20)
+                    .map(|read| read.text)
+                    .unwrap_or_default();
+                Some(PanelContent {
+                    title: format!("Peek · {title}"),
+                    query: None,
+                    rows: text
+                        .lines()
+                        .map(|line| panel::PanelRow {
+                            label: line.to_string(),
+                            detail: String::new(),
+                            color: None,
+                        })
+                        .collect(),
+                    selected: 0,
+                    hint: "enter open · esc close".to_string(),
+                })
+            }
             Overlay::Settings {
                 selected,
                 recording,
@@ -8356,8 +8778,9 @@ impl Gui {
 
     fn overlay_activate(&mut self) {
         match self.overlay.take() {
-            Some(Overlay::Palette { query, selected }) => {
-                let entries = self.palette_entries(&query);
+            Some(Overlay::Palette {
+                selected, entries, ..
+            }) => {
                 if let Some(entry) = entries.get(selected) {
                     self.record_pick(entry);
                 }
@@ -8377,9 +8800,14 @@ impl Gui {
                     None => {}
                 }
             }
+            Some(Overlay::Peek { surface_id }) => {
+                self.activate(&surface_id);
+            }
             Some(Overlay::Attention { selected }) => {
                 let entries = self.attention_entries();
-                if let Some((id, workspace_id, surface_id, _)) = entries.get(selected) {
+                if let Some((id, workspace_id, surface_id, _)) = entries.get(selected)
+                    && !id.is_empty()
+                {
                     let params = serde_json::json!({"notification_id": id});
                     if let Err(error) = self.dispatch("notification.ack", params) {
                         eprintln!("berth-gui: notification.ack: {error}");
@@ -8558,12 +8986,38 @@ impl Gui {
             }
             (title, sidebar, tabs, signature)
         };
+        let panel = self.panel_data().map(|content| a11y::PanelView {
+            title: content.title,
+            query: content.query,
+            rows: content
+                .rows
+                .iter()
+                .map(|row| {
+                    if row.detail.is_empty() {
+                        row.label.clone()
+                    } else {
+                        format!("{} — {}", row.label, row.detail)
+                    }
+                })
+                .collect(),
+            selected: content.selected,
+        });
+        let mut signature = signature;
+        if let Some(panel) = &panel {
+            signature.push('P');
+            signature.push_str(&panel.title);
+            signature.push_str(panel.query.as_deref().unwrap_or(""));
+            signature.push_str(&panel.selected.to_string());
+            for row in &panel.rows {
+                signature.push_str(row);
+            }
+        }
         if read.text == self.a11y_text && signature == self.a11y_signature {
             return;
         }
         self.a11y_text = read.text.clone();
         self.a11y_signature = signature;
-        let update = a11y::tree(&title, &read.text, &sidebar, &tabs);
+        let update = a11y::tree(&title, &read.text, &sidebar, &tabs, panel.as_ref());
         if let Some(adapter) = self.a11y.as_mut() {
             adapter.update_if_active(|| update);
         }

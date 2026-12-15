@@ -4,16 +4,21 @@
 //! window posts through UNUserNotificationCenter so a click can come back, and
 //! falls back to `osascript` when the process has no bundle.
 
-#[cfg(target_os = "macos")]
+use winit::event_loop::EventLoopProxy;
+
+use crate::UserEvent;
 use crate::notice::Route;
 
-/// One banner: its text, and where a click should take the window.
+/// One banner: its text, whether it should make a sound, and where a click
+/// should take the window when the platform has a click channel.
 pub struct Notice<'a> {
     pub title: &'a str,
     pub body: &'a str,
-    /// Only macOS has a click channel back into the window.
-    #[cfg(target_os = "macos")]
+    pub sound: bool,
     pub route: Option<&'a Route>,
+    /// Used by the Linux `notify-send --wait` click listener.
+    #[allow(dead_code)]
+    pub proxy: Option<&'a EventLoopProxy<UserEvent>>,
 }
 
 /// Show a desktop notification. Errors are returned for logging, not retried.
@@ -21,12 +26,17 @@ pub fn notify(notice: &Notice<'_>) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         if let Some(route) = notice.route
-            && crate::notify_macos::show(route, notice.title, notice.body)
+            && crate::notify_macos::show(route, notice.title, notice.body, notice.sound)
         {
             return Ok(());
         }
+        let sound = if notice.sound {
+            " sound name \"Glass\""
+        } else {
+            ""
+        };
         let script = format!(
-            "display notification {} with title {}",
+            "display notification {} with title {}{sound}",
             apple_script_string(notice.body),
             apple_script_string(notice.title)
         );
@@ -37,17 +47,43 @@ pub fn notify(notice: &Notice<'_>) -> std::io::Result<()> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        std::process::Command::new("notify-send")
-            .args([notice.title, notice.body])
-            .spawn()
-            .map(|_| ())
+        let mut command = std::process::Command::new("notify-send");
+        command.args(["--app-name", "Berth"]);
+        if !notice.sound {
+            command.args(["-h", "boolean:suppress-sound:true"]);
+        }
+        if let (Some(route), Some(proxy)) = (notice.route, notice.proxy) {
+            // `--wait` with an action blocks until the banner is clicked or
+            // dismissed, giving Linux the same click channel as macOS.
+            command.args(["-A", "default=Open", "--wait"]);
+            command.args([notice.title, notice.body]);
+            command.stdout(std::process::Stdio::piped());
+            let route = route.clone();
+            let proxy = proxy.clone();
+            std::thread::Builder::new()
+                .name("berth-notify-click".into())
+                .spawn(move || {
+                    if let Ok(output) = command.output()
+                        && String::from_utf8_lossy(&output.stdout).contains("default")
+                    {
+                        let _ = proxy.send_event(UserEvent::NotificationActivated { route });
+                    }
+                })
+                .ok();
+            Ok(())
+        } else {
+            command
+                .args([notice.title, notice.body])
+                .spawn()
+                .map(|_| ())
+        }
     }
     #[cfg(windows)]
     {
         // A shell balloon through the tray icon: the one notification path an
         // unpackaged Windows app can use without a package identity. Windows 10
         // and later show it as a toast and keep it in the Action Center.
-        crate::win32::notify::show(notice.title, notice.body)
+        crate::win32::notify::show(notice.title, notice.body, notice.sound, notice.route)
     }
 }
 

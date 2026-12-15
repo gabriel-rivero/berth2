@@ -69,6 +69,14 @@ impl SurfaceHost {
         }
     }
 
+    /// Surfaces respawned as fresh shells after a daemon crash.
+    pub fn take_recovered(&self) -> Vec<String> {
+        match self {
+            Self::Local(_) => Vec::new(),
+            Self::Remote(client) => client.take_recovered(),
+        }
+    }
+
     pub fn backend(&self) -> Backend {
         match self {
             Self::Local(host) => host.backend(),

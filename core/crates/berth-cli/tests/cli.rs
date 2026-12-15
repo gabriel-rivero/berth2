@@ -627,3 +627,71 @@ fn given_a_stuck_agent_when_wait_times_out_then_it_exits_two() {
 
     server.stop();
 }
+
+#[test]
+fn cli_falls_back_to_the_daemon_when_no_window_answers() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let app = endpoint("noapp");
+    let _ = std::fs::remove_file(&app);
+    let daemon_path = endpoint("daemon");
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = Arc::clone(&stop);
+    let listener_path = daemon_path.clone();
+    let server = std::thread::spawn(move || {
+        let listener = berth_transport::bind(&listener_path).expect("bind mock daemon");
+        while !stop_thread.load(Ordering::SeqCst) {
+            let Ok(stream) = berth_transport::accept(&listener) else {
+                continue;
+            };
+            let reader_stream = berth_transport::try_clone(&stream).expect("clone");
+            let mut reader = BufReader::new(reader_stream);
+            let mut writer = stream;
+            let mut line = String::new();
+            while reader.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
+                let request: serde_json::Value =
+                    serde_json::from_str(line.trim()).unwrap_or_default();
+                let id = request.get("id").cloned().unwrap_or(json!(null));
+                let method = request.get("method").and_then(|m| m.as_str()).unwrap_or("");
+                let result = match method {
+                    "hello" => json!({"protocol": 1, "app": "berthd", "version": "test"}),
+                    "list" => json!({"surfaces": [
+                        {"surface_id": "srf_orphan", "pid": 4242, "rows": 24, "cols": 80, "alive": true}
+                    ]}),
+                    "read_text" => json!({"text": "orphan screen\n", "truncated": false}),
+                    "write" => json!({}),
+                    "close" => json!({}),
+                    _ => json!({}),
+                };
+                let response = json!({"id": id, "ok": true, "result": result});
+                let _ = writer.write_all(format!("{response}\n").as_bytes());
+                let _ = writer.flush();
+                line.clear();
+            }
+        }
+    });
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_berth"))
+            .args(args)
+            .env("BERTH_SOCKET_PATH", &app)
+            .env("BERTH_DAEMON_SOCKET_PATH", &daemon_path)
+            .env_remove("BERTH_TOKEN")
+            .output()
+            .expect("run berth")
+    };
+    let listed = run(&["ls", "--json"]);
+    assert!(listed.status.success(), "{listed:?}");
+    let json = json_of(&listed);
+    assert_eq!(json["surfaces"][0]["surface_id"], "srf_orphan");
+    let read = run(&["read", "srf_orphan"]);
+    assert!(read.status.success(), "{read:?}");
+    assert_eq!(String::from_utf8_lossy(&read.stdout), "orphan screen\n");
+    let sent = run(&["send", "srf_orphan", "echo hi"]);
+    assert!(sent.status.success(), "{sent:?}");
+    stop.store(true, Ordering::SeqCst);
+    // Unblock the accept loop so the test can join its thread.
+    let _ = berth_transport::connect(&daemon_path);
+    let _ = server.join();
+}

@@ -15,7 +15,7 @@ use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use winit::event_loop::EventLoopProxy;
 
@@ -25,6 +25,7 @@ use crate::notice::Route;
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static AUTHORIZED: AtomicBool = AtomicBool::new(false);
+static SOUND: AtomicBool = AtomicBool::new(true);
 
 /// The centre holds its delegate unretained and delivers on its own thread, so
 /// the delegate and the proxy both live behind a mutex.
@@ -64,8 +65,12 @@ define_class!(
             _notification: &UNNotification,
             completion: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
         ) {
-            completion.call((UNNotificationPresentationOptions::Banner
-                | UNNotificationPresentationOptions::Sound,));
+            let options = if SOUND.load(Ordering::SeqCst) {
+                UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::Sound
+            } else {
+                UNNotificationPresentationOptions::Banner
+            };
+            completion.call((options,));
         }
     }
 );
@@ -105,14 +110,18 @@ pub fn install(proxy: &EventLoopProxy<UserEvent>) {
 
 /// Post one banner. False while the bundle has no send permission, so the caller
 /// can fall back to `osascript`.
-pub fn show(route: &Route, title: &str, body: &str) -> bool {
+pub fn show(route: &Route, title: &str, body: &str, sound: bool) -> bool {
     if !AUTHORIZED.load(Ordering::SeqCst) {
         return false;
     }
+    SOUND.store(sound, Ordering::SeqCst);
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(title));
     content.setBody(&NSString::from_str(body));
+    if sound {
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
     let identifier = NSString::from_str(&route.encode());
     let request =
         UNNotificationRequest::requestWithIdentifier_content_trigger(&identifier, &content, None);

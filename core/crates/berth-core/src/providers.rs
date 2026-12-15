@@ -64,29 +64,26 @@ pub const PROVIDERS: &[Provider] = &[
         id: "gemini",
         display: "Gemini CLI",
         aliases: &["gemini", "gemini-cli"],
-        // Neither resume argv nor a bypass flag is guessed: a wrong spelled
-        // command would restore the wrong conversation, so a detected Gemini
-        // session is reported and left to the shell until its flags are pinned.
-        resume: &[],
-        bypass: &[],
-        resumable: false,
+        resume: &["gemini", "--resume", "{ref}"],
+        bypass: &["--approval-mode=yolo"],
+        resumable: true,
     },
     Provider {
         id: "cursor",
         display: "Cursor CLI",
         // Only the agent binary, never `cursor`, which opens the editor.
         aliases: &["cursor-agent"],
-        resume: &[],
-        bypass: &[],
-        resumable: false,
+        resume: &["cursor-agent", "--resume", "{ref}"],
+        bypass: &["--force"],
+        resumable: true,
     },
     Provider {
         id: "amp",
         display: "Amp",
         aliases: &["amp"],
-        resume: &[],
-        bypass: &[],
-        resumable: false,
+        resume: &["amp", "threads", "continue", "{ref}"],
+        bypass: &["--dangerously-allow-all"],
+        resumable: true,
     },
     Provider {
         id: "custom",
@@ -296,13 +293,34 @@ mod tests {
     }
 
     #[test]
-    fn a_detected_provider_without_a_pinned_resume_is_not_resumable() {
-        for id in ["gemini", "cursor", "amp"] {
-            let provider = by_id(id).unwrap();
-            assert!(!provider.resumable, "{id} must not claim a resume template");
-            assert!(provider.bypass.is_empty(), "{id} must not invent a bypass");
-            assert!(resume_argv(provider, Some("ref"), &[]).is_empty());
-        }
+    fn given_a_newer_provider_then_its_resume_and_bypass_are_pinned() {
+        let gemini = by_id("gemini").unwrap();
+        assert_eq!(
+            resume_argv(gemini, Some("s1"), &[]),
+            argv(&["gemini", "--resume", "s1"])
+        );
+        assert_eq!(
+            with_bypass(gemini, &argv(&["gemini"])),
+            argv(&["gemini", "--approval-mode=yolo"])
+        );
+        let cursor = by_id("cursor").unwrap();
+        assert_eq!(
+            resume_argv(cursor, Some("c1"), &[]),
+            argv(&["cursor-agent", "--resume", "c1"])
+        );
+        assert_eq!(
+            with_bypass(cursor, &argv(&["cursor-agent"])),
+            argv(&["cursor-agent", "--force"])
+        );
+        let amp = by_id("amp").unwrap();
+        assert_eq!(
+            resume_argv(amp, Some("T-1"), &[]),
+            argv(&["amp", "threads", "continue", "T-1"])
+        );
+        assert_eq!(
+            with_bypass(amp, &argv(&["amp"])),
+            argv(&["amp", "--dangerously-allow-all"])
+        );
     }
 
     #[test]

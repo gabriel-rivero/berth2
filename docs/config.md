@@ -32,6 +32,8 @@ socket mode is read at launch.
   "fontFeatures": ["calt", "liga"],
   "fontMetrics": {"MesloLGS NF": {"width": 9, "height": 20}},
   "theme": "system",
+  "highContrast": false,
+  "notificationSound": true,
   "opacity": 1.0,
   "wallpaperFollowDesktop": false,
   "wallpaper": "/Users/me/Pictures/peaks.jpg",
@@ -112,6 +114,9 @@ style are shaped as one string, so a face with `calt`/`liga` draws them.
   changes; `berth-dark` and `berth-light` force a palette regardless of the OS.
   An unknown name keeps the dark palette. The settings panel cycles `system`,
   `berth-dark` and `berth-light` and writes the choice back.
+- `highContrast` (default `false`) overrides the selected palette with black
+  surfaces, white text and yellow focus colours. Settings → **High contrast**
+  toggles it live and writes the key.
 - `opacity` is the window opacity, `0.3…1.0`. One is opaque. The portable window
   applies it on macOS; Linux and Windows keep the window opaque because winit does
   not expose it there. The AppKit shell applies `opacity` and `backgroundBlur` only
@@ -267,24 +272,29 @@ running keep their program. The macOS app does not read this key yet.
 
 ## Output rules
 
-`outputRules` tints the rows whose text matches a regex, the way ConEmu's
-Highlight and iTerm2's Triggers do. Rules match a whole visible row at paint
-time, so they apply to scrollback as well as to new output, and the first rule
-in the file wins.
+`outputRules` styles and optionally rewrites the rows whose text matches a
+regex, like ConEmu's Highlight and iTerm2's Triggers. Rules match a whole
+logical line at paint time — joined across wrapped rows — so they apply to
+scrollback as well as new output, and the first rule in the file wins.
 
 ```json
 {
   "outputRules": [
     { "pattern": "\berror\b", "fg": "#ff5555", "bold": true },
-    { "name": "warn", "pattern": "warning", "bg": "#3a2a00" }
+    { "name": "warn", "pattern": "warning", "bg": "#3a2a00" },
+    { "name": "mask", "pattern": "token=(\w+)", "replace": "token=<redacted>" }
   ]
 }
 ```
 
 `fg` and `bg` are `#rrggbb` (the `#` is optional); `bold` thickens the glyphs.
-A rule that sets none of the three, or whose pattern does not compile, is
-reported at startup and skipped rather than silently doing nothing. A rule
-cannot change a glyph or its size, so a highlight cannot break the cell grid.
+`replace` substitutes the matched logical line and understands regex capture
+groups (`$1`); it is clipped to the cell width so it cannot change layout or
+widen a row. A rule that sets none of `fg`, `bg`, `bold` or `replace`, or whose
+pattern does not compile, is reported at startup and skipped rather than
+silently doing nothing. Wrapped-line matching relies on the engine reporting
+row-wrap flags; the builtin engine does, while the optional Alacritty and
+WezTerm engines currently expose plain per-row text.
 
 ## Session log
 
@@ -348,7 +358,12 @@ redraws on start and a replay would flash over it. The saved copy is consumed by
 the replay, so `clear`, a restart, or a crash cannot bring an old screen back.
 
 The portable window captures screens on a clean exit (quit, Ctrl-C, SIGTERM);
-the AppKit shell does not read this key yet.
+the AppKit shell does not read this key yet. With `scrollbackRestore` on, the
+window also starts `berthd` with `--save-screens`, so a clean daemon shutdown
+writes `<data>/last-screens.json` (0600 on Unix) and the next spawn replays that
+screen once behind a divider. After a hard daemon crash the window's cached
+screen supplies the same divider text above a fresh shell, never rerunning the
+previous agent command; with `scrollbackRestore` off no screen is written.
 
 ## Profiles and commands
 
@@ -501,7 +516,11 @@ settings row is labelled **VT engine (relaunch)**.
 
 - `muteProviders` lists provider ids whose OS notifications are silenced, for
   example `["codex"]`. The sidebar row, attention ring and in-app list still
-  update; only the desktop banner is skipped. Read at launch.
+  update; only the desktop banner is skipped. Settings → **Agent banners**
+  toggles the whole list without a relaunch.
+- `notificationSound` (default `true`) plays a sound with each desktop banner;
+  Settings → **Notification sound** toggles it live and writes the key. On
+  macOS the dock badge and menu-bar item carry the unacknowledged count.
 - Tokens and cost appear on the agent row when a client reports them with
   `berth agent-usage AGENT_ID --tokens-in N --tokens-out N --cost USD` (or the
   `agent.usage` protocol method). Nothing renders while they are zero.
@@ -523,7 +542,8 @@ Environment overrides for clients and children:
 | variable | meaning |
 | --- | --- |
 | `BERTH_SOCKET_PATH` | socket path override (Unix path or `\\.\pipe\name`) |
-| `BERTH_DATA_DIR` | data directory override (token, session snapshot) |
+| `BERTH_DAEMON_SOCKET_PATH` | `berthd` socket override (defaults beside `BERTH_SOCKET_PATH`) |
+| `BERTH_DATA_DIR` | data directory override (token, session snapshot, layouts, daemon locks/last screens) |
 | `BERTH_TOKEN_FILE` | token file override |
 | `BERTH_CONFIG` | `config.json` override (portable window and tests) |
 | `BERTH_TOKEN` | token injected into every child; used by `berth` |
@@ -534,8 +554,10 @@ Environment overrides for clients and children:
 
 `berth hooks install` writes Claude Code hooks into `~/.claude/settings.json`,
 an opencode plugin into `~/.config/opencode/plugins/berth.ts`, Copilot hooks into
-`~/.copilot/hooks/berth.json` and Command Code hooks into
-`~/.commandcode/settings.json`. All are idempotent and preserve unrelated hooks.
+`~/.copilot/hooks/berth.json`, Command Code hooks into
+`~/.commandcode/settings.json`, Gemini CLI hooks into `~/.gemini/settings.json`,
+Cursor CLI hooks into `~/.cursor/hooks.json` and an Amp plugin into
+`~/.config/amp/plugins/berth.ts`. All are idempotent and preserve unrelated hooks.
 `berth hooks print` shows the recipes without writing. See `docs/05-build.md` for
 the acceptance checkpoints.
 
@@ -550,6 +572,9 @@ user scope:
 | opencode | `~/.config/opencode/skills/berth-terminal-control/SKILL.md` |
 | Copilot CLI | `~/.copilot/skills/berth-terminal-control/SKILL.md` |
 | Command Code | `~/.commandcode/skills/berth-terminal-control/SKILL.md` |
+| Gemini CLI | `~/.gemini/skills/berth-terminal-control/SKILL.md` |
+| Cursor CLI | `~/.cursor/skills/berth-terminal-control/SKILL.md` |
+| Amp | `~/.config/agents/skills/berth-terminal-control/SKILL.md` |
 
 Both are read when a harness session starts, so an install reaches the next
 session in every workspace and pane on the machine. A session already running

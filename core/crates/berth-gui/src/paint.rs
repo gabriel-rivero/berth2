@@ -1111,6 +1111,11 @@ impl<'a> Painter<'a> {
         for row in 0..rows {
             let base = row * usize::from(view.cols);
             let runs = shaping_runs(&view.cells, base, cols, cursor_cell);
+            let rule_format = options.rules.get(row).and_then(|format| format.as_ref());
+            let rule_tint = rule_format.and_then(|format| format.tint);
+            let override_chars: Option<Vec<char>> = rule_format
+                .and_then(|format| format.text.as_ref())
+                .map(|text| text.chars().collect());
             for col in 0..cols {
                 let index = row * usize::from(view.cols) + col;
                 let Some(cell_view) = view.cells.get(index) else {
@@ -1120,7 +1125,6 @@ impl<'a> Painter<'a> {
                     continue;
                 }
                 let origin = (area.x + col * cell.width, area.y + row * cell.height);
-                let rule_tint = options.rules.get(row).copied().flatten();
                 let on_cursor = cursor_visible && view.cursor == (row as u16, col as u16);
                 let selected = options.selection.is_some_and(|selection| {
                     selection.contains(crate::ui::Cell {
@@ -1190,7 +1194,11 @@ impl<'a> Painter<'a> {
                         SELECTION_ALPHA,
                     );
                 }
-                let text = cell_view.contents.as_str();
+                let replaced = override_chars
+                    .as_ref()
+                    .and_then(|chars| chars.get(col))
+                    .map(|ch| ch.to_string());
+                let text: &str = replaced.as_deref().unwrap_or(cell_view.contents.as_str());
                 if !blink_off
                     && text.starts_with('\u{10EEEE}')
                     && let Some(fg) = cell_view.fg
@@ -1227,7 +1235,8 @@ impl<'a> Painter<'a> {
                     bold: cell_view.bold || rule_tint.is_some_and(|tint| tint.bold),
                     italic: cell_view.italic,
                 };
-                let in_run = runs.iter().any(|run| col >= run.start && col < run.end);
+                let in_run = override_chars.is_none()
+                    && runs.iter().any(|run| col >= run.start && col < run.end);
                 let mut painted = false;
                 if !blink_off {
                     if !in_run && let Some(ch) = single_char(text) {
@@ -1801,9 +1810,9 @@ pub struct ScreenOptions<'a> {
     pub search: &'a [Span],
     /// The hit the panel is on, tinted stronger than the rest.
     pub search_current: Option<Span>,
-    /// Per visible row, the tint an output rule gave it: foreground,
-    /// background and bold.
-    pub rules: &'a [Option<crate::output_rules::Tint>],
+    /// Per visible row, the formatting an output rule gave it: an optional
+    /// tint and optional replacement text.
+    pub rules: &'a [Option<crate::output_rules::RowFormat>],
     /// The URL under the pointer, so every cell of it underlines on hover.
     pub hover_link: Option<&'a str>,
     /// The text blink phase: false hides blinking cells for this frame.
@@ -2698,10 +2707,13 @@ mod tests {
             ..ScreenView::default()
         };
         let theme = Theme::default();
-        let tints = vec![Some(crate::output_rules::Tint {
-            fg: None,
-            bg: Some(0x00ff_0000),
-            bold: false,
+        let tints = vec![Some(crate::output_rules::RowFormat {
+            tint: Some(crate::output_rules::Tint {
+                fg: None,
+                bg: Some(0x00ff_0000),
+                bold: false,
+            }),
+            text: None,
         })];
         let options = ScreenOptions {
             theme: &theme,

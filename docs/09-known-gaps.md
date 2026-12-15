@@ -1,7 +1,6 @@
 # Known gaps and missing behavior
 
-Last audited: 2026-11-26, code at the 0.21.3 release; the Windows surfaces were
-updated on 2026-11-28 for 0.22.0. The audit covers real text,
+Last audited: 2026-12-14, code at the 0.31.2 release (0.18 close-out). The audit covers real text,
 scrollback, selection with auto-scroll, clipboard, mouse reporting, IME, links, OSC events,
 prompt marks and command timing, copy mode, paste history, search across panes, output
 rules, session logging, scrollback restore, file drops, quality-of-life window work
@@ -68,10 +67,12 @@ app itself has the gaps listed in
 
 ### Input and clipboard
 
-- **Accessibility covers the terminal, the sidebar and tabs.** The focused pane is a
-  `Terminal` node with its text, the sidebar is a `List` of workspace rows carrying
-  their agent state, and the focused pane's tabs are `Tab` nodes with their selected
-  state. The panels are not in the tree, and there is no high-contrast mode.
+- **Accessibility covers the terminal, the sidebar, tabs and panels.** The focused pane
+  is a `Terminal` node with its text, the sidebar is a `List` of workspace rows carrying
+  their agent state, the focused pane's tabs are `Tab` nodes with their selected state,
+  and an open panel is a `Dialog` with its query (`TextInput`) and `ListItem` rows with
+  the selected row marked. `highContrast` (and Settings → **High contrast**) switches to
+  a black-background, white-text, yellow-focus palette.
 - **Settings covers appearance, launches and shortcuts — not everything.** The `⌘,` panel
   edits terminal and window font, font size, display scale, theme, opacity, wallpaper,
   bell, shell, VT engine, sidebar density and width, exit/restore, copy-on-select, agent
@@ -81,23 +82,26 @@ app itself has the gaps listed in
 - **The quick terminal is portable-only for the OS-wide chord.** `quickHotkey` is
   registered globally by `berth-gui`; the AppKit shell opens the same window from the
   Terminal menu and the `quickTerminal` shortcut but registers no system-wide hotkey.
-  There is one placement, not one dropdown per display. On a pure-Wayland session the
-  OS-wide chord is silently unavailable (the backend is X11-only) and the menu or
-  `quickTerminal` chord is the only way in.
+  A `quickHotkey` that collides with an in-app shortcut is detected at startup, logged
+  and left unregistered; a pure-Wayland session logs that no OS-wide backend exists and
+  falls back to the menu or `quickTerminal` chord. There is still one placement, not one
+  dropdown per display, and it follows the current monitor rather than the work-area
+  insets (tracked for 1.0 platform coverage).
 - **File drops are portable-only.** Dropping a file on a pane types its quoted path, with
   the quoting chosen per shell; the AppKit shell does not accept a dropped file yet.
-  The target pane is the one under the release point: winit sends no pointer movement
-  during a native drag, so Windows reads the system cursor when the drop event arrives
-  and the other platforms use the last reported position. Tab, workspace and divider
-  drags are internal; a file or folder dropped on a pane does nothing.
+  A `cmd` path containing `"` or `%` is refused rather than typed wrong, because cmd
+  cannot escape them reliably inside quotes. The target pane is the one under the release
+  point: Windows reads the system cursor when the drop event arrives; macOS and Linux
+  still use the last reported position (tracked for 1.0 platform coverage). Tab,
+  workspace and divider drags are internal.
 - **Right-to-left text is shaped in terminal panes only.** Sidebar rows, tab
   labels and panel text still draw one character at a time, so an RTL workspace
   name or OSC title is not reordered there.
 - **The palette is one list of everything.** It indexes actions, profiles, commands,
   layouts and the live session, and remembers the keys picked in each window so an empty
   palette opens on the last thing. Its session rows are scoped to the window that opened
-  it, so a window cannot list or switch to another window's workspace; the list is still
-  rebuilt on every paint.
+  it, so a window cannot list or switch to another window's workspace. Rows are built
+  once per query (on open and each keystroke), not per paint, and capped at 500 rows.
 
 ### Terminal engine
 
@@ -113,10 +117,12 @@ app itself has the gaps listed in
 
 ### Output and logs
 
-- **Output rules tint but neither rewrite nor wrap.** `outputRules` colours a row whose
-  text matches a regex (first rule wins, invalid rules reported and skipped), like ConEmu's
-  Highlight and iTerm2's Triggers. A rule cannot substitute text or match across a wrapped
-  line, and it cannot change a glyph or its size.
+- **Output rules style and rewrite logical lines.** `outputRules` matches the first rule
+  whose regex hits a whole visible logical line joined across wrapped rows (first rule
+  wins, invalid rules reported and skipped), and can tint, bold or `replace` the line
+  with regex capture groups, clipped to the cell grid. Wrapped matching depends on the
+  engine reporting row-wrap flags; the builtin engine does, the optional Alacritty and
+  WezTerm engines currently return per-row text only.
 - **Session logging is one rotated file per pane.** `sessionLog` appends each pane's output
   to `sessions/<surface id>.log` with a single rotation at 8 MiB; scrollback itself stays in
   memory, and the AppKit shell reads neither key.
@@ -184,19 +190,22 @@ app itself has the gaps listed in
 - **Detection is process-name only.** A provider is recognised from the
   foreground process name and argv; an agent whose CLI name changed, or one
   running through a wrapper script, is not detected.
-- **Notifications are only in the attention list.** `⌘I` lists unacknowledged
-  notifications (Enter jumps and acknowledges, `Ctrl+A` acknowledges all, `f` cycles
-  all / needs you / errors). There is no grouping beyond that level filter, and the
-  list is not reachable from the sidebar.
-- **Banners, a badge and a jump list are per platform.** Every notification the core
+- **Notifications live in the attention list and the inbox.** `⌘I` lists
+  unacknowledged notifications (Enter jumps and acknowledges, `Ctrl+A` acknowledges
+  all, `f` cycles all / needs you / errors, `g` groups by workspace). The list is
+  reachable from the menu bar and palette, not the sidebar.
+- **Banners, badges and click routes are per platform.** Every notification the core
   emits reaches the desktop through `SurfaceOps::notify_os`, so an agent that needs
   input banners on macOS, Linux and Windows. Windows uses a tray balloon
   (`Shell_NotifyIcon` with `NIF_INFO`), which Windows 10 and later render as a toast,
   a taskbar badge with the unacknowledged count, a flash while the window is behind
-  another, and a jump list with New Window and Quick Terminal. Linux shells out to
-  `notify-send` and macOS to `osascript`. There is no dock badge on macOS, no sound
-  cue beyond the bell, and a tray icon on Windows carries Show, Quick Terminal, New
-  Window and Quit; `notify_os` in the headless shell still prints to stderr.
+  another, and a jump list with New Window and Quick Terminal; a balloon click routes
+  to the notification target. Linux uses `notify-send --wait` with an action for the
+  click route, and macOS uses `UNUserNotificationCenter` on a signed bundle with
+  `osascript` fallback, plus a dock badge and menu-bar attention item. Sound is
+  controlled by `notificationSound` (default true); a tray icon on Windows carries
+  Show, Quick Terminal, New Window and Quit. `notify_os` in the headless shell still
+  prints to stderr, and the AppKit shell has no dock badge/menu-bar item of its own.
 - **Mute has a Settings row.** `muteProviders` silences desktop notifications, and the
   **Agent banners** row toggles it for every provider through `agent.mute` without a
   relaunch; a per-provider list is still hand-written in `config.json`. Usage needs a
@@ -211,19 +220,25 @@ app itself has the gaps listed in
 
 ### Session and lifecycle
 
-- **Scrollback restore is opt-in and clean-exit only.** `scrollbackRestore` saves each
-  pane's screen (capped at 64 KiB) and replays it; the capture runs on a clean exit, so a
-  crash restores the previous screen or none. The AppKit shell does not read the key.
+- **Scrollback restore is opt-in, clean-exit and crash-divider aware.**
+  `scrollbackRestore` saves each pane's screen (capped at 64 KiB), replays it, and with
+  `--save-screens` lets `berthd` write a clean-shutdown `last-screens.json` (0600,
+  consumed once). After a hard daemon crash the window replays its cached screen above a
+  fresh shell behind a divider, never rerunning the task. With the key off, nothing is
+  written or replayed. The AppKit shell does not read the key.
 - **A relaunch adopts the live terminal in the portable window.** `berthd` owns the
-  PTYs, the window starts or connects to it, and a restore reattaches instead of
-  respawning. The AppKit shell still respawns from its saved cwd and argv, and a
-  daemon crash loses the process (no last-screen recovery yet). Nothing supervises
-  the daemon across a reboot, and a surface the saved snapshot does not name stays
-  running unlisted until the daemon restarts.
+  PTYs, the window starts or connects to it, verifies the `hello` protocol, adopts live
+  surfaces across a restore, and replaces a stale-protocol daemon after asking it to
+  `shutdown`. A daemon crash respawns each live surface as a fresh shell (last screen
+  once behind a divider when `scrollbackRestore` is on), marks its agents errored and
+  never reruns the agent command. Service entries live in `packaging/` (systemd,
+  launchd, Windows Task Scheduler). The AppKit shell still respawns from its saved cwd
+  and argv and keeps its PTYs in one process.
 - **Saved layouts live in `layouts.json`.** `layout.save` writes the file and the
   portable window reloads it before a palette or `layout.open` read, so a hand edit
   applies without a relaunch; a corrupt file is reported and left on disk. A layout
-  still captures each pane's active tab only, and the AppKit shell reads no layouts.
+  saves every tab of each pane and its active tab index, and the AppKit shell reads no
+  layouts.
 - **Autosave is debounced.** A change is written 500 ms after the last event, and
   the same snapshot is appended to `journal.ndjson` (five kept). A crash inside
   the debounce loses the last interaction; a corrupt newest entry falls back to
@@ -260,24 +275,29 @@ app itself has the gaps listed in
 
 ## 2. `berth-headless` (portable shell)
 
-- Spike binary, not a packaged service; no GUI, tray or window.
+- `berthd` is the packaged surface host the portable window starts or attaches to;
+  `berth-headless` itself has no GUI, tray or window.
 - Scrollback defaults to 10,000 lines per surface and is configurable; no scrollback
   restore.
-- **Exited children are polled, not pushed.** `PtyHost::is_alive` reports it and
-  `berth-gui` dispatches `surface.exited`, but `SurfaceOps` still has no
-  `surface_exited` callback, so a different shell must poll the same way.
-- Bell, OSC title/cwd, progress, clipboard and notification requests are exposed
-  through `screen_meta`; a shell must poll it.
-- `notify_os` prints to stderr; no desktop notification.
-- No graceful SIGINT/SIGTERM snapshot; `session.save` is explicit.
+- **Remote clients get pushed events; local `SurfaceOps` still offers reads.**
+  The daemon attach stream pushes `output` and `exit`, which the window turns into
+  wakes; a local `PtyHost` also wakes through its waker. `SurfaceOps` still has no
+  `surface_exited` callback, so a third-party shell must read exit state. Bell, OSC
+  title/cwd, progress, clipboard and notification requests arrive through `screen_meta`
+  at the event-loop tick.
+- `notify_os` prints to stderr; the window's `GuiOps` delivers the desktop banner.
+- `berthd` saves its screens on SIGTERM/`shutdown` when launched with `--save-screens`;
+  the window snapshots the session on SIGINT/SIGTERM. `session.save` remains explicit
+  over the socket.
 - Linux/Unix PTYs are manually tested; Windows ConPTY and macOS PTYs are
   CI-only.
 - `send_text` is deliberately raw; clients must send `\r` or use `send-key
   enter`.
 - Key encoding covers the documented named keys and the kitty keyboard protocol;
   modifier-only key events and other xterm modifier combinations are not modelled.
-- Debian/Arch packages exist; there is no systemd unit, launch agent or
-  autostart. The log keeps one rotated file.
+- Debian/Arch packages exist and service templates ship in `packaging/`
+  (`berthd.service`, `dev.berth.berthd.plist`, `berthd-task.xml`), not auto-installed
+  by the packages. The log keeps one rotated file.
 
 ## 3. Portable core, transport, server and CLI
 
@@ -296,14 +316,18 @@ app itself has the gaps listed in
   still clash; there is no lockfile.
 - **CLI is complete for the documented methods.** Tabs, pane focus/close,
   surface rename/close, session save, workspace rename/select, tab move and the
-  group commands exist; `berth schema` is still documentation, not a typed
-  client.
+  group commands exist; when no window answers, `ping`, `ls`, `read`, `send` and
+  `close-surface` fall back to `berthd`. `berth schema` is still documentation,
+  not a typed client.
 - **No client library** beyond the Rust crates and the generated Swift bindings.
 - **Protocol negotiation is client-side only.** The client rejects a stated
   `hello.protocol` mismatch; the server does not negotiate or downgrade.
 - **Windows named-pipe path is per-user but still one global name**; multiple
   profiles/instances share the collision risk.
-- **No Windows service, Linux systemd unit, macOS launch agent or autostart.**
+- **Service entries ship as templates.** `packaging/systemd/berthd.service`,
+  `packaging/launchd/dev.berth.berthd.plist` and `packaging/windows/berthd-task.xml`
+  exist for a reboot to bring `berthd` up before the window; installers do not register
+  them automatically, and there is no autostart entry for the window itself.
 
 ## 4. macOS app (existing, not regressions)
 

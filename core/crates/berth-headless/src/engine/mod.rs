@@ -67,6 +67,11 @@ pub trait TerminalEngine: Send {
     fn mouse_mode(&self) -> MouseMode;
     fn mouse_encoding(&self) -> MouseEncoding;
 
+    /// Whether a visible row wraps to the next one.
+    fn row_wrapped(&self, _row: u16) -> bool {
+        false
+    }
+
     /// A visible cell, or `None` past the grid.
     fn cell(&self, row: u16, col: u16) -> Option<EngineCell>;
 

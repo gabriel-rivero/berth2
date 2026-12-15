@@ -7,8 +7,9 @@
 //! and colours — and it applies to scrollback as well as new output without a
 //! second copy of the line being kept anywhere.
 //!
-//! Only the row's tint is set. A rule cannot change a glyph or its size, so it
-//! cannot break the cell grid or widen a row.
+//! A rule may also rewrite the matched logical line with a regex replacement
+//! (capture groups like `$1`); the rewritten text is clipped to the cell grid
+//! so it cannot break layout or widen a row.
 
 use regex::{Regex, RegexBuilder};
 
@@ -18,6 +19,14 @@ pub struct Tint {
     pub fg: Option<u32>,
     pub bg: Option<u32>,
     pub bold: bool,
+}
+
+/// What an output rule does to one visible row: optional styling and
+/// optional replacement text (padded to the row width by the painter).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowFormat {
+    pub tint: Option<Tint>,
+    pub text: Option<String>,
 }
 
 impl Rule {
@@ -40,6 +49,7 @@ pub struct Rule {
     pub fg: Option<u32>,
     pub bg: Option<u32>,
     pub bold: bool,
+    pub replace: Option<String>,
 }
 
 impl Rule {
@@ -88,12 +98,16 @@ impl Rules {
                 .build();
             match built {
                 Ok(pattern) => {
-                    if spec.fg.is_none() && spec.bg.is_none() && !spec.bold {
+                    if spec.fg.is_none()
+                        && spec.bg.is_none()
+                        && !spec.bold
+                        && spec.replace.is_none()
+                    {
                         // A rule that changes nothing is a config mistake; say
                         // so rather than silently doing nothing forever.
                         rules
                             .rejected
-                            .push(format!("{name:?}: rule sets no fg, bg or bold"));
+                            .push(format!("{name:?}: rule sets no fg, bg, bold or replace"));
                         continue;
                     }
                     rules.rules.push(Rule {
@@ -102,6 +116,7 @@ impl Rules {
                         fg: spec.fg.as_deref().and_then(parse_color),
                         bg: spec.bg.as_deref().and_then(parse_color),
                         bold: spec.bold,
+                        replace: spec.replace.clone(),
                     });
                 }
                 Err(error) => rules.rejected.push(format!(
@@ -129,15 +144,70 @@ impl Rules {
         self.rules.iter().find(|rule| rule.is_match(line))
     }
 
-    /// The tint for each row of a screen. `None` per row when no rule matches,
-    /// and an empty vector when there are no rules at all, so the painter can
-    /// skip the work entirely.
+    /// The formatting for each row of a screen, matching logical lines joined
+    /// across `wrapped` rows. `None` per row when no rule matches, and an empty
+    /// vector when there are no rules at all, so the painter can skip it.
+    pub fn row_formats(&self, rows: &[String], wrapped: &[bool]) -> Vec<Option<RowFormat>> {
+        if self.rules.is_empty() {
+            return Vec::new();
+        }
+        let mut out = vec![None; rows.len()];
+        let mut start = 0;
+        while start < rows.len() {
+            let mut end = start;
+            while wrapped.get(end).copied().unwrap_or(false) && end + 1 < rows.len() {
+                end += 1;
+            }
+            let mut logical = String::new();
+            for (row, text) in rows.iter().enumerate().take(end + 1).skip(start) {
+                if row == end {
+                    logical.push_str(text.trim_end());
+                } else {
+                    logical.push_str(text);
+                }
+            }
+            if let Some(rule) = self.first_match(&logical) {
+                let tint = rule.tint();
+                if let Some(replace) = &rule.replace {
+                    let rewritten = rule.pattern.replace(&logical, replace);
+                    let width = rows[start].chars().count().max(1);
+                    let chars: Vec<char> = rewritten.chars().collect();
+                    for (row, slot) in out.iter_mut().enumerate().take(end + 1).skip(start) {
+                        let offset = (row - start) * width;
+                        let mut segment: String = chars.iter().skip(offset).take(width).collect();
+                        while segment.chars().count() < width {
+                            segment.push(' ');
+                        }
+                        *slot = Some(RowFormat {
+                            tint: (rule.fg.is_some() || rule.bg.is_some() || rule.bold)
+                                .then_some(tint),
+                            text: Some(segment),
+                        });
+                    }
+                } else {
+                    for slot in out.iter_mut().take(end + 1).skip(start) {
+                        *slot = Some(RowFormat {
+                            tint: Some(tint),
+                            text: None,
+                        });
+                    }
+                }
+            }
+            start = end + 1;
+        }
+        out
+    }
+
+    /// Tints only, for tests that do not need replacement text.
+    #[cfg(test)]
     pub fn row_tints(&self, rows: &[String]) -> Vec<Option<Tint>> {
         if self.rules.is_empty() {
             return Vec::new();
         }
-        rows.iter()
-            .map(|line| self.first_match(line).map(Rule::tint))
+        let wrapped = vec![false; rows.len()];
+        self.row_formats(rows, &wrapped)
+            .into_iter()
+            .map(|format| format.and_then(|format| format.tint))
             .collect()
     }
 }
@@ -163,6 +233,7 @@ mod tests {
             fg: fg.map(str::to_string),
             bg: None,
             bold,
+            replace: None,
         }
     }
 
@@ -253,5 +324,40 @@ mod tests {
         let rules = Rules::from_specs(&[]);
         assert!(rules.is_empty());
         assert!(rules.rejected.is_empty());
+    }
+    #[test]
+    fn given_a_rule_with_replace_then_it_rewrites_the_matched_logical_line() {
+        let spec = OutputRule {
+            name: "mask".into(),
+            pattern: r"token=(\w+)".into(),
+            fg: None,
+            bg: None,
+            bold: false,
+            replace: Some("token=<$1>".into()),
+        };
+        let rules = Rules::from_specs(&[spec]);
+        let rows = vec!["token=abc              ".to_string()];
+        let formats = rules.row_formats(&rows, &[false]);
+        assert_eq!(
+            formats[0].as_ref().and_then(|f| f.text.as_deref()),
+            Some("token=<abc>            ")
+        );
+    }
+
+    #[test]
+    fn given_a_wrapped_line_then_a_rule_matches_across_the_break() {
+        let spec = OutputRule {
+            name: "wrap".into(),
+            pattern: "hello world".into(),
+            fg: Some("#ff0000".into()),
+            bg: None,
+            bold: false,
+            replace: None,
+        };
+        let rules = Rules::from_specs(&[spec]);
+        let rows = vec!["hello ".to_string(), "world".to_string()];
+        let formats = rules.row_formats(&rows, &[true, false]);
+        assert!(formats[0].as_ref().and_then(|f| f.tint).is_some());
+        assert!(formats[1].as_ref().and_then(|f| f.tint).is_some());
     }
 }

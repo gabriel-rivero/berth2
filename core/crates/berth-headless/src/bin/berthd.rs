@@ -27,6 +27,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut scrollback = berth_headless::DEFAULT_SCROLLBACK;
     let mut graphics = true;
     let mut backend = berth_headless::engine::Backend::Builtin;
+    let mut save_screens = false;
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -57,9 +58,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .parse()?
             }
             "--no-graphics" => graphics = false,
+            "--save-screens" => save_screens = true,
             "--help" | "-h" => {
                 println!("berthd [--socket PATH] [--mode off|local|trusted] [--token T]");
-                println!("       [--scrollback N] [--backend NAME] [--no-graphics]");
+                println!(
+                    "       [--scrollback N] [--backend NAME] [--no-graphics] [--save-screens]"
+                );
                 return Ok(());
             }
             other => return Err(format!("unknown argument {other}").into()),
@@ -83,6 +87,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         scrollback,
         graphics,
         backend,
+        save_screens,
     })?;
     Ok(())
 }

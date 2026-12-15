@@ -6,12 +6,15 @@
 //! platforms, so the two can never drift apart.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{ClassType, define_class, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+use objc2_app_kit::{
+    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
+};
 use objc2_foundation::{MainThreadMarker, NSString};
 use winit::event_loop::EventLoopProxy;
 
@@ -31,6 +34,14 @@ thread_local! {
 }
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// The menu tag of `Show Attention`, so a click on the menu-bar item opens it.
+static ATTENTION_TAG: AtomicI64 = AtomicI64::new(0);
+/// The last attention count drawn on the dock and menu-bar item.
+static ATTENTION_COUNT: AtomicU32 = AtomicU32::new(u32::MAX);
+thread_local! {
+    /// The menu-bar item, kept alive for the process lifetime (main thread).
+    static STATUS_ITEM: RefCell<Option<Retained<NSStatusItem>>> = const { RefCell::new(None) };
+}
 
 thread_local! {
     /// The Sessions submenu, kept so a scan can refill it after install.
@@ -46,6 +57,16 @@ define_class!(
         #[unsafe(method(berthMenuAction:))]
         fn menu_action(&self, sender: &NSMenuItem) {
             let tag = sender.tag();
+            PROXY.with(|proxy| {
+                if let Some(proxy) = &*proxy.borrow() {
+                    let _ = proxy.send_event(UserEvent::Menu { tag });
+                }
+            });
+        }
+
+        #[unsafe(method(berthStatusAction:))]
+        fn status_action(&self) {
+            let tag = ATTENTION_TAG.load(Ordering::SeqCst) as isize;
             PROXY.with(|proxy| {
                 if let Some(proxy) = &*proxy.borrow() {
                     let _ = proxy.send_event(UserEvent::Menu { tag });
@@ -162,7 +183,68 @@ pub fn install(proxy: &EventLoopProxy<UserEvent>, shortcuts: &Shortcuts, session
         }
     }
 
+    // A menu-bar item that shows the attention count and opens the panel.
+    let view_index = menu::TITLES
+        .iter()
+        .position(|title| *title == "View")
+        .unwrap_or(4);
+    if let Some((row_index, _)) =
+        menu::rows(view_index, sessions)
+            .iter()
+            .enumerate()
+            .find(|(_, row)| {
+                matches!(
+                    row,
+                    Row::Entry(Entry::Action(crate::config::Action::ShowAttention))
+                )
+            })
+    {
+        ATTENTION_TAG.store(menu::tag(view_index, row_index) as i64, Ordering::SeqCst);
+    }
+    let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+    let title = NSString::from_str("Berth");
+    if let Some(button) = status.button(mtm) {
+        button.setTitle(&title);
+        unsafe {
+            button.setAction(Some(sel!(berthStatusAction:)));
+            button.setTarget(Some(target_ref));
+        }
+    }
+    STATUS_ITEM.with(|cell| *cell.borrow_mut() = Some(status));
+    ATTENTION_COUNT.store(u32::MAX, Ordering::SeqCst);
+
     TARGET.with(|cell| *cell.borrow_mut() = Some(target));
+}
+
+/// Mirror the unacknowledged attention count onto the dock badge and the
+/// menu-bar item. Called from the event loop's main thread; a no-op when the
+/// count has not changed.
+pub fn set_attention(count: u32) {
+    if ATTENTION_COUNT.swap(count, Ordering::SeqCst) == count {
+        return;
+    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let label = if count == 0 {
+        "Berth".to_string()
+    } else {
+        format!("● {count}")
+    };
+    STATUS_ITEM.with(|cell| {
+        if let Some(item) = cell.borrow().as_ref()
+            && let Some(button) = item.button(mtm)
+        {
+            button.setTitle(&NSString::from_str(&label));
+        }
+    });
+    let app = NSApplication::sharedApplication(mtm);
+    let badge = if count == 0 {
+        None
+    } else {
+        Some(NSString::from_str(&count.to_string()))
+    };
+    app.dockTile().setBadgeLabel(badge.as_deref());
 }
 
 /// Refill the Sessions submenu after a scan. Called from the window's event

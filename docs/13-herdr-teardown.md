@@ -178,6 +178,14 @@ oversight.
 
 - Items 2, 4 and 5 are in: OSC 7501 status and OSC 7577 carriage, `berth wait` with
   parent/child links and `berth report`, and draft-aware `surface.send_text`.
+
+### Landed by 0.31.x
+
+- Items 1, 3 and 6–8 are in: detached `berthd` with fresh-shell crash recovery,
+  last-screen divider consumed once and no task rerun; OSC 7577 program resume;
+  `layouts.json` with reload/last-good-on-error plus the config-dir `AGENTS.md`
+  guide; `Peek` overlay reached by clickable `t7` / `workspace/t7` addresses,
+  and `done` collapsing to `idle` once viewed; and `scripts/bench.sh`.
 - Item 7's UI half is in the portable window: the settings cog and sidebar toggle ride in
   the footer, and tabs are shaped pills with hover state.
 - Item 1 (the core owns the PTYs) did **not** land; durability now has its design doc,

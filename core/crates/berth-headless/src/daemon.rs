@@ -25,6 +25,122 @@ use crate::{PtyHost, SurfaceEvent, SurfaceSink};
 /// automation server's outbound cap (docs/03-protocol.md §1).
 pub const MAX_PENDING_BYTES: usize = 4 << 20;
 
+/// The daemon wire protocol, shared with clients that check the `hello`
+/// handshake.
+pub use berth_core::protocol::DAEMON_PROTOCOL;
+
+#[cfg(unix)]
+static SIGNAL_STOP: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn handle_signal(_signal: libc::c_int) {
+    SIGNAL_STOP.store(true, Ordering::SeqCst);
+}
+
+/// Where the last screen of each live surface is kept across a clean daemon
+/// shutdown (system reboot, explicit `shutdown`).
+pub fn last_screens_path() -> Option<PathBuf> {
+    berth_core::paths::data_dir().map(|dir| dir.join("last-screens.json"))
+}
+
+/// Read the saved last screens from disk. A corrupt or missing file is empty.
+fn load_saved_screens() -> HashMap<String, Value> {
+    let Some(path) = last_screens_path() else {
+        return HashMap::new();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return HashMap::new();
+    };
+    value
+        .get("surfaces")
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .filter(|(_, v)| v.get("text").and_then(Value::as_str).is_some())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_saved_screens(screens: &HashMap<String, Value>) {
+    let Some(path) = last_screens_path() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let map: serde_json::Map<String, Value> = screens
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let body = json!({"version": 1, "surfaces": map});
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    if std::fs::write(&tmp, body.to_string()).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        #[cfg(windows)]
+        if path.exists() {
+            let _ = std::fs::remove_file(&path);
+        }
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// The encoded visible screen of one live surface, or `None` when it is not
+/// worth keeping (dead, alternate screen, or blank).
+fn capture_surface(state: &crate::SurfaceState) -> Option<Value> {
+    if !state.is_alive() {
+        return None;
+    }
+    let view = state.screen_view();
+    if !berth_core::scrollback::should_replay(view.alternate_screen) {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for row in 0..view.rows {
+        lines.push(state.line_text(row).trim_end().to_string());
+    }
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let raw = lines.join("\n");
+    let captured = berth_core::scrollback::capture(&raw, berth_core::scrollback::MAX_BYTES);
+    if captured.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "text": captured,
+        "cols": view.cols,
+        "rows": view.rows,
+        "saved_ms": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    }))
+}
+
+fn save_live_screens(host: &PtyHost, saved: &mut HashMap<String, Value>) {
+    for (surface_id, _pid, _rows, _cols, _alive) in host.surface_list() {
+        let Ok(state) = host.surface_state(&surface_id) else {
+            continue;
+        };
+        if let Some(entry) = capture_surface(&state) {
+            saved.insert(surface_id, entry);
+        }
+    }
+    write_saved_screens(saved);
+}
+
 pub struct Options {
     pub socket: PathBuf,
     pub mode: SocketMode,
@@ -34,6 +150,9 @@ pub struct Options {
     pub scrollback: usize,
     pub graphics: bool,
     pub backend: crate::engine::Backend,
+    /// Save the last screen of each live surface on clean shutdown. Only set
+    /// when the window's opt-in `scrollbackRestore` is on.
+    pub save_screens: bool,
 }
 
 /// Hold an exclusive lock for the daemon's lifetime. A second instance exits
@@ -88,6 +207,58 @@ pub fn run(options: Options) -> std::io::Result<()> {
         options.graphics,
     ));
     let listener = berth_transport::bind(&options.socket)?;
+    let saved_screens = Arc::new(Mutex::new(if options.save_screens {
+        load_saved_screens()
+    } else {
+        HashMap::new()
+    }));
+    let shutdown = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(
+            libc::SIGTERM,
+            handle_signal as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGINT,
+            handle_signal as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGHUP,
+            handle_signal as *const () as libc::sighandler_t,
+        );
+    }
+    {
+        let host = Arc::clone(&host);
+        let saved_screens = Arc::clone(&saved_screens);
+        let shutdown = Arc::clone(&shutdown);
+        let socket = options.socket.clone();
+        let save_screens = options.save_screens;
+        thread::Builder::new()
+            .name("berthd-shutdown".into())
+            .spawn(move || {
+                loop {
+                    thread::sleep(std::time::Duration::from_millis(50));
+                    #[cfg(unix)]
+                    let signal = SIGNAL_STOP.swap(false, Ordering::SeqCst);
+                    #[cfg(not(unix))]
+                    let signal = false;
+                    if signal || shutdown.load(Ordering::SeqCst) {
+                        // Give a queued `shutdown` response a moment to flush.
+                        thread::sleep(std::time::Duration::from_millis(100));
+                        if save_screens {
+                            let mut screens =
+                                saved_screens.lock().unwrap_or_else(|p| p.into_inner());
+                            save_live_screens(&host, &mut screens);
+                        }
+                        #[cfg(unix)]
+                        let _ = std::fs::remove_file(&socket);
+                        std::process::exit(0);
+                    }
+                }
+            })
+            .ok();
+    }
     println!("socket: {}", options.socket.display());
     println!("ready");
     let token = Arc::new(options.token.clone());
@@ -109,10 +280,14 @@ pub fn run(options: Options) -> std::io::Result<()> {
         let host = Arc::clone(&host);
         let token = Arc::clone(&token);
         let next_sub = Arc::clone(&next_sub);
+        let saved_screens = Arc::clone(&saved_screens);
+        let shutdown = Arc::clone(&shutdown);
         let mode = options.mode;
         thread::Builder::new()
             .name("berthd-connection".into())
-            .spawn(move || connection(stream, host, token, mode, next_sub))?;
+            .spawn(move || {
+                connection(stream, host, token, mode, next_sub, saved_screens, shutdown)
+            })?;
     }
     Ok(())
 }
@@ -123,6 +298,8 @@ fn connection(
     token: Arc<Option<String>>,
     mode: SocketMode,
     next_sub: Arc<AtomicU64>,
+    saved_screens: Arc<Mutex<HashMap<String, Value>>>,
+    shutdown: Arc<AtomicBool>,
 ) {
     let owned: Mutex<HashMap<u64, String>> = Mutex::new(HashMap::new());
     let Ok(writer) = berth_transport::try_clone(&stream) else {
@@ -166,7 +343,17 @@ fn connection(
                     continue;
                 }
             };
-            handle(&out, &host, &token, mode, request, &next_sub, &owned);
+            handle(
+                &out,
+                &host,
+                &token,
+                mode,
+                request,
+                &next_sub,
+                &owned,
+                &saved_screens,
+                &shutdown,
+            );
             if !out.is_open() {
                 break;
             }
@@ -267,6 +454,7 @@ impl Out {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle(
     out: &Arc<Out>,
     host: &Arc<PtyHost>,
@@ -275,6 +463,8 @@ fn handle(
     request: Value,
     next_sub: &AtomicU64,
     owned: &Mutex<HashMap<u64, String>>,
+    saved_screens: &Mutex<HashMap<String, Value>>,
+    shutdown: &AtomicBool,
 ) {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request
@@ -314,7 +504,7 @@ fn handle(
 
     let result = match method.as_str() {
         "hello" => Ok(Some(json!({
-            "protocol": 1,
+            "protocol": DAEMON_PROTOCOL,
             "app": "berthd",
             "version": env!("CARGO_PKG_VERSION"),
         }))),
@@ -330,6 +520,11 @@ fn handle(
         "digest" => digest(host, &params).map(Some),
         "close" => close(host, &params).map(|()| Some(json!({}))),
         "list" => list(host).map(Some),
+        "take_last_screen" => take_last_screen(&params, saved_screens).map(Some),
+        "shutdown" => {
+            shutdown.store(true, Ordering::SeqCst);
+            Ok(Some(json!({"shutdown": true})))
+        }
         _ => Err(CoreError::new(
             ErrorCode::MethodNotFound,
             format!("unknown method {method}"),
@@ -591,6 +786,28 @@ fn digest(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {
 
 fn close(host: &PtyHost, params: &Value) -> Result<(), CoreError> {
     host.close(surface_id(params)?)
+}
+
+/// Hand back the last screen saved before a clean shutdown, once. Consuming
+/// it removes the entry so a second spawn of the same id gets a blank one.
+fn take_last_screen(
+    params: &Value,
+    saved_screens: &Mutex<HashMap<String, Value>>,
+) -> Result<Value, CoreError> {
+    let surface_id = surface_id(params)?;
+    let mut screens = saved_screens.lock().unwrap_or_else(|p| p.into_inner());
+    let entry = screens.remove(surface_id);
+    if entry.is_some() {
+        write_saved_screens(&screens);
+    }
+    Ok(match entry {
+        Some(entry) => json!({
+            "text": entry.get("text").cloned().unwrap_or(Value::Null),
+            "cols": entry.get("cols").cloned().unwrap_or(Value::Null),
+            "rows": entry.get("rows").cloned().unwrap_or(Value::Null),
+        }),
+        None => json!({"text": null}),
+    })
 }
 
 fn list(host: &PtyHost) -> Result<Value, CoreError> {

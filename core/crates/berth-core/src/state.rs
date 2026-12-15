@@ -358,10 +358,28 @@ impl AppState {
             std::collections::BTreeMap::new();
         let mut env: std::collections::BTreeMap<String, Vec<(String, String)>> =
             std::collections::BTreeMap::new();
+        let mut tabs: std::collections::BTreeMap<String, Vec<crate::launch::SavedTab>> =
+            std::collections::BTreeMap::new();
+        let mut active_tab: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
         for pane_id in workspace.root.leaves() {
             let Some(pane) = self.panes.get(pane_id) else {
                 continue;
             };
+            let saved_tabs: Vec<crate::launch::SavedTab> = pane
+                .surfaces
+                .iter()
+                .filter_map(|id| self.surface(id))
+                .map(|surface| crate::launch::SavedTab {
+                    cwd: surface.cwd.clone(),
+                    argv: surface.argv.clone(),
+                    env: surface.env.clone(),
+                })
+                .collect();
+            if !saved_tabs.is_empty() {
+                tabs.insert(pane_id.to_string(), saved_tabs);
+                active_tab.insert(pane_id.to_string(), pane.active);
+            }
             let Some(surface) = pane.active_surface().and_then(|id| self.surface(id)) else {
                 continue;
             };
@@ -379,6 +397,8 @@ impl AppState {
             cwd,
             argv,
             env,
+            tabs,
+            active_tab,
             saved_ms: time::now_ms(),
         })
     }
@@ -424,37 +444,47 @@ impl AppState {
         let mut spawned: Vec<(String, String)> = Vec::new();
         for (index, leaf) in leaves.iter().enumerate() {
             let saved = &saved_leaves[index];
-            let cwd = layout.cwd.get(saved).map(String::as_str);
-            let argv = layout.argv.get(saved).cloned().unwrap_or_default();
-            let env = layout.env.get(saved).cloned().unwrap_or_default();
-            let result = self.spawn_into(&ws, leaf, cwd, argv, env, ops, false);
-            match result {
-                Ok(surface) => {
-                    spawned.push((leaf.clone(), surface.id.clone()));
-                    if ws.active_surface.is_none() {
-                        ws.active_surface = Some(surface.id.clone());
+            let saved_tabs: Vec<crate::launch::SavedTab> = match layout.tabs.get(saved) {
+                Some(tabs) if !tabs.is_empty() => tabs.clone(),
+                _ => vec![crate::launch::SavedTab {
+                    cwd: layout.cwd.get(saved).cloned().unwrap_or_default(),
+                    argv: layout.argv.get(saved).cloned().unwrap_or_default(),
+                    env: layout.env.get(saved).cloned().unwrap_or_default(),
+                }],
+            };
+            let active_index = layout
+                .active_tab
+                .get(saved)
+                .copied()
+                .unwrap_or(0)
+                .min(saved_tabs.len().saturating_sub(1));
+            let mut first_surface: Option<String> = None;
+            for tab in saved_tabs {
+                let cwd = (!tab.cwd.is_empty()).then_some(tab.cwd.as_str());
+                let result = self.spawn_into(&ws, leaf, cwd, tab.argv, tab.env, ops, false);
+                match result {
+                    Ok(surface) => {
+                        if first_surface.is_none() {
+                            first_surface = Some(surface.id.clone());
+                        }
+                        spawned.push((leaf.clone(), surface.id));
                     }
-                }
-                Err(error) => {
-                    // Roll back: close the surfaces this layout opened and drop
-                    // the panes it registered.
-                    for (_, surface_id) in &spawned {
-                        let _ = self.close_surface(surface_id, ops);
+                    Err(error) => {
+                        // Roll back: close the surfaces this layout opened and drop
+                        // the panes it registered.
+                        for (_, surface_id) in &spawned {
+                            let _ = self.close_surface(surface_id, ops);
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
                 }
             }
-        }
-        for (leaf, surface_id) in &spawned {
-            self.panes.insert(
-                leaf.clone(),
-                Pane {
-                    id: leaf.clone(),
-                    workspace_id: ws_id.clone(),
-                    surfaces: vec![surface_id.clone()],
-                    active: 0,
-                },
-            );
+            if let Some(pane) = self.panes.get_mut(leaf) {
+                pane.active = active_index.min(pane.surfaces.len().saturating_sub(1));
+            }
+            if ws.active_surface.is_none() && first_surface.is_some() {
+                ws.active_surface = first_surface;
+            }
         }
         self.workspaces.push(ws.clone());
         self.emit(names::WORKSPACE_CREATED, serde_json::json!(ws));

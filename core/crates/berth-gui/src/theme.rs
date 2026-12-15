@@ -131,6 +131,38 @@ impl Theme {
         }
     }
 
+    /// A high-contrast palette: black surfaces, white text and bright focus
+    /// colours, for low vision and bright rooms. Applied over either base
+    /// palette so `highContrast` works with `system`, dark or light.
+    pub fn high_contrast(self) -> Self {
+        Self {
+            shell_bg: 0x0000_0000,
+            terminal_bg: 0x0000_0000,
+            terminal_fg: 0x00ff_ffff,
+            pane_border: 0x00ff_ffff,
+            tab_bar_bg: 0x0000_0000,
+            tab_active_bg: 0x0000_0000,
+            tab_hover_bg: 0x0022_2222,
+            tab_text: 0x00ff_ffff,
+            tab_text_dim: 0x00d0_d0d0,
+            sidebar_bg: 0x0000_0000,
+            sidebar_active: 0x0033_3333,
+            field_bg: 0x0011_1111,
+            text_primary: 0x00ff_ffff,
+            text_secondary: 0x00f0_f0f0,
+            text_tertiary: 0x00d0_d0d0,
+            attention_error: 0x00ff_8080,
+            attention_input: 0x00ff_ff00,
+            success: 0x0000_ff66,
+            accent: 0x00ff_ff00,
+            selection: 0x0000_66ff,
+            panel_bg: 0x0000_0000,
+            panel_title_bg: 0x0022_2222,
+            scrollbar: 0x00ff_ffff,
+            banner_bg: 0x0033_0000,
+        }
+    }
+
     /// The colour a cell's foreground takes when the window is not focused.
     pub fn inactive(self, color: u32) -> u32 {
         let r = ((color >> 16) & 0xff) / 2;
@@ -182,6 +214,17 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn given_high_contrast_then_text_is_white_on_black_or_yellow() {
+        let theme = Theme::default().high_contrast();
+        assert_eq!(theme.terminal_bg, 0x0000_0000);
+        assert_eq!(theme.terminal_fg, 0x00ff_ffff);
+        assert_eq!(theme.panel_bg, 0x0000_0000);
+        assert_eq!(theme.text_primary, 0x00ff_ffff);
+        assert_eq!(theme.accent, 0x00ff_ff00);
+        assert_eq!(theme.attention_input, 0x00ff_ff00);
+    }
 
     #[test]
     fn given_an_error_state_when_colored_then_it_uses_the_attention_color() {

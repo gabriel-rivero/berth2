@@ -127,6 +127,9 @@ pub struct ScreenView {
     /// Wire encoding for mouse reports.
     pub mouse_encoding: MouseEncoding,
     pub cells: Vec<CellView>,
+    /// Whether each visible row wraps to the next one, for rules that match
+    /// across a wrapped line.
+    pub wrapped: Vec<bool>,
     pub images: Vec<ImageView>,
     pub placeholders: Vec<KittyImage>,
     /// DECSET 2026: the program is holding a frame open, so a renderer should
@@ -750,19 +753,95 @@ impl SurfaceState {
         lock(&self.prompts).restore(marks);
     }
 
+    /// Every absolute visual row as plain text, oldest first, without
+    /// joining wrapped rows. Used to follow prompt marks through a reflow.
+    fn visual_lines(engine: &mut dyn TerminalEngine) -> Vec<String> {
+        let (rows, cols) = engine.size();
+        let len = engine.scrollback_len();
+        let offset = engine.scrollback();
+        let rows = usize::from(rows);
+        let cols = usize::from(cols);
+        let mut lines = vec![String::new(); len + rows];
+        let mut at = 0usize;
+        loop {
+            engine.set_scrollback(at);
+            let start = len - at.min(len);
+            for row in 0..rows {
+                let mut text = String::new();
+                for col in 0..cols {
+                    if let Some(cell) = engine.cell(row as u16, col as u16) {
+                        text.push_str(&cell.contents);
+                    }
+                }
+                if start + row < lines.len() {
+                    lines[start + row] = text.trim_end().to_string();
+                }
+            }
+            if at >= len {
+                break;
+            }
+            at = (at + rows).min(len);
+        }
+        engine.set_scrollback(offset);
+        lines
+    }
+
     /// Apply a new grid size. An attached client calls this after it asks the
     /// daemon to resize, so its local parser stays in step.
     pub fn resize(&self, rows: u16, cols: u16) {
         let images_clear = lock(&self.images).is_empty();
+        let (_, old_cols) = lock(&self.screen).size();
+        // A column change re-wraps history, so absolute line numbers move.
+        // Remember each mark's row text before the resize and match the same
+        // text in the reflowed grid, in order, instead of dropping every mark.
+        let marks_before: Vec<prompt::PromptMark> = if old_cols != cols {
+            lock(&self.prompts).all().copied().collect()
+        } else {
+            Vec::new()
+        };
+        let lines_before = if old_cols != cols && !marks_before.is_empty() {
+            let mut engine = lock(&self.screen);
+            Some(Self::visual_lines(engine.as_mut()))
+        } else {
+            None
+        };
         let mut engine = lock(&self.screen);
-        let (_, old_cols) = engine.size();
         engine.resize(rows, cols, images_clear);
+        let lines_after = if lines_before.is_some() {
+            Some(Self::visual_lines(engine.as_mut()))
+        } else {
+            None
+        };
         drop(engine);
         lock(&self.style).clear();
-        // A column change re-wraps the history, so an absolute line recorded
-        // before it no longer names the same row. A row-only change keeps them.
         if old_cols != cols {
-            lock(&self.prompts).clear();
+            if let (Some(old_lines), Some(new_lines), true) =
+                (lines_before, lines_after, !marks_before.is_empty())
+            {
+                let mut remapped = Vec::new();
+                let mut search_from = 0usize;
+                for mark in marks_before {
+                    let Some(old_text) = old_lines.get(mark.line) else {
+                        continue;
+                    };
+                    let needle = old_text.trim_end();
+                    if needle.is_empty() {
+                        continue;
+                    }
+                    if let Some(offset) = new_lines
+                        .iter()
+                        .skip(search_from)
+                        .position(|line| line.trim_end() == needle)
+                    {
+                        let line = search_from + offset;
+                        remapped.push(prompt::PromptMark { line, ..mark });
+                        search_from = line;
+                    }
+                }
+                lock(&self.prompts).restore(&remapped);
+            } else {
+                lock(&self.prompts).clear();
+            }
         }
     }
 
@@ -867,6 +946,7 @@ impl SurfaceState {
             bracketed_paste: engine.bracketed_paste(),
             mouse_mode: engine.mouse_mode(),
             mouse_encoding: engine.mouse_encoding(),
+            wrapped: (0..rows).map(|row| engine.row_wrapped(row)).collect(),
             cells,
             images,
             placeholders,
@@ -2471,6 +2551,31 @@ mod meta_tests {
     }
 
     #[test]
+    fn given_a_column_resize_then_prompt_marks_follow_their_reflowed_line() {
+        let fixture = ScannerFixture::new();
+        let mut scanner = SideChannelScanner::default();
+        let long = "a".repeat(100);
+        fixture.feed(&mut scanner, format!("{long}\r\n").as_bytes());
+        fixture.feed(&mut scanner, b"\x1b]133;A\x07$ ");
+        let before = fixture.prompt_marks();
+        assert_eq!(before.len(), 1);
+        let old_line = before[0].0;
+        let state = fixture.share();
+        state.resize(24, 40);
+        let after = state.prompt_lines();
+        assert_eq!(after.len(), 1, "the mark was dropped on resize");
+        assert!(
+            after[0] > old_line,
+            "the prompt did not move down as the long line wrapped: {} -> {}",
+            old_line,
+            after[0]
+        );
+        let view = state.screen_view();
+        let visible_row = after[0] - view.scrollback_len;
+        assert_eq!(state.line_text(visible_row as u16).trim_end(), "$");
+    }
+
+    #[test]
     fn given_a_timed_command_then_the_view_carries_the_duration() {
         let fixture = ScannerFixture::new();
         let mut scanner = SideChannelScanner::default();
@@ -2898,6 +3003,8 @@ mod layouts_tests {
             cwd,
             argv: Default::default(),
             env: Default::default(),
+            tabs: Default::default(),
+            active_tab: Default::default(),
             saved_ms: 7,
         }
     }

@@ -30,12 +30,9 @@ pub enum WordStep {
 
 /// One copy-mode session.
 ///
-/// The buffer is captured when the mode opens, so motions read line text
-/// without locking the host per keystroke and a yank can span more than one
-/// screen — `contents_between` only sees the visible grid, which is why the
-/// mouse selection cannot do that. Output that arrives mid-session is not
-/// indexed, the same trade search makes: a cursor that jumps under a motion is
-/// worse than one that lags.
+/// The buffer is refreshed while the mode is open, so output that arrives
+/// mid-session becomes selectable; it is copied once per tick rather than
+/// locking the host per keystroke, and a yank can span more than one screen.
 #[derive(Clone, Debug)]
 pub struct CopyMode {
     pub surface_id: String,
@@ -58,6 +55,27 @@ impl CopyMode {
             anchor: None,
             count: None,
             lines,
+        }
+    }
+
+    /// Replace the buffer with fresh scrollback, keeping the cursor on the
+    /// same text when the oldest lines were trimmed.
+    pub fn refresh(&mut self, lines: Vec<String>) {
+        let shift = self.lines.len().saturating_sub(lines.len());
+        if shift > 0 {
+            self.cursor.0 = self.cursor.0.saturating_sub(shift);
+            if let Some(anchor) = &mut self.anchor {
+                anchor.0 = anchor.0.saturating_sub(shift);
+            }
+        }
+        self.lines = lines;
+        self.cursor.0 = self.cursor.0.min(self.last_line());
+        self.clamp_column();
+        let last = self.lines.len().saturating_sub(1);
+        let lengths: Vec<u16> = self.lines.iter().map(|line| line_end(line)).collect();
+        if let Some(anchor) = &mut self.anchor {
+            anchor.0 = anchor.0.min(last);
+            anchor.1 = anchor.1.min(lengths.get(anchor.0).copied().unwrap_or(0));
         }
     }
 

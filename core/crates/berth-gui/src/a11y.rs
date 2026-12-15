@@ -15,6 +15,21 @@ pub const SIDEBAR_ID: NodeId = NodeId(2);
 /// colliding when both are present.
 const SIDEBAR_ROW_BASE: u64 = 100;
 const TAB_ROW_BASE: u64 = 1000;
+/// The active modal panel, when one is open.
+pub const PANEL_ID: NodeId = NodeId(3);
+const PANEL_QUERY_ID: NodeId = NodeId(4);
+const PANEL_LIST_ID: NodeId = NodeId(5);
+const PANEL_ROW_BASE: u64 = 2000;
+
+/// The active modal panel as a screen reader sees it: its title, optional
+/// query line, visible rows and selected row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelView {
+    pub title: String,
+    pub query: Option<String>,
+    pub rows: Vec<String>,
+    pub selected: usize,
+}
 
 /// One workspace as the sidebar shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,8 +48,14 @@ pub struct TabRow {
 }
 
 /// Build the tree for a window showing `text` in the focused pane, with the
-/// sidebar rows and tabs a sighted user can see.
-pub fn tree(title: &str, text: &str, sidebar: &[SidebarRow], tabs: &[TabRow]) -> TreeUpdate {
+/// sidebar rows and tabs a sighted user can see, and the open panel if any.
+pub fn tree(
+    title: &str,
+    text: &str,
+    sidebar: &[SidebarRow],
+    tabs: &[TabRow],
+    panel: Option<&PanelView>,
+) -> TreeUpdate {
     let mut nodes: Vec<(NodeId, Node)> = Vec::new();
 
     let mut window = Node::new(Role::Window);
@@ -45,6 +66,9 @@ pub fn tree(title: &str, text: &str, sidebar: &[SidebarRow], tabs: &[TabRow]) ->
         children.push(SIDEBAR_ID);
     }
     children.push(TERMINAL_ID);
+    if panel.is_some() {
+        children.push(PANEL_ID);
+    }
     window.set_children(children);
     nodes.push((WINDOW_ID, window));
 
@@ -99,6 +123,37 @@ pub fn tree(title: &str, text: &str, sidebar: &[SidebarRow], tabs: &[TabRow]) ->
     terminal.add_action(accesskit::Action::ReplaceSelectedText);
     nodes.push((TERMINAL_ID, terminal));
 
+    if let Some(panel) = panel {
+        let mut dialog = Node::new(Role::Dialog);
+        dialog.set_label(panel.title.clone());
+        let mut panel_children = Vec::new();
+        if let Some(query) = &panel.query {
+            let mut input = Node::new(Role::TextInput);
+            input.set_label("Query");
+            input.set_value(query.clone());
+            panel_children.push(PANEL_QUERY_ID);
+            nodes.push((PANEL_QUERY_ID, input));
+        }
+        panel_children.push(PANEL_LIST_ID);
+        dialog.set_children(panel_children);
+        let mut list = Node::new(Role::List);
+        list.set_label(panel.title.clone());
+        let row_ids: Vec<NodeId> = (0..panel.rows.len())
+            .map(|index| NodeId(PANEL_ROW_BASE + index as u64))
+            .collect();
+        list.set_children(row_ids);
+        for (index, row) in panel.rows.iter().enumerate() {
+            let mut node = Node::new(Role::ListItem);
+            node.set_label(row.clone());
+            node.set_selected(index == panel.selected);
+            node.add_action(accesskit::Action::Focus);
+            node.add_action(accesskit::Action::Click);
+            nodes.push((NodeId(PANEL_ROW_BASE + index as u64), node));
+        }
+        nodes.push((PANEL_LIST_ID, list));
+        nodes.push((PANEL_ID, dialog));
+    }
+
     TreeUpdate {
         nodes,
         tree: Some(Tree::new(WINDOW_ID)),
@@ -121,7 +176,7 @@ mod tests {
 
     #[test]
     fn given_a_screen_when_built_then_the_window_owns_one_terminal_with_its_text() {
-        let update = tree("Berth — work", "hello\nworld", &[], &[]);
+        let update = tree("Berth — work", "hello\nworld", &[], &[], None);
         assert_eq!(node(&update, WINDOW_ID).role(), Role::Window);
         assert_eq!(node(&update, WINDOW_ID).label(), Some("Berth — work"));
         assert_eq!(node(&update, TERMINAL_ID).role(), Role::Terminal);
@@ -144,7 +199,7 @@ mod tests {
                 state_label: None,
             },
         ];
-        let update = tree("Berth", "text", &sidebar, &[]);
+        let update = tree("Berth", "text", &sidebar, &[], None);
         let list = node(&update, SIDEBAR_ID);
         assert_eq!(list.role(), Role::List);
         assert_eq!(list.children().len(), 2);
@@ -167,7 +222,7 @@ mod tests {
                 active: false,
             },
         ];
-        let update = tree("Berth", "text", &[], &tabs);
+        let update = tree("Berth", "text", &[], &tabs, None);
         assert_eq!(node(&update, TERMINAL_ID).children().len(), 2);
         let first = node(&update, NodeId(TAB_ROW_BASE));
         assert_eq!(first.role(), Role::Tab);
@@ -176,5 +231,25 @@ mod tests {
             node(&update, NodeId(TAB_ROW_BASE + 1)).is_selected(),
             Some(false)
         );
+    }
+    #[test]
+    fn given_a_panel_when_built_then_its_title_rows_and_selection_are_in_the_tree() {
+        let panel = PanelView {
+            title: "Command Palette".into(),
+            query: Some("sp".into()),
+            rows: vec!["Split Right".into(), "Split Down".into()],
+            selected: 1,
+        };
+        let update = tree("Berth", "text", &[], &[], Some(&panel));
+        let dialog = node(&update, PANEL_ID);
+        assert_eq!(dialog.role(), Role::Dialog);
+        assert_eq!(dialog.label(), Some("Command Palette"));
+        let query = node(&update, PANEL_QUERY_ID);
+        assert_eq!(query.role(), Role::TextInput);
+        assert_eq!(query.value(), Some("sp"));
+        let second = node(&update, NodeId(PANEL_ROW_BASE + 1));
+        assert_eq!(second.label(), Some("Split Down"));
+        assert_eq!(second.is_selected(), Some(true));
+        assert_eq!(node(&update, WINDOW_ID).children().len(), 2);
     }
 }

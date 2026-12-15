@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use crate::CoreError;
 
+/// The daemon wire protocol, checked by the `hello` handshake.
+pub const DAEMON_PROTOCOL: u64 = 1;
+
 /// `{"id":1,"method":"surface.split","params":{…}}`
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Request {
