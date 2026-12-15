@@ -282,9 +282,9 @@ scrollback as well as new output, and the first rule in the file wins.
 ```json
 {
   "outputRules": [
-    { "pattern": "\berror\b", "fg": "#ff5555", "bold": true },
+    { "pattern": "\\berror\\b", "fg": "#ff5555", "bold": true },
     { "name": "warn", "pattern": "warning", "bg": "#3a2a00" },
-    { "name": "mask", "pattern": "token=(\w+)", "replace": "token=<redacted>" }
+    { "name": "mask", "pattern": "token=(\\w+)", "replace": "token=<redacted>" }
   ]
 }
 ```
@@ -292,11 +292,13 @@ scrollback as well as new output, and the first rule in the file wins.
 `fg` and `bg` are `#rrggbb` (the `#` is optional); `bold` thickens the glyphs.
 `replace` substitutes the matched logical line and understands regex capture
 groups (`$1`); it is clipped to the cell width so it cannot change layout or
-widen a row. A rule that sets none of `fg`, `bg`, `bold` or `replace`, or whose
-pattern does not compile, is reported at startup and skipped rather than
-silently doing nothing. Wrapped-line matching relies on the engine reporting
-row-wrap flags; the builtin engine does, while the optional Alacritty and
-WezTerm engines currently expose plain per-row text.
+widen a row. A `replace` rule is paint-only: selection, copy, search and OSC 8
+links still read the original cell text, and wide glyphs can leave trailing
+cells showing the original text. A rule that sets none of `fg`, `bg`, `bold` or
+`replace`, or whose pattern does not compile, is reported at startup and skipped
+rather than silently doing nothing. Wrapped-line matching relies on the engine
+reporting row-wrap flags; the builtin engine does, while the optional Alacritty
+and WezTerm engines currently expose plain per-row text.
 
 ## Session log
 

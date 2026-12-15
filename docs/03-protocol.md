@@ -373,7 +373,8 @@ Notification sound). Per-provider mute is `muteProviders` (or the `agent.mute` m
 a provider list): the sidebar row, ring and attention list still update, only the desktop
 banner is skipped, and macOS banners are also suppressed for the workspace currently being
 viewed. A banner click routes back to the workspace, pane and surface on macOS, Linux
-(`notify-send --wait` action) and Windows (tray balloon click).
+(`notify-send --wait` action) and Windows (tray balloon click; the shell does not
+label individual balloons, so the latest shown route is used).
 
 ## 7. Integration paths
 

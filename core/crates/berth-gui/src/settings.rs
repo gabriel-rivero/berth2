@@ -639,6 +639,14 @@ pub fn toggle(config: &mut Config, field: Field) -> Change {
             };
             Change::View
         }
+        Field::HighContrast => {
+            config.high_contrast = !config.high_contrast;
+            Change::Theme
+        }
+        Field::NotificationSound => {
+            config.notification_sound = !config.notification_sound;
+            Change::View
+        }
         _ => Change::None,
     }
 }
@@ -1061,5 +1069,15 @@ mod tests {
         assert!(binding.ctrl && binding.alt);
         set_shortcut(&mut config, Action::NewTab, "");
         assert!(config.shortcuts.binding(Action::NewTab).is_none());
+    }
+    #[test]
+    fn given_the_new_boolean_rows_then_toggle_flips_them() {
+        let mut config = Config::default();
+        assert_eq!(toggle(&mut config, Field::HighContrast), Change::Theme);
+        assert!(config.high_contrast);
+        assert_eq!(toggle(&mut config, Field::NotificationSound), Change::View);
+        assert!(!config.notification_sound);
+        assert_eq!(toggle(&mut config, Field::HighContrast), Change::Theme);
+        assert!(!config.high_contrast);
     }
 }

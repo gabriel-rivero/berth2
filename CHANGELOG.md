@@ -44,6 +44,13 @@
 - **The Windows build compiles the banner-click route.** `raise_window_for` is
   available on every platform (the tray balloon now routes clicks too), and the
   daemon/test Windows-only unused-variable warnings are gone.
+- **Review hardening before the 0.32.0 tag.** Restored layouts select the saved
+  active tab, PowerShell drops are always single-quoted, `t7`-like addresses no
+  longer swallow URLs/paths, High contrast and Notification sound toggle on
+  Enter, crash recovery clears the dead agent id and retains saved screens until
+  a spawn succeeds, daemon replacement and recovery retry with truthful logs,
+  `last-screens.json` is created 0600, and the CLI daemon fallback has a timeout
+  and rejects `--hold` flags it cannot honour.
 
 
 ## 0.31.2 — 2026-12-14

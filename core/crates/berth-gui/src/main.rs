@@ -2183,6 +2183,17 @@ impl Gui {
                     *compiled = new_compiled;
                     *hits = new_hits;
                     *selected = panel::clamp_selection(*selected, hits.len());
+                    let marks = Self::marks_from(hits);
+                    let current = hits.get(*selected).cloned().map(|hit| SearchHighlight {
+                        surface_id: hit.surface_id.clone(),
+                        line: hit.line,
+                        col: hit.col,
+                        len: hit.len,
+                    });
+                    self.search_marks = SearchMarks {
+                        by_surface: marks,
+                        current,
+                    };
                     self.request_redraw();
                 }
             }
@@ -6979,12 +6990,20 @@ impl Gui {
         if selectable.is_empty() {
             return 0;
         }
-        let pos = selectable
-            .iter()
-            .position(|index| *index == current)
-            .unwrap_or(0) as i32;
-        let next = (pos + delta).rem_euclid(selectable.len() as i32) as usize;
+        let next = match selectable.iter().position(|index| *index == current) {
+            Some(pos) => (pos as i32 + delta).rem_euclid(selectable.len() as i32) as usize,
+            None if delta >= 0 => 0,
+            None => selectable.len() - 1,
+        };
         selectable[next]
+    }
+
+    /// The first row that is a notification rather than a workspace header.
+    fn attention_first_selectable(&self) -> usize {
+        self.attention_entries()
+            .iter()
+            .position(|(id, _, _, _)| !id.is_empty())
+            .unwrap_or(0)
     }
 
     /// The window's inbox, newest first. Entries outlive the agent they
@@ -7174,7 +7193,7 @@ impl Gui {
                         && !self.modifiers.alt_key() =>
                 {
                     self.attention_filter = self.attention_filter.next();
-                    next_selected = Some(0);
+                    next_selected = Some(self.attention_first_selectable());
                 }
                 Key::Character(text)
                     if text.eq_ignore_ascii_case("g")
@@ -7183,7 +7202,7 @@ impl Gui {
                         && !self.modifiers.alt_key() =>
                 {
                     self.attention_grouped = !self.attention_grouped;
-                    next_selected = Some(0);
+                    next_selected = Some(self.attention_first_selectable());
                 }
                 Key::Named(NamedKey::ArrowDown) => {
                     next_selected = Some(self.attention_step(current, 1));

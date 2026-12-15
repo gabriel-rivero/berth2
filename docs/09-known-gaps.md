@@ -74,9 +74,10 @@ app itself has the gaps listed in
   the selected row marked. `highContrast` (and Settings → **High contrast**) switches to
   a black-background, white-text, yellow-focus palette.
 - **Settings covers appearance, launches and shortcuts — not everything.** The `⌘,` panel
-  edits terminal and window font, font size, display scale, theme, opacity, wallpaper,
-  bell, shell, VT engine, sidebar density and width, exit/restore, copy-on-select, agent
-  banners, hook reinstall, socket mode and every shortcut. `fontWeight`, `lineHeight`,
+  edits terminal and window font, font size, display scale, theme, high contrast,
+  notification sound, opacity, wallpaper, bell, shell, VT engine, sidebar density and
+  width, exit/restore, copy-on-select, agent banners, hook reinstall, socket mode and
+  every shortcut. `fontWeight`, `lineHeight`,
   `fontFeatures`, `fontMetrics`, profiles, commands, output rules, session logging, a
   per-provider mute list and `quickHotkey` stay in `config.json`.
 - **The quick terminal is portable-only for the OS-wide chord.** `quickHotkey` is

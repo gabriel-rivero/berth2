@@ -55,8 +55,8 @@ pub fn terminal_address(text: &str) -> Option<(Option<String>, usize)> {
         Some((workspace, terminal)) => {
             if workspace.is_empty()
                 || workspace.contains(char::is_whitespace)
+                || workspace.contains(['/', '\\', '~', ':'])
                 || workspace.starts_with('.')
-                || workspace.starts_with(':')
             {
                 return None;
             }
@@ -175,6 +175,9 @@ mod tests {
         assert!(terminal_address("t").is_none());
         assert!(terminal_address("text").is_none());
         assert!(terminal_address("/t7").is_none());
+        assert!(terminal_address("https://example.com/t7").is_none());
+        assert!(terminal_address("/tmp/t7").is_none());
+        assert!(terminal_address("~/x/t7").is_none());
         assert!(link_at("see t7 now", 4).is_some_and(|(_, _, link)| link == "t7"));
     }
 

@@ -25,7 +25,7 @@ pub enum Syntax {
     Posix,
     /// `cmd.exe`: double quotes, no escaping of `%`.
     Cmd,
-    /// PowerShell: double quotes, with a backtick escape and `$` doubled.
+    /// PowerShell: single-quoted literal, with `'` doubled.
     PowerShell,
 }
 
@@ -140,9 +140,6 @@ fn quote_posix(path: &str) -> String {
 /// be typed correctly; such a path is refused rather than emitted broken.
 fn quote_windows(path: &str, powershell: bool) -> String {
     if powershell {
-        if !needs_windows_quotes(path) && !path.contains('\'') {
-            return path.to_string();
-        }
         return format!("'{}'", path.replace('\'', "''"));
     }
     let needs_quotes = needs_windows_quotes(path);
@@ -273,6 +270,10 @@ mod tests {
         assert_eq!(quote(r"C:\a$b c", Syntax::PowerShell), r"'C:\a$b c'");
         assert_eq!(quote(r"C:\a`b c", Syntax::PowerShell), r"'C:\a`b c'");
         assert_eq!(quote(r"C:\it's c", Syntax::PowerShell), r"'C:\it''s c'");
+        assert_eq!(
+            drop_text(&paths(&[r"C:\a;calc.exe"]), Syntax::PowerShell),
+            r"'C:\a;calc.exe' "
+        );
     }
 
     #[test]

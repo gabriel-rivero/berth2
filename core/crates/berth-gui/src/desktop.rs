@@ -55,25 +55,31 @@ pub fn notify(notice: &Notice<'_>) -> std::io::Result<()> {
         if let (Some(route), Some(proxy)) = (notice.route, notice.proxy) {
             // `--wait` with an action blocks until the banner is clicked or
             // dismissed, giving Linux the same click channel as macOS.
-            command.args(["-A", "default=Open", "--wait"]);
+            command.args(["-A", "default=Open", "--wait", "--"]);
             command.args([notice.title, notice.body]);
             command.stdout(std::process::Stdio::piped());
             let route = route.clone();
             let proxy = proxy.clone();
             std::thread::Builder::new()
                 .name("berth-notify-click".into())
-                .spawn(move || {
-                    if let Ok(output) = command.output()
-                        && String::from_utf8_lossy(&output.stdout).contains("default")
-                    {
+                .spawn(move || match command.output() {
+                    Ok(output) if String::from_utf8_lossy(&output.stdout).contains("default") => {
                         let _ = proxy.send_event(UserEvent::NotificationActivated { route });
                     }
+                    Ok(output) if !output.status.success() => crate::log::line(&format!(
+                        "notifications: notify-send exited with {}",
+                        output.status
+                    )),
+                    Err(error) => {
+                        crate::log::line(&format!("notifications: notify-send failed: {error}"))
+                    }
+                    _ => {}
                 })
                 .ok();
             Ok(())
         } else {
             command
-                .args([notice.title, notice.body])
+                .args(["--", notice.title, notice.body])
                 .spawn()
                 .map(|_| ())
         }

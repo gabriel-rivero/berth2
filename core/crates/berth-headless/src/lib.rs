@@ -2576,6 +2576,29 @@ mod meta_tests {
     }
 
     #[test]
+    fn given_two_identical_prompt_lines_then_reflow_keeps_both_marks_apart() {
+        let fixture = ScannerFixture::new();
+        let mut scanner = SideChannelScanner::default();
+        let long = "a".repeat(100);
+        fixture.feed(&mut scanner, format!("{long}\r\n").as_bytes());
+        fixture.feed(&mut scanner, b"\x1b]133;A\x07$ \r\n");
+        fixture.feed(&mut scanner, b"\x1b]133;A\x07$ ");
+        let before = fixture.prompt_marks();
+        assert_eq!(before.len(), 2);
+        let state = fixture.share();
+        state.resize(24, 40);
+        let after: Vec<usize> = {
+            let marks = lock(&state.prompts);
+            marks.prompt_lines()
+        };
+        assert_eq!(after.len(), 2, "a prompt mark was lost on resize");
+        assert_ne!(
+            after[0], after[1],
+            "identical prompts collapsed onto one line"
+        );
+    }
+
+    #[test]
     fn given_a_timed_command_then_the_view_carries_the_duration() {
         let fixture = ScannerFixture::new();
         let mut scanner = SideChannelScanner::default();

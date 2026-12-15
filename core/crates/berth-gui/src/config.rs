@@ -996,10 +996,12 @@ Run `berth help` for the socket CLI; every config key, its type and default are 
 - `config.json`: user settings written by Settings or edited by hand. Unknown keys\n\
   are ignored; an invalid value falls back to its default and is reported at launch.\n\
 - `layouts.json`: named `layout.save` trees, hot-reloaded when the palette opens.\n\
-  A corrupt file is reported and left on disk, never overwritten.\n\
+  A corrupt file is reported and left on disk on load; the next `layout.save`\n\
+  replaces it.\n\
 - Data directory (not beside this file): `session.json` and `journal.ndjson` are the\n\
-  session snapshot and crash tail, `last-screens.json` is only written when\n\
-  `scrollbackRestore` is on, and `token` authenticates the local socket.\n";
+  session snapshot and crash tail, `last-screens.json` is written by `berthd\n\
+  --save-screens` (the window passes it when `scrollbackRestore` is on), and\n\
+  `token` authenticates the local socket.\n";
         let _ = std::fs::write(&path, body);
     }
 
