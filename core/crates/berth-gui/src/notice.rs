@@ -14,7 +14,9 @@ pub struct Route {
     pub agent_id: Option<String>,
 }
 
-/// The id encoding used by the desktop click channels and the tests.
+/// The id encoding used by the macOS/Windows desktop click channels and tests;
+/// Linux routes the live `Route` in its `notify-send --wait` listener.
+#[allow(dead_code)]
 impl Route {
     /// The text used as a `UNNotificationRequest` identifier, so the macOS side
     /// needs no userInfo dictionary to route a click.

@@ -79,10 +79,19 @@ pub fn current_uid() -> u32 {
 }
 
 /// Bound blocking reads and writes on a stream. Used by clients that speak a
-/// request/response protocol without a separate reader thread.
+/// request/response protocol without a separate reader thread. Named pipes on
+/// Windows reject I/O timeouts, so that platform leaves them blocking.
 pub fn set_timeouts(stream: &LocalStream, timeout: Option<std::time::Duration>) -> io::Result<()> {
-    stream.set_recv_timeout(timeout)?;
-    stream.set_send_timeout(timeout)
+    #[cfg(unix)]
+    {
+        stream.set_recv_timeout(timeout)?;
+        stream.set_send_timeout(timeout)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (stream, timeout);
+        Ok(())
+    }
 }
 
 /// Clone a stream so one task can read while another writes.
