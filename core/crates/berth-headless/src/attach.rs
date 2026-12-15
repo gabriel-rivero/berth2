@@ -780,11 +780,22 @@ impl SurfaceClient {
             },
         );
         let mut restore_text = req.restore_text.clone();
-        if self.scrollback_restore.load(Ordering::SeqCst)
-            && let Ok(saved) = self.request("take_last_screen", json!({"surface_id": surface_id}))
-            && let Some(text) = saved.get("text").and_then(Value::as_str)
+        let clean_shutdown_screen = if self.scrollback_restore.load(Ordering::SeqCst) {
+            self.request("take_last_screen", json!({"surface_id": surface_id}))
+                .ok()
+                .and_then(|saved| {
+                    saved
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+        } else {
+            None
+        };
+        if restore_text.is_none()
+            && let Some(text) = clean_shutdown_screen
         {
-            let recovered = recovery_screen(text);
+            let recovered = recovery_screen(&text);
             if !recovered.is_empty() {
                 restore_text = Some(recovered);
             }
