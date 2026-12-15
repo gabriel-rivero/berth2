@@ -399,8 +399,9 @@ stale daemon to `shutdown` and starts a replacement. Besides `hello`, `ping`, `s
 exits). The attach response is one snapshot followed by `output` and `exit` events on the
 same connection; when the connection ends, the client tries to start a replacement daemon
 and respawn every previously live surface as a fresh shell, never the saved agent argv.
-The window's protocol handshake also accepts no `shutdown` on a daemon too old to answer;
-that path is why the wire stays additive.
+A daemon too old to serve `shutdown` leaves the window on its in-process host
+fallback, which is why the wire stays additive and the protocol integer only bumps
+for breaking changes.
 
 ## 8. CLI surface (thin, protocol-only)
 

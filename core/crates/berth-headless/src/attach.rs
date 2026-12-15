@@ -65,8 +65,16 @@ struct SpawnSpec {
 }
 
 impl SpawnSpec {
-    fn env_json(&self) -> Value {
-        Value::Array(self.env.iter().map(|(k, v)| json!([k, v])).collect())
+    /// A fresh shell must not inherit the dead agent's id, or a hook in the
+    /// new shell would update the errored agent instead of its new process.
+    fn env_json_without_agent(&self) -> Value {
+        Value::Array(
+            self.env
+                .iter()
+                .filter(|(key, _)| key != "BERTH_AGENT_ID")
+                .map(|(k, v)| json!([k, v]))
+                .collect(),
+        )
     }
 }
 
@@ -1215,11 +1223,12 @@ impl SurfaceClient {
                 None
             };
             let argv = lock(&self.default_shell).clone();
+            let env = spec.env_json_without_agent();
             let mut request = json!({
                 "surface_id": surface_id,
                 "argv": argv,
                 "cwd": spec.cwd,
-                "env": spec.env_json(),
+                "env": env,
                 "cols": spec.cols,
                 "rows": spec.rows,
             });

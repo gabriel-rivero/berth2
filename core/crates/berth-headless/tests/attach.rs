@@ -511,7 +511,10 @@ fn crash_recovery_respawns_a_fresh_shell_with_the_last_screen_once() {
     let spawned = client
         .spawn_surface(berth_core::SpawnRequest {
             argv: task_argv,
-            env: vec![("BERTH_SURFACE_ID".into(), surface_id.to_string())],
+            env: vec![
+                ("BERTH_SURFACE_ID".into(), surface_id.to_string()),
+                ("BERTH_AGENT_ID".into(), "agt_dead".to_string()),
+            ],
             cols: 90,
             rows: 30,
             ..Default::default()
@@ -556,6 +559,13 @@ fn crash_recovery_respawns_a_fresh_shell_with_the_last_screen_once() {
         .and_then(|s| s["pid"].as_u64())
         .expect("recovered surface in list");
     assert_ne!(new_pid, u64::from(old_pid), "the task process was kept");
+    #[cfg(unix)]
+    {
+        client
+            .write(surface_id, b"echo agent=${BERTH_AGENT_ID:-none}\r")
+            .expect("type env probe");
+        wait_text(&client, surface_id, "agent=none");
+    }
 
     for pid in launched.lock().unwrap().drain(..) {
         #[cfg(unix)]

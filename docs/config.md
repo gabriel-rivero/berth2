@@ -2,8 +2,10 @@
 
 Berth reads one JSON file at `~/.config/berth/config.json` (on Linux,
 `$XDG_CONFIG_HOME/berth/config.json`). Missing keys use the defaults below.
-Changes to shortcuts, font, and sidebar density apply without reinstalling; the
-socket mode is read at launch.
+The window writes an `AGENTS.md` guide beside it if one is missing, so an agent
+opening a terminal can see which files Berth owns (an existing guide is never
+overwritten). Changes to shortcuts, font, and sidebar density apply without
+reinstalling; the socket mode is read at launch.
 
 ```json
 {
