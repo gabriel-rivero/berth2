@@ -549,7 +549,7 @@ fn crash_recovery_respawns_a_fresh_shell_with_the_last_screen_once() {
         vec![
             "cmd".to_string(),
             "/C".to_string(),
-            "echo CRASH-TASK-MARKER & ping -n 60 127.0.0.1 >NUL".to_string(),
+            "echo CRASH-TASK-MARKER & echo TASK-RAN-OUTPUT & ping -n 60 127.0.0.1 >NUL".to_string(),
         ]
     } else {
         vec![
