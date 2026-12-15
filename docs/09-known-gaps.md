@@ -1,6 +1,6 @@
 # Known gaps and missing behavior
 
-Last audited: 2026-12-14, code at the 0.31.2 release (0.18 close-out). The audit covers real text,
+Last audited: 2026-12-14, code at the 0.32.0 release (0.18 close-out). The audit covers real text,
 scrollback, selection with auto-scroll, clipboard, mouse reporting, IME, links, OSC events,
 prompt marks and command timing, copy mode, paste history, search across panes, output
 rules, session logging, scrollback restore, file drops, quality-of-life window work
@@ -221,17 +221,19 @@ app itself has the gaps listed in
 ### Session and lifecycle
 
 - **Scrollback restore is opt-in, clean-exit and crash-divider aware.**
-  `scrollbackRestore` saves each pane's screen (capped at 64 KiB), replays it, and with
-  `--save-screens` lets `berthd` write a clean-shutdown `last-screens.json` (0600,
-  consumed once). After a hard daemon crash the window replays its cached screen above a
-  fresh shell behind a divider, never rerunning the task. With the key off, nothing is
-  written or replayed. The AppKit shell does not read the key.
+  `scrollbackRestore` saves each pane's screen (capped at 64 KiB) and replays it. When
+  the window starts `berthd` with the key on it passes `--save-screens`, so a clean
+  shutdown writes `last-screens.json` (0600 on Unix, consumed once after a successful
+  spawn; service-unit daemons omit the flag); after a hard daemon crash the window
+  replays its cached screen above a fresh shell behind a divider, never rerunning the
+  task. With the key off the window neither writes nor replays a screen. The AppKit
+  shell does not read the key.
 - **A relaunch adopts the live terminal in the portable window.** `berthd` owns the
   PTYs, the window starts or connects to it, verifies the `hello` protocol, adopts live
   surfaces across a restore, and replaces a stale-protocol daemon after asking it to
-  `shutdown`. A daemon crash respawns each live surface as a fresh shell (last screen
-  once behind a divider when `scrollbackRestore` is on), marks its agents errored and
-  never reruns the agent command. Service entries live in `packaging/` (systemd,
+  `shutdown`. A daemon crash respawns each live surface as a fresh shell (its last
+  screen behind a divider when `scrollbackRestore` is on; a later crash can save the
+  recovered screen again), marks its agents errored and never reruns the agent command. Service entries live in `packaging/` (systemd,
   launchd, Windows Task Scheduler). The AppKit shell still respawns from its saved cwd
   and argv and keeps its PTYs in one process.
 - **Saved layouts live in `layouts.json`.** `layout.save` writes the file and the
@@ -277,8 +279,8 @@ app itself has the gaps listed in
 
 - `berthd` is the packaged surface host the portable window starts or attaches to;
   `berth-headless` itself has no GUI, tray or window.
-- Scrollback defaults to 10,000 lines per surface and is configurable; no scrollback
-  restore.
+- Scrollback defaults to 10,000 lines per surface and is configurable; daemon-backed
+  restore/replay is configured in the window (`scrollbackRestore`).
 - **Remote clients get pushed events; local `SurfaceOps` still offers reads.**
   The daemon attach stream pushes `output` and `exit`, which the window turns into
   wakes; a local `PtyHost` also wakes through its waker. `SurfaceOps` still has no

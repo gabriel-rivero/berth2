@@ -597,7 +597,13 @@ impl SurfaceClient {
             .write_all(line.as_bytes())
             .and_then(|_| stream.flush())
             .map_err(|e| e.to_string())?;
-        std::thread::sleep(Duration::from_millis(300));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if berth_transport::connect(path).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
         Ok(())
     }
 
@@ -780,8 +786,9 @@ impl SurfaceClient {
             },
         );
         let mut restore_text = req.restore_text.clone();
-        let clean_shutdown_screen = if self.scrollback_restore.load(Ordering::SeqCst) {
-            self.request("take_last_screen", json!({"surface_id": surface_id}))
+        let scrollback_restore = self.scrollback_restore.load(Ordering::SeqCst);
+        let clean_shutdown_screen = if scrollback_restore && restore_text.is_none() {
+            self.request("peek_last_screen", json!({"surface_id": surface_id}))
                 .ok()
                 .and_then(|saved| {
                     saved
@@ -792,9 +799,7 @@ impl SurfaceClient {
         } else {
             None
         };
-        if restore_text.is_none()
-            && let Some(text) = clean_shutdown_screen
-        {
+        if let Some(text) = clean_shutdown_screen {
             let recovered = recovery_screen(&text);
             if !recovered.is_empty() {
                 restore_text = Some(recovered);
@@ -812,6 +817,9 @@ impl SurfaceClient {
                 "restore_text": restore_text,
             }),
         )?;
+        if scrollback_restore {
+            let _ = self.request("take_last_screen", json!({"surface_id": surface_id}));
+        }
         let state = self.ensure_attached(&surface_id)?;
         let view = state.screen_view();
         let pid = spawned.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
@@ -1277,14 +1285,26 @@ impl SurfaceClient {
                 let Some(client) = weak.upgrade() else {
                     return;
                 };
-                let result = client.recover();
-                client.recovering.store(false, Ordering::SeqCst);
-                match result {
-                    Ok(()) => eprintln!("berthd recovered after a daemon stop"),
-                    Err(error) => {
-                        eprintln!("berthd recovery failed: {error}");
-                        client.wake();
+                let mut last_error = String::new();
+                let mut recovered = false;
+                for attempt in 0..5 {
+                    match client.recover() {
+                        Ok(()) => {
+                            recovered = true;
+                            break;
+                        }
+                        Err(error) => {
+                            last_error = error;
+                            std::thread::sleep(Duration::from_millis(100 * (attempt + 1)));
+                        }
                     }
+                }
+                client.recovering.store(false, Ordering::SeqCst);
+                if recovered {
+                    eprintln!("berthd recovered after a daemon stop");
+                } else {
+                    eprintln!("berthd recovery failed: {last_error}");
+                    client.wake();
                 }
             });
     }

@@ -1,7 +1,7 @@
 # Competitive gap analysis
 
 Audited 2026-11-26 at 0.21.3, with the Windows surfaces re-checked on 2026-11-28
-for 0.22.0 and the 0.18 close-out rows updated on 2026-12-14 for 0.31.2; earlier
+for 0.22.0 and the 0.18 close-out rows updated on 2026-12-14 for 0.32.0; earlier
 items are marked as they land. Berth's column is read
 from source in this tree; the competitor columns come from vendor docs and release notes of
 the same month, not from memory. The purpose is to separate three things that get
@@ -150,7 +150,7 @@ not run there; the portable window is the only terminal of this shape that does.
 | **Status bar and toolbar** | ● status bar, ○ toolbar |
 | **Taskbar progress and jump lists** | ● progress, badge and jump list |
 | Named configurations, portable XML settings | ◐ one `config.json` |
-| Attach/detach a running console | ● portable window via `berthd` (0.31.x); AppKit no |
+| Attach/detach a running console | ● portable window via `berthd` (0.32.0); AppKit no |
 | Far Manager child GUI, DOSBox | N/A; ConPTY makes the hook layer obsolete |
 
 What is worth taking, in order:

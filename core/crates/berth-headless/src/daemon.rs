@@ -82,12 +82,26 @@ fn write_saved_screens(screens: &HashMap<String, Value>) {
         .collect();
     let body = json!({"version": 1, "surfaces": map});
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    if std::fs::write(&tmp, body.to_string()).is_ok() {
+    let written = {
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)
+                .and_then(|mut file| file.write_all(body.to_string().as_bytes()))
+                .is_ok()
         }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&tmp, body.to_string()).is_ok()
+        }
+    };
+    if written {
         #[cfg(windows)]
         if path.exists() {
             let _ = std::fs::remove_file(&path);
@@ -521,6 +535,7 @@ fn handle(
         "digest" => digest(host, &params).map(Some),
         "close" => close(host, &params).map(|()| Some(json!({}))),
         "list" => list(host).map(Some),
+        "peek_last_screen" => peek_last_screen(&params, saved_screens).map(Some),
         "take_last_screen" => take_last_screen(&params, saved_screens).map(Some),
         "shutdown" => {
             shutdown.store(true, Ordering::SeqCst);
@@ -787,6 +802,23 @@ fn digest(host: &PtyHost, params: &Value) -> Result<Value, CoreError> {
 
 fn close(host: &PtyHost, params: &Value) -> Result<(), CoreError> {
     host.close(surface_id(params)?)
+}
+
+/// Return the last screen saved before a clean shutdown without consuming it.
+fn peek_last_screen(
+    params: &Value,
+    saved_screens: &Mutex<HashMap<String, Value>>,
+) -> Result<Value, CoreError> {
+    let surface_id = surface_id(params)?;
+    let screens = saved_screens.lock().unwrap_or_else(|p| p.into_inner());
+    Ok(match screens.get(surface_id) {
+        Some(entry) => json!({
+            "text": entry.get("text").cloned().unwrap_or(Value::Null),
+            "cols": entry.get("cols").cloned().unwrap_or(Value::Null),
+            "rows": entry.get("rows").cloned().unwrap_or(Value::Null),
+        }),
+        None => json!({"text": null}),
+    })
 }
 
 /// Hand back the last screen saved before a clean shutdown, once. Consuming

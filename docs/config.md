@@ -361,11 +361,12 @@ the replay, so `clear`, a restart, or a crash cannot bring an old screen back.
 
 The portable window captures screens on a clean exit (quit, Ctrl-C, SIGTERM);
 the AppKit shell does not read this key yet. With `scrollbackRestore` on, the
-window also starts `berthd` with `--save-screens`, so a clean daemon shutdown
-writes `<data>/last-screens.json` (0600 on Unix) and the next spawn replays that
+window starts `berthd` with `--save-screens` (only when it starts the daemon
+itself; service-unit daemons omit it), so a clean daemon shutdown writes
+`<data>/last-screens.json` (created 0600 on Unix) and the next spawn replays that
 screen once behind a divider. After a hard daemon crash the window's cached
 screen supplies the same divider text above a fresh shell, never rerunning the
-previous agent command; with `scrollbackRestore` off no screen is written.
+previous agent command; with `scrollbackRestore` off the window writes no screen.
 
 ## Profiles and commands
 

@@ -835,7 +835,7 @@ impl SurfaceState {
                     {
                         let line = search_from + offset;
                         remapped.push(prompt::PromptMark { line, ..mark });
-                        search_from = line;
+                        search_from = line + 1;
                     }
                 }
                 lock(&self.prompts).restore(&remapped);

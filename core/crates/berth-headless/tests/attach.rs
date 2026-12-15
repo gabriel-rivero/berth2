@@ -464,6 +464,56 @@ fn clean_shutdown_saves_the_last_screen_for_one_replay() {
 }
 
 #[test]
+fn a_failed_spawn_keeps_the_saved_clean_shutdown_screen() {
+    let path = endpoint("keep-screen");
+    let data = temp_data("keep-screen");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let saved = serde_json::json!({
+        "version": 1,
+        "surfaces": {"srf_failed": {"text": "keep-me\r\n", "cols": 80, "rows": 24}}
+    });
+    std::fs::write(data.join("last-screens.json"), saved.to_string()).expect("write saved");
+    let _daemon = start_with_save(&path, "trusted", Some(&data), true);
+    let client = connect(&path);
+    client.set_scrollback_restore(true);
+    let failed = client.spawn_surface(berth_core::SpawnRequest {
+        argv: vec!["/definitely/not/a/program".into()],
+        env: vec![("BERTH_SURFACE_ID".into(), "srf_failed".into())],
+        cols: 80,
+        rows: 24,
+        ..Default::default()
+    });
+    assert!(failed.is_err(), "a missing program spawned");
+    let peeked = client
+        .request(
+            "peek_last_screen",
+            serde_json::json!({"surface_id": "srf_failed"}),
+        )
+        .expect("peek");
+    assert!(
+        peeked["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("keep-me")),
+        "the failed spawn consumed the saved screen: {peeked}"
+    );
+    client
+        .spawn_surface(berth_core::SpawnRequest {
+            env: vec![("BERTH_SURFACE_ID".into(), "srf_failed".into())],
+            cols: 80,
+            rows: 24,
+            ..Default::default()
+        })
+        .expect("valid spawn");
+    let taken = client
+        .request(
+            "take_last_screen",
+            serde_json::json!({"surface_id": "srf_failed"}),
+        )
+        .expect("take");
+    assert!(taken["text"].is_null(), "the saved screen was not consumed");
+}
+
+#[test]
 fn crash_recovery_respawns_a_fresh_shell_with_the_last_screen_once() {
     let path = endpoint("crash");
     let data = temp_data("crash");
@@ -572,7 +622,11 @@ fn crash_recovery_respawns_a_fresh_shell_with_the_last_screen_once() {
         unsafe {
             libc::kill(pid as i32, libc::SIGKILL);
         }
-        #[cfg(not(unix))]
-        let _ = pid;
+        #[cfg(windows)]
+        {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .output();
+        }
     }
 }

@@ -418,32 +418,41 @@ fn remote_host(
         graphics: config.graphics,
         save_screens: config.scrollback_restore,
     };
-    match SurfaceClient::connect(&path, token.clone()) {
-        Ok(client) => {
-            client.adopt_existing();
-            log::line("durability: attached to a running berthd");
-            configure_client(&client, config, &launch, &path);
-            return Some(SurfaceHost::remote(client));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut stale = false;
+    let mut last_spawn: Option<Instant> = None;
+    loop {
+        match SurfaceClient::connect(&path, token.clone()) {
+            Ok(client) => {
+                client.adopt_existing();
+                configure_client(&client, config, &launch, &path);
+                if stale {
+                    log::line("durability: restarted a stale berthd after protocol skew");
+                } else if last_spawn.is_some() {
+                    log::line("durability: started berthd");
+                } else {
+                    log::line("durability: attached to a running berthd");
+                }
+                return Some(SurfaceHost::remote(client));
+            }
+            Err(error) if !stale && error.kind() == std::io::ErrorKind::InvalidData => {
+                log::line(&format!("durability: stale daemon: {error}"));
+                let _ = SurfaceClient::request_shutdown_at(&path, token);
+                stale = true;
+            }
+            Err(_) => {}
         }
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-            // The daemon speaks a different protocol. Ask it to stop, wait for
-            // the lock to release, then start a daemon this window speaks to.
-            log::line(&format!("durability: stale daemon: {error}"));
-            let _ = SurfaceClient::request_shutdown_at(&path, token);
-            log::line("durability: restarted a stale berthd after protocol skew");
+        if last_spawn.is_none_or(|at| at.elapsed() >= Duration::from_millis(250)) {
+            if !spawn_daemon(&launch, &path) {
+                log::line(
+                    "durability: berthd is not beside this executable; hosting PTYs in-process",
+                );
+                return None;
+            }
+            last_spawn = Some(Instant::now());
         }
-        Err(_) => {}
-    }
-    if !spawn_daemon(&launch, &path) {
-        log::line("durability: berthd is not beside this executable; hosting PTYs in-process");
-        return None;
-    }
-    for _ in 0..250 {
-        if let Ok(client) = SurfaceClient::connect(&path, token.clone()) {
-            client.adopt_existing();
-            log::line("durability: started berthd");
-            configure_client(&client, config, &launch, &path);
-            return Some(SurfaceHost::remote(client));
+        if Instant::now() >= deadline {
+            break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }

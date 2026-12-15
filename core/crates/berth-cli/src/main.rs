@@ -1484,6 +1484,8 @@ impl DaemonClient {
                 path.display()
             )
         })?;
+        berth_transport::set_timeouts(&stream, Some(std::time::Duration::from_secs(10)))
+            .map_err(|e| e.to_string())?;
         let writer = berth_transport::try_clone(&stream).map_err(|e| e.to_string())?;
         let mut client = Self {
             stream: BufReader::new(stream),
@@ -1518,7 +1520,15 @@ impl DaemonClient {
             .map_err(|e| e.to_string())?;
         loop {
             let mut buf = String::new();
-            let n = self.stream.read_line(&mut buf).map_err(|e| e.to_string())?;
+            let n = self
+                .stream
+                .read_line(&mut buf)
+                .map_err(|error| match error.kind() {
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                        format!("no response to {method}")
+                    }
+                    _ => error.to_string(),
+                })?;
             if n == 0 {
                 return Err("daemon closed the connection".into());
             }
@@ -1631,6 +1641,15 @@ fn run_daemon_fallback(cmd: &str, rest: &[String]) -> Option<Result<(), String>>
                 print!("{}", v["text"].as_str().unwrap_or(""));
             }
             "send" => {
+                if rest
+                    .iter()
+                    .any(|arg| arg == "--hold" || arg == "--no-hold" || arg.starts_with("--hold="))
+                {
+                    return Err(
+                        "send: --hold and --no-hold need a running window; berthd sends at once"
+                            .into(),
+                    );
+                }
                 let pos = positional(rest);
                 let sid = pos.first().ok_or("send: missing SURFACE_ID")?;
                 let text = pos.get(1..).map(|t| t.join(" ")).unwrap_or_default();

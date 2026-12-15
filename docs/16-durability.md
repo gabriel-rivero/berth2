@@ -1,6 +1,6 @@
 # Durability: a detached PTY host
 
-Status: decided 2026-12-11; complete in 0.31.x. All five slices have landed
+Status: decided 2026-12-11; complete in 0.32.0. All five slices have landed
 ([Slices](#slices)): the portable window is a client of a detached `berthd`,
 adopts the live surface across a relaunch, restarts a stale daemon after a
 protocol mismatch, saves last screens on a clean SIGTERM/shutdown, and recovers
@@ -228,11 +228,12 @@ Each slice is demoable and leaves the tree runnable.
    before the app and `berth ls` works with no window open.
    **Landed**: `SurfaceClient::connect` performs the `hello` handshake and
    rejects a protocol mismatch (`ErrorKind::InvalidData`); the window asks a
-   stale daemon to `shutdown` and starts its replacement. `berthd` handles
+   stale daemon to `shutdown`, waits for its socket to go away, and retries
+   starting its replacement until it connects. `berthd` handles
    SIGTERM/SIGINT/SIGHUP and the `shutdown` verb, writes `<data>/last-screens.json`
    only when launched with `--save-screens` (the window passes it when
-   `scrollbackRestore` is on), unlinks its socket, and serves `take_last_screen`
-   once per id. `berthd` unlinks stale sockets under its exclusive lock. Service
+   `scrollbackRestore` is on and it starts the daemon), unlinks its socket, and
+   serves `peek_last_screen` (non-consuming) and `take_last_screen` (consumed). `berthd` unlinks stale sockets under its exclusive lock. Service
    entries ship in `packaging/systemd/berthd.service`,
    `packaging/launchd/dev.berth.berthd.plist` and
    `packaging/windows/berthd-task.xml`. The CLI falls back to `berthd` for
@@ -242,16 +243,19 @@ Each slice is demoable and leaves the tree runnable.
    screen once behind a divider when `scrollbackRestore` is on, never a rerun.
    Done when `kill -9` on the daemon during an agent run leaves a shell with the
    last screen above it and no task restarted.
-   **Landed**: the client sees EOF on the daemon stream, marks surfaces
+   **Landed**: the client sees EOF on the daemon stream, marks its connection
    disconnected, starts a replacement through the relauncher and respawns each
    previously live id with the default shell only (never the saved agent argv),
    seeding `restore_text` with the cached visible screen and a divider
    (`recovery_screen`) when `scrollbackRestore` is on. The recovered id list is
    drained by the window, which marks its agents `errored` with detail
-   "daemon stopped"; the text is not persisted, so it cannot replay twice. A
-   clean shutdown's saved screens are wrapped the same way by
-   `take_last_screen` on the next spawn. `tests/attach.rs` pins both paths,
-   including the agent command not being rerun and the divider appearing once.
+   "daemon stopped". The recovered screen becomes the new visible screen, so a
+   later crash or clean exit can save that screen again; the divider itself is
+   not duplicated within one recovery. A clean shutdown's saved screens are
+   wrapped the same way by `take_last_screen` after a successful spawn, and a
+   failed spawn leaves the saved screen in place. `tests/attach.rs` pins both
+   paths, including the agent command not being rerun and exactly one divider
+   in the recovered history.
 
 Out of scope: the AppKit shell (above), multi-user or remote daemons (SSH is a
 stated non-goal), tmux, moving the domain core.
@@ -311,10 +315,13 @@ stated non-goal), tmux, moving the domain core.
    arrive with the snapshot. History styles were considered and left out: the
    repaint carries full styles and the history is re-parsed as plain lines.
 4. Last screens are saved by the daemon on clean SIGTERM/`shutdown` only when
-   `scrollbackRestore` is enabled, written to `last-screens.json` in the data
-   directory (0600 on Unix) and consumed once. A hard crash (`kill -9`) cannot
-   be saved by the daemon, so the client's cached screen supplies the divider
-   text; with `scrollbackRestore` off neither path writes or replays a screen.
+   it was launched with `--save-screens` (the window passes that flag when
+   `scrollbackRestore` is on and it starts the daemon itself; service-unit
+   daemons omit it), written to `last-screens.json` in the data directory
+   (created 0600 on Unix) and consumed once after a successful spawn. A hard
+   crash (`kill -9`) cannot be saved by the daemon, so the client's cached screen
+   supplies the divider text; with `scrollbackRestore` off the window neither
+   writes nor replays a screen.
 
 ## Evidence
 

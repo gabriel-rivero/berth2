@@ -458,15 +458,11 @@ impl AppState {
                 .copied()
                 .unwrap_or(0)
                 .min(saved_tabs.len().saturating_sub(1));
-            let mut first_surface: Option<String> = None;
             for tab in saved_tabs {
                 let cwd = (!tab.cwd.is_empty()).then_some(tab.cwd.as_str());
                 let result = self.spawn_into(&ws, leaf, cwd, tab.argv, tab.env, ops, false);
                 match result {
                     Ok(surface) => {
-                        if first_surface.is_none() {
-                            first_surface = Some(surface.id.clone());
-                        }
                         spawned.push((leaf.clone(), surface.id));
                     }
                     Err(error) => {
@@ -481,9 +477,9 @@ impl AppState {
             }
             if let Some(pane) = self.panes.get_mut(leaf) {
                 pane.active = active_index.min(pane.surfaces.len().saturating_sub(1));
-            }
-            if ws.active_surface.is_none() && first_surface.is_some() {
-                ws.active_surface = first_surface;
+                if ws.active_surface.is_none() {
+                    ws.active_surface = pane.surfaces.get(pane.active).cloned();
+                }
             }
         }
         self.workspaces.push(ws.clone());

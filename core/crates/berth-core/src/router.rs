@@ -2198,6 +2198,11 @@ mod tests {
             "only the active tab came back"
         );
         assert_eq!(pane_after.active, active_before, "active tab index changed");
+        assert_eq!(
+            ws.active_surface.as_deref(),
+            Some(pane_after.surfaces[pane_after.active].as_str()),
+            "the workspace selected the first tab instead of the saved active tab"
+        );
     }
 
     #[test]

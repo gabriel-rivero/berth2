@@ -78,6 +78,13 @@ pub fn current_uid() -> u32 {
     0
 }
 
+/// Bound blocking reads and writes on a stream. Used by clients that speak a
+/// request/response protocol without a separate reader thread.
+pub fn set_timeouts(stream: &LocalStream, timeout: Option<std::time::Duration>) -> io::Result<()> {
+    stream.set_recv_timeout(timeout)?;
+    stream.set_send_timeout(timeout)
+}
+
 /// Clone a stream so one task can read while another writes.
 pub fn try_clone(stream: &LocalStream) -> io::Result<LocalStream> {
     use interprocess::TryClone as _;

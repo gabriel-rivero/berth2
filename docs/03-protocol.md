@@ -394,7 +394,7 @@ file as the app socket. Clients send `hello` first and require
 stale daemon to `shutdown` and starts a replacement. Besides `hello`, `ping`, `spawn`,
 `attach`, `detach`, `write`, `resize`, `read_text`, `scrollback`, `pid_info`, `digest`,
 `close` and `list` (documented in `docs/16-durability.md`), the daemon exposes
-`take_last_screen {surface_id}` (returns and consumes a screen saved on clean shutdown) and
+`peek_last_screen {surface_id}` (non-consuming), `take_last_screen {surface_id}` (returns and consumes a screen saved on clean shutdown) and
 `shutdown {}` (saves screens only when `--save-screens` was passed, unlinks the socket,
 exits). The attach response is one snapshot followed by `output` and `exit` events on the
 same connection; when the connection ends, the client tries to start a replacement daemon
