@@ -2,7 +2,7 @@
 # Builds from the tag tarball. Needs a Rust toolchain (~10 min on a laptop).
 # For an install with no compiler, use PKGBUILD-bin instead.
 pkgname=berth
-pkgver=0.32.0
+pkgver=0.32.1
 pkgrel=1
 pkgdesc="Terminal workspace for running coding agents side by side"
 arch=('x86_64' 'aarch64')
