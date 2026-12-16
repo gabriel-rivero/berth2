@@ -12,8 +12,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{ClassType, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton,
+    NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{MainThreadMarker, NSString};
 use winit::event_loop::EventLoopProxy;
@@ -65,7 +65,7 @@ define_class!(
         }
 
         #[unsafe(method(berthStatusAction:))]
-        fn status_action(&self) {
+        fn status_action(&self, _sender: &NSStatusBarButton) {
             let tag = ATTENTION_TAG.load(Ordering::SeqCst) as isize;
             PROXY.with(|proxy| {
                 if let Some(proxy) = &*proxy.borrow() {
@@ -380,6 +380,11 @@ mod tests {
             rows.iter()
                 .all(|(_, row)| *row != Row::Entry(Entry::Separator))
         );
+    }
+
+    #[test]
+    fn given_the_menu_target_when_its_class_loads_then_every_action_selector_matches() {
+        let _ = MenuTarget::class();
     }
 
     #[test]

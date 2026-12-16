@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The portable window opens on macOS again.** The menu-bar attention item was
+  wired to a zero-argument `berthStatusAction:` handler, so loading the menu
+  target aborted the app at launch. The handler now takes the button AppKit
+  sends, and a test loads the class so a mismatched selector fails the suite.
+
 ## 0.32.1 — 2026-12-16
 
 ### Changed
