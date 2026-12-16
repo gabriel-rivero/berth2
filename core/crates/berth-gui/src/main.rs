@@ -2829,6 +2829,7 @@ impl Gui {
             log::line("menu: could not install the native Windows menu bar");
         }
         self.a11y = Some(accesskit_winit::Adapter::with_event_loop_proxy(
+            event_loop,
             &window,
             self.proxy.clone(),
         ));

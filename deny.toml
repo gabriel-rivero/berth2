@@ -21,15 +21,7 @@ targets = [
 # to be written down here with a reason rather than tolerated by accident.
 version = 2
 yanked = "warn"
-ignore = [
-  # quick-xml 0.30 arrives through zbus-lockstep (-> atspi-common -> accesskit_unix),
-  # which parses D-Bus introspection XML read from the local session bus — not from
-  # the terminal, not from the network. Both are memory-exhaustion class bugs. The
-  # fix needs zbus 5 -> zbus_xml 6 (quick-xml ^0.41); zbus_xml 5 still pins ^0.36,
-  # so the whole accessibility chain has to move. Tracked in 04-roadmap.md.
-  "RUSTSEC-2026-0194",
-  "RUSTSEC-2026-0195",
-]
+ignore = []
 
 [licenses]
 version = 2

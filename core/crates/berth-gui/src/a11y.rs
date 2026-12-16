@@ -6,7 +6,7 @@
 //! needs to read it and type into it. Per-cell structure would add nothing over
 //! that text.
 
-use accesskit::{Node, NodeId, Role, Tree, TreeUpdate};
+use accesskit::{Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
 pub const WINDOW_ID: NodeId = NodeId(0);
 pub const TERMINAL_ID: NodeId = NodeId(1);
@@ -156,7 +156,8 @@ pub fn tree(
 
     TreeUpdate {
         nodes,
-        tree: Some(Tree::new(WINDOW_ID)),
+        tree: Some(TreeInfo::new(WINDOW_ID)),
+        tree_id: TreeId::ROOT,
         focus: TERMINAL_ID,
     }
 }
@@ -183,6 +184,7 @@ mod tests {
         assert_eq!(node(&update, TERMINAL_ID).value(), Some("hello\nworld"));
         assert_eq!(update.focus, TERMINAL_ID);
         assert_eq!(update.tree.as_ref().map(|tree| tree.root), Some(WINDOW_ID));
+        assert_eq!(update.tree_id, TreeId::ROOT);
     }
 
     #[test]

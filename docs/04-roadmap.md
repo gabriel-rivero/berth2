@@ -395,14 +395,13 @@ script anywhere, **[B]** a `cargo` build, **[C]** macOS and the app running.
 | Third-party notices generated from the lockfile, plus `LICENSES/` with verified texts | [../THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), `make notices` |
 | `cargo-deny` gate: no GPL/AGPL-only dependency, no undeclared license, two known git sources | `deny.toml`, CI job `license` |
 | Schema freshness gate, so a committed contract cannot drift from the code | CI step `schema is current` |
-| Advisories fail the gate; two `quick-xml` DoS advisories are ignored with a written reason | `deny.toml` `[advisories]`, below |
+| Advisories fail the gate with no exceptions; the two `quick-xml` DoS advisories closed in 0.32.1 by moving the accessibility chain to zbus 5 (`accesskit` 0.25 / `accesskit_winit` 0.34) | `deny.toml` `[advisories]` |
 | RPM spec, Arch `-bin` package, one `install.sh` and a per-family dependency table | `packaging/rpm/`, `packaging/arch/`, `scripts/install.sh`, [15-install.md](15-install.md) |
 
 ### Remainder, in priority order
 
 | Item | Tag | Why it is next |
 | --- | --- | --- |
-| Move the accessibility chain to zbus 5 / zbus_xml 6 so `quick-xml` ≥ 0.41 replaces the two ignored advisory versions | **[B]** | The only ignored advisories in the tree; zbus_xml 5 still pins `^0.36`, so `atspi` and `accesskit_unix` move first |
 | Build a Linux aarch64 asset, so the `PKGBUILD-bin` sums stop being `SKIP` for that arch and `install.sh` does not fall back to the tarball | **[B]** | Releases ship Linux only for x86_64 today; the packaging already has the slots |
 | Regenerate the notices when the lockfile changes, and gate it in CI | **[A]** | `make notices` is manual today; a bumped lockfile with stale notices is a legal drift |
 

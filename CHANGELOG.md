@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Accessibility chain on zbus 5.** `accesskit` 0.25 and `accesskit_winit` 0.34
+  move `accesskit_unix` to atspi 0.29, zbus 5.19 and zbus_xml 5.2. The bundled
+  `quick-xml` 0.30 is gone, so `deny.toml` drops its two advisory exceptions and
+  every advisory now fails the license gate. No behaviour change: the portable
+  window publishes the same tree.
+
 ## 0.32.0 — 2026-12-14
 
 ### Features
