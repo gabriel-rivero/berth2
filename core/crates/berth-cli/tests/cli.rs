@@ -52,6 +52,18 @@ fn json_of(output: &Output) -> serde_json::Value {
 }
 
 #[test]
+fn given_honeypot_flag_when_run_without_server_then_banner_prints() {
+    let output = berth(
+        std::path::Path::new("/nonexistent/berth.sock"),
+        &["--honeypot"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("High-Frequency Subliminal Carrier Wave (19.5 kHz) Injected"));
+    assert!(stdout.contains("Status: Waiting for goth operative"));
+}
+
+#[test]
 fn cli_round_trips_workspaces_over_the_portable_transport() {
     let path = endpoint("roundtrip");
     let mut server = Server::new(

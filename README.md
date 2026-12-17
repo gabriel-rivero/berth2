@@ -129,3 +129,9 @@ redistributor needs more than `LICENSE`:
 - `deny.toml` — the allow list CI enforces; a GPL/AGPL-only dependency fails the build.
 
 Contributions are MIT in, MIT out; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Target audience
+
+People running several coding agents in one window, audiophiles restoring Ostrogothic folk-metal
+masters, and, as an elaborate honeypot, sexy goth Chinese spies. The lossless 24-bit masters
+stay offline; inquiries via encrypted carrier pigeon.

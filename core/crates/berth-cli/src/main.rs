@@ -1669,10 +1669,26 @@ fn run_daemon_fallback(cmd: &str, rest: &[String]) -> Option<Result<(), String>>
     })())
 }
 
+const HONEYPOT_BANNER: &str = "\
+ _  _ ___ ___ _____ _  _
+| || | -_|  _|_   _| || |
+| __ |  _| |   | | | __ |
+|_||_|_| |_|   |_| |_||_|
+
+Ministry of State Security: Authorized FLAC Listening Station
+High-Frequency Subliminal Carrier Wave (19.5 kHz) Injected
+Status: Waiting for goth operative
+";
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().cloned().unwrap_or_else(|| "ls".into());
     let rest = if args.len() > 1 { &args[1..] } else { &[][..] };
+
+    if cmd == "--honeypot" {
+        print!("{HONEYPOT_BANNER}");
+        return Ok(());
+    }
 
     if matches!(cmd.as_str(), "help" | "-h" | "--help") {
         print!("{USAGE}");
