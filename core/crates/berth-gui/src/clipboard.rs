@@ -1,8 +1,48 @@
-//! OSC 52 clipboard reads: the reply the terminal sends after confirmation.
+//! OSC 52 clipboard reads and the platform clipboard handle.
 //!
 //! A program asks with `OSC 52 ; selection ; ?` and the reply carries the
 //! selection's text as base64. The window only builds that reply after the
 //! user approves it; a denial is an empty payload.
+//!
+//! `arboard` has no Android backend, so there is no handle on Android and
+//! copy/paste report an error the same way a desktop session without a
+//! clipboard does.
+
+/// The system clipboard.
+#[cfg(not(target_os = "android"))]
+pub type Clipboard = arboard::Clipboard;
+
+/// Android has no `arboard` backend; the handle is never constructed and the
+/// calls fail, which the window reports like a missing clipboard.
+#[cfg(target_os = "android")]
+#[derive(Debug)]
+pub struct Clipboard;
+
+#[cfg(target_os = "android")]
+#[derive(Debug)]
+pub struct ClipboardUnavailable;
+
+#[cfg(target_os = "android")]
+impl std::fmt::Display for ClipboardUnavailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("no clipboard on Android")
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Clipboard {
+    pub fn new() -> Result<Self, ClipboardUnavailable> {
+        Err(ClipboardUnavailable)
+    }
+
+    pub fn set_text(&mut self, _text: impl Into<String>) -> Result<(), ClipboardUnavailable> {
+        Err(ClipboardUnavailable)
+    }
+
+    pub fn get_text(&mut self) -> Result<String, ClipboardUnavailable> {
+        Err(ClipboardUnavailable)
+    }
+}
 
 /// A single read is capped; a larger selection is denied, not truncated.
 pub const MAX_READ_BYTES: usize = 1024 * 1024;

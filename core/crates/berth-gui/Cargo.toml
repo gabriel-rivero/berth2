@@ -5,11 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Minimal Linux/Windows window for Berth"
+description = "Portable window for Berth (Linux, Windows, macOS, Android)"
 
 [[bin]]
 name = "berth-gui"
-path = "src/main.rs"
+path = "src/bin/berth-gui.rs"
+test = false
+
+# The library is the window itself. Desktop runs it from `src/bin/berth-gui.rs`;
+# Android loads it as a `cdylib` and enters through `android_main`.
+[lib]
+name = "berth_gui"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 berth-core = { path = "../berth-core" }
@@ -17,21 +25,26 @@ berth-headless = { path = "../berth-headless", features = ["wezterm-backend"] }
 berth-server = { path = "../berth-server" }
 serde = { workspace = true }
 serde_json.workspace = true
-winit.workspace = true
+winit = { workspace = true, features = ["android-native-activity"] }
 softbuffer.workspace = true
 cosmic-text.workspace = true
 fontdb.workspace = true
-arboard.workspace = true
 accesskit.workspace = true
 accesskit_winit.workspace = true
 ctrlc.workspace = true
 png = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+regex.workspace = true
+global-hotkey = "0.10.0"
+
+# This pair has desktop backends only: arboard talks to X11/Wayland/macOS/Windows
+# clipboards and rfd to those platforms' file dialogs, neither has an Android
+# implementation. The window keeps a stub clipboard and no picker there.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard.workspace = true
 # Native file picker for the wallpaper path. No GTK: the Linux backend talks to
 # the XDG desktop portal, so the window keeps its "no GTK headers" rule.
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
-regex.workspace = true
-global-hotkey = "0.10.0"
 
 [build-dependencies]
 # Embeds packaging/berth.ico as the executable's icon resource on Windows.

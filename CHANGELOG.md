@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **Android arm64 build.** `berth-gui` builds as a `cdylib` for
+  `aarch64-linux-android` and loads into a `NativeActivity` shell
+  (`android-activity`, no Java code). CI builds and packages it on every push
+  and publishes `berth-gui-<version>-android-arm64.apk` beside the desktop
+  archives, signed with a debug key for sideloading. Touch taps drive the
+  pointer, a two-finger drag scrolls, state lives under the activity's files
+  directory, and the window hosts its PTYs in-process because an APK cannot
+  exec `berthd`. Build and packaging are verified locally; no device or
+  emulator has exercised the runtime yet. Clipboard and the wallpaper picker
+  are compiled out until Android backends exist, and soft-keyboard typing is
+  not yet reliable on `NativeActivity`.
+
 ## 0.32.2 — 2026-12-16
 
 ### Fixed

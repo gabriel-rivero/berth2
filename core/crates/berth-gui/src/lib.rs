@@ -1,4 +1,4 @@
-//! Berth's portable window: Linux, Windows and macOS on one shell.
+//! Berth's portable window: Linux, Windows, macOS and Android on one shell.
 //!
 //! `winit` owns the window and input, `softbuffer` presents a CPU buffer, and
 //! [`font`] rasterises real system fonts. The terminal engine, session and
@@ -8,10 +8,6 @@
 //! The core is the only source of truth: panes, tabs, workspaces, agents and
 //! notifications all come from `AppState`, and every user action goes back
 //! through `berth_core::dispatch` so events are emitted on one path.
-
-// A double-click must not open a console window; `console::attach_parent_console`
-// reconnects to a terminal when the binary is started from one.
-#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -25,6 +21,7 @@ use berth_core::{
     AppState, CoreError, Notification, PidInfo, ReadScope, Readback, Request, Response,
     SpawnRequest, Spawned, SurfaceOps, paths,
 };
+#[cfg(not(target_os = "android"))]
 use berth_headless::attach::SurfaceClient;
 use berth_headless::host::SurfaceHost;
 use berth_headless::keys::{KeyAction, KeyInput};
@@ -126,7 +123,7 @@ const PNG_DELAY: Duration = Duration::from_millis(700);
 /// sidebar and tab labels. Points, before the display scale.
 const CHROME_FONT_SIZE: f32 = 13.0;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Args {
     socket: Option<PathBuf>,
     mode: Option<SocketMode>,
@@ -136,6 +133,7 @@ struct Args {
     smoke_png: Option<PathBuf>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Args {
     fn parse() -> Result<Self, String> {
         let mut args = std::env::args().skip(1);
@@ -210,6 +208,7 @@ impl Args {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn print_help() {
     println!(
         "berth-gui {}\n\
@@ -338,6 +337,7 @@ fn portable_data_dir() {
 }
 
 /// Everything needed to start `berthd` detached, kept by the recovery hook.
+#[cfg(not(target_os = "android"))]
 struct DaemonLaunch {
     mode: SocketMode,
     scrollback_lines: usize,
@@ -348,6 +348,7 @@ struct DaemonLaunch {
 
 /// Start `berthd` beside this executable. Returns false when the binary is
 /// absent or the OS refuses the spawn.
+#[cfg(not(target_os = "android"))]
 fn spawn_daemon(launch: &DaemonLaunch, path: &std::path::Path) -> bool {
     let Some(exe) = std::env::current_exe().ok().map(|exe| {
         exe.with_file_name(if cfg!(windows) {
@@ -405,6 +406,7 @@ fn spawn_daemon(launch: &DaemonLaunch, path: &std::path::Path) -> bool {
 /// Connect to the surface daemon, starting `berthd` beside this executable if
 /// it is not running. A daemon that speaks an older protocol is asked to shut
 /// down cleanly and replaced. `None` falls back to an in-process host.
+#[cfg(not(target_os = "android"))]
 fn remote_host(
     config: &Config,
     mode: SocketMode,
@@ -460,6 +462,7 @@ fn remote_host(
     None
 }
 
+#[cfg(not(target_os = "android"))]
 fn configure_client(
     client: &Arc<SurfaceClient>,
     config: &Config,
@@ -487,10 +490,61 @@ fn configure_client(
     }));
 }
 
-fn main() {
+#[cfg(target_os = "android")]
+type AndroidApp = winit::platform::android::activity::AndroidApp;
+#[cfg(not(target_os = "android"))]
+type AndroidApp = ();
+
+/// Android has no `$HOME` and no login shell list. The window's writable state
+/// lives under the activity's internal files directory and the platform shell is
+/// `/system/bin/sh`.
+#[cfg(target_os = "android")]
+fn configure_android(app: &AndroidApp) {
+    let Some(files) = app.internal_data_path() else {
+        return;
+    };
+    let data = files.join("berth");
+    let _ = std::fs::create_dir_all(&data);
+    // SAFETY: called at the start of `android_main`, before any Rust thread is
+    // spawned by the window, font preload, socket server or PTY host.
+    unsafe {
+        std::env::set_var("HOME", &files);
+        std::env::set_var("BERTH_DATA_DIR", &data);
+        std::env::set_var("BERTH_SOCKET_PATH", data.join("berth.sock"));
+        std::env::set_var("BERTH_TOKEN_FILE", data.join("token"));
+        if std::env::var_os("SHELL").is_none() {
+            std::env::set_var("SHELL", "/system/bin/sh");
+        }
+        if std::env::var_os("PATH").is_none() {
+            std::env::set_var("PATH", "/system/bin:/system/xbin:/product/bin:/vendor/bin");
+        }
+    }
+    let _ = std::env::set_current_dir(&files);
+}
+
+/// Desktop entry: the portable window starts from `main`.
+#[cfg(not(target_os = "android"))]
+pub fn run() {
+    start(());
+}
+
+/// Android entry: `android-activity` calls this on its own thread after
+/// `Activity.onCreate`, and winit needs the `AndroidApp` to build the loop.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub fn android_main(app: AndroidApp) {
+    configure_android(&app);
+    start(app);
+}
+
+#[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+fn start(app: AndroidApp) {
     console::attach_parent_console();
     #[cfg(target_os = "macos")]
     portable_data_dir();
+    // The Android process is started by the framework with its own argv; only
+    // desktop launchers pass window flags.
+    #[cfg(not(target_os = "android"))]
     let args = match Args::parse() {
         Ok(args) => args,
         Err(error) => {
@@ -498,6 +552,8 @@ fn main() {
             std::process::exit(2);
         }
     };
+    #[cfg(target_os = "android")]
+    let args = Args::default();
 
     let (mut config, warning) = Config::load();
     Config::ensure_agents_guide();
@@ -555,11 +611,17 @@ fn main() {
         log::line(message);
         eprintln!("berth-gui: {message}");
     }
-    let host = match if mode == SocketMode::Off {
+    // An Android app cannot exec a sibling `berthd` from its APK, so the window
+    // hosts its PTYs in-process there.
+    #[cfg(target_os = "android")]
+    let remote = None;
+    #[cfg(not(target_os = "android"))]
+    let remote = if mode == SocketMode::Off {
         None
     } else {
         remote_host(&config, mode, &token)
-    } {
+    };
+    let host = match remote {
         Some(host) => host,
         None => {
             let host = SurfaceHost::local(PtyHost::with_engine(
@@ -584,7 +646,13 @@ fn main() {
     // PowerShell 7 when it is installed, and `cmd.exe` otherwise.
     host.set_default_shell(shells::effective(&config.shell));
 
-    let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        builder.with_android_app(app);
+    }
+    let event_loop = match builder.build() {
         Ok(event_loop) => event_loop,
         Err(error) => {
             eprintln!("berth-gui: event loop: {error}");
@@ -734,7 +802,7 @@ fn main() {
         chrome_font: None,
         font_job: None,
         chrome_job: None,
-        clipboard: arboard::Clipboard::new().ok(),
+        clipboard: clipboard::Clipboard::new().ok(),
         smoke: args.smoke_ms.map(Duration::from_millis),
         smoke_png: args.smoke_png,
         started: Instant::now(),
@@ -771,6 +839,9 @@ fn main() {
         sessions: Vec::new(),
         sessions_at: None,
         mouse_down: None,
+        touch_ids: HashSet::new(),
+        touch_pointer: None,
+        touch_last_y: HashMap::new(),
         preedit: None,
         a11y: None,
         a11y_active: false,
@@ -1380,7 +1451,7 @@ struct Gui {
     chrome_font: Option<FontRenderer>,
     font_job: Option<font::FontSlot>,
     chrome_job: Option<font::FontSlot>,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Option<clipboard::Clipboard>,
     smoke: Option<Duration>,
     smoke_png: Option<PathBuf>,
     started: Instant,
@@ -1434,6 +1505,13 @@ struct Gui {
     last_sweep: Instant,
     /// Button currently held, for drag reports and local selection.
     mouse_down: Option<MouseButton>,
+    /// Touches currently down, so the pointer and two-finger scroll know how
+    /// many fingers are on the glass.
+    touch_ids: HashSet<u64>,
+    /// The single finger driving the mouse pointer, when one is down.
+    touch_pointer: Option<u64>,
+    /// Last y of each finger, in physical pixels, for two-finger scroll deltas.
+    touch_last_y: HashMap<u64, f64>,
     /// Composing text from an input method, shown at the cursor until commit.
     preedit: Option<String>,
     a11y: Option<accesskit_winit::Adapter>,
@@ -1504,7 +1582,7 @@ struct Gui {
     /// The last few clipboards, in memory only.
     paste_history: paste_history::PasteHistory,
     /// The registered global hotkey. Kept only so the manager lives for the
-    /// session — dropping it unregisters the chord — so it is never read.
+    /// session: dropping it unregisters the chord, so it is never read.
     _hotkey: Option<global_hotkey::GlobalHotKeyManager>,
     /// The quick window the hotkey asked for, until its native window exists.
     quick_pending: Option<String>,
@@ -1896,6 +1974,7 @@ impl ApplicationHandler<UserEvent> for Gui {
                     self.request_redraw();
                 }
             }
+            WindowEvent::Touch(touch) => self.touch(touch),
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = (position.x, position.y);
                 if self.mouse_down.is_some() && self.report_motion() {
@@ -1917,34 +1996,7 @@ impl ApplicationHandler<UserEvent> for Gui {
                 state: ElementState::Released,
                 button,
                 ..
-            } => {
-                if self.report_button(button, true) {
-                    self.mouse_down = None;
-                    self.request_redraw();
-                    return;
-                }
-                self.mouse_down = None;
-                if button != MouseButton::Left {
-                    self.request_redraw();
-                    return;
-                }
-                if let Drag::Tab {
-                    surface_id,
-                    pane_id,
-                    start_x,
-                } = std::mem::replace(&mut self.drag, Drag::None)
-                {
-                    let end_x = self.pointer.0.max(0.0) as usize;
-                    self.finish_tab_drag(&surface_id, &pane_id, start_x, end_x);
-                }
-                if let Some(surface_id) = self.active_surface()
-                    && let Some(selection) = self.selection.get_mut(&surface_id)
-                {
-                    selection.dragging = false;
-                }
-                self.copy_on_select();
-                self.request_redraw();
-            }
+            } => self.mouse_released(button),
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             // A drop types the paths into the pane under the pointer, the way
             // a user would: there is no way to hand a file to the program.
@@ -4950,6 +5002,90 @@ impl Gui {
             _ => {}
         }
         self.request_redraw();
+    }
+
+    fn mouse_released(&mut self, button: MouseButton) {
+        if self.report_button(button, true) {
+            self.mouse_down = None;
+            self.request_redraw();
+            return;
+        }
+        self.mouse_down = None;
+        if button != MouseButton::Left {
+            self.request_redraw();
+            return;
+        }
+        if let Drag::Tab {
+            surface_id,
+            pane_id,
+            start_x,
+        } = std::mem::replace(&mut self.drag, Drag::None)
+        {
+            let end_x = self.pointer.0.max(0.0) as usize;
+            self.finish_tab_drag(&surface_id, &pane_id, start_x, end_x);
+        }
+        if let Some(surface_id) = self.active_surface()
+            && let Some(selection) = self.selection.get_mut(&surface_id)
+        {
+            selection.dragging = false;
+        }
+        self.copy_on_select();
+        self.request_redraw();
+    }
+
+    /// Touch input: one finger is the mouse pointer and a press; a second
+    /// finger turns the gesture into a scroll, because a phone has no wheel.
+    /// The desktop mouse path has no touch source, so this is shared by every
+    /// platform that reports touches.
+    fn touch(&mut self, touch: winit::event::Touch) {
+        use winit::event::TouchPhase;
+        self.pointer = (touch.location.x, touch.location.y);
+        match touch.phase {
+            TouchPhase::Started => {
+                self.touch_ids.insert(touch.id);
+                self.touch_last_y.insert(touch.id, touch.location.y);
+                if self.touch_ids.len() == 1 {
+                    self.touch_pointer = Some(touch.id);
+                    self.mouse_pressed(MouseButton::Left);
+                } else if self.touch_pointer.take().is_some() {
+                    self.mouse_released(MouseButton::Left);
+                }
+                self.request_redraw();
+            }
+            TouchPhase::Moved => {
+                let last = self.touch_last_y.insert(touch.id, touch.location.y);
+                if self.touch_ids.len() >= 2 {
+                    // Positive wheel y scrolls toward newer output; a finger
+                    // moving up (y decreasing) reveals newer output.
+                    if let Some(last) = last {
+                        let dy = touch.location.y - last;
+                        if dy != 0.0 {
+                            self.wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                                0.0, dy,
+                            )));
+                        }
+                    }
+                    return;
+                }
+                if self.touch_pointer == Some(touch.id) {
+                    if self.mouse_down.is_some() && self.report_motion() {
+                        return;
+                    }
+                    self.drag_to_pointer();
+                    self.update_cursor_icon();
+                    self.request_redraw();
+                }
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.touch_ids.remove(&touch.id);
+                self.touch_last_y.remove(&touch.id);
+                if self.touch_pointer == Some(touch.id) {
+                    self.touch_pointer = None;
+                    self.mouse_released(MouseButton::Left);
+                }
+                self.request_redraw();
+            }
+        }
     }
 
     fn middle_pressed(&mut self, point: (usize, usize)) {

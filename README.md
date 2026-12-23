@@ -1,7 +1,8 @@
 # Berth
 
 A terminal workspace for running coding agents side by side — a Rust core and one portable
-window on Linux, macOS and Windows, with a typed agent lifecycle and a push-based protocol.
+window on Linux, macOS, Windows and Android (arm64), with a typed agent lifecycle and a
+push-based protocol.
 
 Status: 0.31.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
 [docs/README.md](docs/README.md).
@@ -15,8 +16,9 @@ of Claude Code, Copilot, opencode and Command Code are found on disk and resumed
 in their own directory, with their own launch flags.
 
 **The window.** `berth-gui` is one Rust window (winit + softbuffer + cosmic-text, no GPU) on all
-three platforms: a selectable VT engine (`vt100` builtin or Alacritty), ligatures, real system
-fonts with emoji, scrollback with regex search, selection and copy mode, per-pane tabs and a
+four platforms (Android is a sideload APK): a selectable VT engine (`vt100` builtin or
+Alacritty), ligatures, real system fonts with emoji, scrollback with regex search,
+selection and copy mode, per-pane tabs and a
 workspace sidebar with groups, agent rows and progress, the command palette, the attention
 panel, settings, and per-workspace cost and token meters. Terminals live in `berthd`, a
 detached host that keeps them across a window restart: the window starts it, attaches over its
@@ -24,7 +26,7 @@ own socket, and adopts the live surface after a relaunch or an update
 ([docs/16-durability.md](docs/16-durability.md)). On Windows it is an installed
 application — native `HMENU` menu bar, tray icon with desktop notifications, taskbar progress
 and jump list, per-user MSI with the CLI on PATH. Linux releases ship a Debian package and an
-Arch PKGBUILD.
+Arch PKGBUILD; Android ships a sideload APK (`berth-gui-*-android-arm64.apk`).
 
 **macOS.** Releases still carry the AppKit app (macOS 14+, Apple Silicon, ad-hoc signed) — the
 only build with Ghostty's emulation and renderer. It went into maintenance at 0.30.0: fixes

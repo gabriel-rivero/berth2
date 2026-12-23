@@ -221,10 +221,75 @@ jobs:
             berth-*.msi
           retention-days: 7
 
+  # The portable window on Android: the same Rust window built as a cdylib and
+  # loaded by a NativeActivity shell (no Java), signed with a debug key and
+  # attached to tagged releases beside the desktop archives.
+  android:
+    name: android (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: android
+      - name: toolchain
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          # The runner image ships an Android SDK, but not always the platform and
+          # build-tools the packaging script reads; install them when absent.
+          if ! ls -d "$sdk"/build-tools/*/aapt >/dev/null 2>&1 \
+            || ! ls -d "$sdk"/platforms/android-*/android.jar >/dev/null 2>&1; then
+            yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-34" "build-tools;34.0.0"
+          fi
+          ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          if [ -z "$ndk" ] || [ ! -d "$ndk/toolchains/llvm/prebuilt/linux-x86_64" ]; then
+            ndk="$(ls -d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          if [ -z "$ndk" ] || [ ! -d "$ndk/toolchains/llvm/prebuilt/linux-x86_64" ]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+            ndk="$sdk/ndk/28.2.13676358"
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+      - name: build
+        working-directory: core
+        run: |
+          tc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          env CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tc/bin/aarch64-linux-android26-clang" \
+            'CC_aarch64-linux-android'="$tc/bin/aarch64-linux-android26-clang" \
+            'CC_aarch64_linux_android'="$tc/bin/aarch64-linux-android26-clang" \
+            'AR_aarch64_linux_android'="$tc/bin/llvm-ar" \
+            cargo build --release --target aarch64-linux-android -p berth-gui --lib
+      - name: package
+        shell: bash
+        run: |
+          # Untagged builds use 0.0.0 so the packaging script still runs on every
+          # push instead of only when a release is cut.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0"
+          fi
+          ./packaging/android/build-apk.sh "$version" \
+            core/target/aarch64-linux-android/release/libberth_gui.so dist
+          cp dist/berth-gui-*.apk .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-android-arm64
+          path: berth-gui-*.apk
+          retention-days: 7
+
   # One publish step, only after the app and every portable archive built. A
   # tag that loses a runner must not publish a release missing a platform.
   portable-release:
-    needs: [app, portable]
+    needs: [app, portable, android]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -261,6 +326,11 @@ jobs:
             echo "%LOCALAPPDATA%\\Programs\\Berth with a Start Menu entry and the"
             echo "\`berth\` CLI on PATH. The MSI is unsigned: SmartScreen may warn,"
             echo "and the portable ZIP is the way to avoid the prompt."
+            echo
+            echo "Android: \`berth-gui-*-android-arm64.apk\` is an early port of the"
+            echo "portable window in a NativeActivity shell (minSdk 26), signed with a"
+            echo "debug key for sideloading. Touch taps and two-finger scroll are wired;"
+            echo "soft-keyboard typing is not reliable yet, and no device is exercised in CI."
             echo
           } > release-notes.md
           awk -v ver="$version" '

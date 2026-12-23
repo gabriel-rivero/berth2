@@ -14,12 +14,14 @@ use std::path::PathBuf;
 /// The extensions the decoder can actually read. `image` is built with only its
 /// `png` and `jpeg` features, so offering anything else would let the user pick
 /// a file that then silently fails to draw.
+#[cfg(not(target_os = "android"))]
 const EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
 
 /// Ask for one image. `start` is the directory to open in, if it exists.
 ///
 /// Returns `None` when the user cancels, so cancelling never clears a working
-/// wallpaper.
+/// wallpaper. Android has no `rfd` backend, so there is no picker there.
+#[cfg(not(target_os = "android"))]
 pub fn pick(start: Option<&std::path::Path>) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new()
         .set_title("Choose a wallpaper")
@@ -28,6 +30,11 @@ pub fn pick(start: Option<&std::path::Path>) -> Option<PathBuf> {
         dialog = dialog.set_directory(directory);
     }
     dialog.pick_file()
+}
+
+#[cfg(target_os = "android")]
+pub fn pick(_start: Option<&std::path::Path>) -> Option<PathBuf> {
+    None
 }
 
 /// The directory a picker should open in: the current wallpaper's own folder if

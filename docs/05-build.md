@@ -302,6 +302,42 @@ owns the terminals; the CLI is what `berth run`, `hooks install` and the socket 
 - **Local check:** `packaging/debian/build-deb.sh VERSION` after building the
   Linux binaries, or `makepkg -si` from `packaging/arch` on Arch.
 
+## Packaging Android
+
+The APK is the portable window compiled for `aarch64-linux-android` and loaded by a
+`NativeActivity` shell (`android-activity`); it carries no Java code. The window hosts its
+PTYs in-process because an APK cannot exec a sibling `berthd`, state lives under the
+activity's internal files directory, and the default shell is `/system/bin/sh`. Fonts are
+read from `/system/fonts` directly: `fontdb` ships no Android directory list. Clipboard
+(`arboard`) and the wallpaper picker (`rfd`) have no Android backend and are compiled out.
+
+Requirements: NDK r28c (the tested one; `openpty` needs API 23), SDK platform 34 and
+build-tools 34 (`aapt`, `zipalign`, `apksigner`), and the Rust target
+`aarch64-linux-android`:
+
+```sh
+rustup target add aarch64-linux-android
+tc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+(cd core && env CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tc/bin/aarch64-linux-android26-clang" \
+  CC_aarch64_linux_android="$tc/bin/aarch64-linux-android26-clang" \
+  cargo build --release --target aarch64-linux-android -p berth-gui --lib)
+./packaging/android/build-apk.sh 0.32.2 \
+  core/target/aarch64-linux-android/release/libberth_gui.so dist
+```
+
+`build-apk.sh VERSION [SO_PATH] [OUT_DIR]` packages the `.so` into
+`berth-gui-<version>-android-arm64.apk` and signs it with an ephemeral debug key unless
+`ANDROID_KEYSTORE` (plus `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_PASS`)
+is set. The manifest targets API 34 with minSdk 26, and `ANDROID_HOME` plus
+`ANDROID_BUILD_TOOLS` / `ANDROID_JAR` locate the SDK tools.
+
+The CI `android` job builds and packages on every push and attaches the APK to every tagged
+release. Neither a device nor an emulator has exercised the runtime yet. The window maps one
+finger to the pointer (tap and drag) and a two-finger drag to the scroll wheel; a hardware
+keyboard feeds the terminal through the normal key path. The soft keyboard is requested
+(`set_ime_allowed`), but `android-activity` 0.6 has no IME text channel for `NativeActivity`
+(`text_input_state` is a no-op; GameActivity is the path with real text input).
+
 ## Packaging Windows
 
 `core` builds `berth-gui.exe`, `berth.exe` and `berthd.exe` with no dependency beyond the MSVC

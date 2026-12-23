@@ -462,10 +462,28 @@ fn shared_database() -> (String, fontdb::Database) {
     static SHARED: std::sync::OnceLock<(String, fontdb::Database)> = std::sync::OnceLock::new();
     SHARED
         .get_or_init(|| {
-            let system = FontSystem::new();
+            let system = system_fonts();
             (system.locale().to_string(), system.db().clone())
         })
         .clone()
+}
+
+#[cfg(not(target_os = "android"))]
+fn system_fonts() -> FontSystem {
+    FontSystem::new()
+}
+
+/// `fontdb` has no Android system-font directory list. The platform ships its
+/// faces in `/system/fonts`; product and vendor overlays are usually symlinks
+/// or extra faces. The locale is fixed because Android does not export `LANG`
+/// the way a desktop shell does.
+#[cfg(target_os = "android")]
+fn system_fonts() -> FontSystem {
+    let mut database = fontdb::Database::new();
+    for directory in ["/system/fonts", "/product/fonts", "/vendor/fonts"] {
+        database.load_fonts_dir(directory);
+    }
+    FontSystem::new_with_locale_and_db("en-US".to_string(), database)
 }
 
 impl FontRenderer {
