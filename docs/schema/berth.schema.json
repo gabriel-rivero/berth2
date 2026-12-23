@@ -1343,5 +1343,5 @@
     "type": "object"
   },
   "title": "Berth protocol v1",
-  "version": "0.32.2"
+  "version": "0.33.0"
 }

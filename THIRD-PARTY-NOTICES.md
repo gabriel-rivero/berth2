@@ -198,15 +198,15 @@ the pinned commit.
 
 ## License texts
 
-- Apache-2.0: [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) — copied from `cc-1.11.1/LICENSE-APACHE`
-- BSD-2-Clause: [`LICENSES/BSD-2-Clause.txt`](LICENSES/BSD-2-Clause.txt) — copied from `zerocopy-0.8.63/LICENSE-BSD`
-- BSD-3-Clause: [`LICENSES/BSD-3-Clause.txt`](LICENSES/BSD-3-Clause.txt) — copied from `num_enum_derive-0.7.6/LICENSE-BSD`
-- BSL-1.0: [`LICENSES/BSL-1.0.txt`](LICENSES/BSL-1.0.txt) — copied from `error-code-3.4.0/LICENSE`
-- ISC: [`LICENSES/ISC.txt`](LICENSES/ISC.txt) — copied from `hyper-rustls-0.27.10/LICENSE-ISC`
-- MIT: [`LICENSES/MIT.txt`](LICENSES/MIT.txt) — copied from `cc-1.11.1/LICENSE-MIT`
-- MPL-2.0: [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt) — copied from `cssparser-0.37.0/LICENSE`
-- Unicode-3.0: [`LICENSES/Unicode-3.0.txt`](LICENSES/Unicode-3.0.txt) — copied from `unicode-ident-1.0.24/LICENSE-UNICODE`
-- Zlib: [`LICENSES/Zlib.txt`](LICENSES/Zlib.txt) — copied from `zune-core-0.5.4/LICENSE-ZLIB`
+- Apache-2.0: [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) — copied from `shlex-2.0.1/LICENSE-APACHE`
+- BSD-2-Clause: [`LICENSES/BSD-2-Clause.txt`](LICENSES/BSD-2-Clause.txt) — copied from `zerocopy-derive-0.8.63/LICENSE-BSD`
+- BSD-3-Clause: [`LICENSES/BSD-3-Clause.txt`](LICENSES/BSD-3-Clause.txt) — copied from `num_enum-0.7.6/LICENSE-BSD`
+- BSL-1.0: [`LICENSES/BSL-1.0.txt`](LICENSES/BSL-1.0.txt) — copied from `https://www.boost.org/LICENSE_1_0.txt`
+- ISC: [`LICENSES/ISC.txt`](LICENSES/ISC.txt) — copied from `libloading-0.8.9/LICENSE`
+- MIT: [`LICENSES/MIT.txt`](LICENSES/MIT.txt) — copied from `shlex-2.0.1/LICENSE-MIT`
+- MPL-2.0: [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt) — copied from `https://www.mozilla.org/media/MPL/2.0/index.txt`
+- Unicode-3.0: [`LICENSES/Unicode-3.0.txt`](LICENSES/Unicode-3.0.txt) — copied from `unicode-ident-1.0.27/LICENSE-UNICODE`
+- Zlib: [`LICENSES/Zlib.txt`](LICENSES/Zlib.txt) — copied from `zune-core-0.5.3/LICENSE-ZLIB`
 
 Not bundled because no verbatim copy was available offline; the canonical text is the authority:
 
