@@ -286,33 +286,89 @@ jobs:
           path: berth-gui-*.apk
           retention-days: 7
 
-  # One publish step, only after the app and every portable archive built. A
-  # tag that loses a runner must not publish a release missing a platform.
+  # One publish step, on every tag. Each platform job uploads its own artifact;
+  # this job collects whatever exists and publishes it, so a cancelled or failed
+  # macOS runner does not hide the Linux, Windows and Android builds. A run that
+  # produced no artifact at all fails instead of creating an empty release.
   portable-release:
     needs: [app, portable, android]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v')
     steps:
       - uses: actions/checkout@v7
+      # A named download for an artifact the run never uploaded fails this step;
+      # continue-on-error keeps the missing platform a gap, not a failed release.
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
-          pattern: Berth-*
-          merge-multiple: true
+          name: Berth-${{ github.sha }}
           path: dist
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
-          pattern: portable-*
-          merge-multiple: true
+          name: portable-linux-x86_64
           path: dist
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: portable-macos-aarch64
+          path: dist
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: portable-windows-x86_64
+          path: dist
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: portable-android-arm64
+          path: dist
+      - name: check artifacts
+        shell: bash
+        run: |
+          # Named downloads extract directly into dist; flatten any artifact
+          # directory left behind so the release attaches files, not folders.
+          for dir in dist/*/; do
+            if [ -d "$dir" ]; then
+              mv "$dir"* dist/ 2>/dev/null || true
+              rmdir "$dir" 2>/dev/null || true
+            fi
+          done
+          ls -la dist || true
+          if ! compgen -G "dist/*" >/dev/null; then
+            echo "::error::no release artifacts were produced; refusing to publish an empty release"
+            exit 1
+          fi
+          missing=()
+          for pattern in 'berth-gui-*-linux-*' 'berth_*.deb' 'berth-*.rpm' \
+            'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
+            'berth-gui-*-macos-*' 'Berth-*.zip'; do
+            if ! compgen -G "dist/$pattern" >/dev/null; then
+              missing+=("$pattern")
+            fi
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::warning::release artifacts missing this run: ${missing[*]}"
+          fi
       - name: release notes
+        shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
+          missing=()
+          for pattern in 'berth-gui-*-linux-*' 'berth-gui-*-windows-*' \
+            'berth-gui-*-android-*' 'berth-gui-*-macos-*' 'Berth-*.zip'; do
+            if ! compgen -G "dist/$pattern" >/dev/null; then
+              missing+=("$pattern")
+            fi
+          done
           {
-            echo "Berth ${GITHUB_REF_NAME} — macOS 14+, Apple Silicon."
+            echo "Berth ${GITHUB_REF_NAME}."
             echo
-            echo "Download \`Berth-*.zip\`, unzip, then right-click and Open the first"
-            echo "time (the app is ad-hoc signed, not notarized)."
-            echo
+            if compgen -G "dist/Berth-*.zip" >/dev/null; then
+              echo "macOS app: download \`Berth-*.zip\`, unzip, then right-click and Open"
+              echo "the first time (the app is ad-hoc signed, not notarized)."
+              echo
+            fi
             echo "The portable window is in \`berth-gui-*\` (Linux/Windows/macOS,"
             echo "unsigned: the window, the \`berth\` CLI and the \`berthd\` host, run"
             echo "the window from a terminal)."
@@ -332,6 +388,10 @@ jobs:
             echo "debug key for sideloading. Touch taps and two-finger scroll are wired;"
             echo "soft-keyboard typing is not reliable yet, and no device is exercised in CI."
             echo
+            if [ ${#missing[@]} -gt 0 ]; then
+              echo "Not attached from this run: ${missing[*]}."
+              echo
+            fi
           } > release-notes.md
           awk -v ver="$version" '
             $0 ~ "^## " ver "( |$)" { capture = 1; next }
