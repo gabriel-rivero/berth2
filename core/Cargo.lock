@@ -708,6 +708,7 @@ version = "0.33.0"
 dependencies = [
  "interprocess",
  "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

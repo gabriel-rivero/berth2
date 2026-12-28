@@ -282,14 +282,15 @@ pub fn run(options: Options) -> std::io::Result<()> {
     let next_sub = Arc::new(AtomicU64::new(1));
     for stream in berth_transport::incoming(&listener) {
         let Ok(stream) = stream else { continue };
-        // The uid is the first gate; the token is the second. A daemon that
-        // hands terminals to any local process is worse than no daemon, so a
-        // uid the platform will not report is a refusal, not a pass.
-        #[cfg(unix)]
-        {
-            match berth_transport::peer_uid(&stream) {
-                Ok(Some(uid)) if uid == berth_transport::current_uid() => {}
-                _ => continue,
+        // The user identity is the first gate; the token is the second. A
+        // daemon that hands terminals to another user's process is worse than
+        // no daemon, so a peer the platform will not identify is a refusal.
+        match berth_transport::peer_is_same_user(&stream) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => {
+                eprintln!("berthd: peer credentials: {error}");
+                continue;
             }
         }
         let host = Arc::clone(&host);

@@ -7,7 +7,7 @@
 //! Key exports: [`connect`], [`bind`], [`LocalStream`], [`Framer`].
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use interprocess::local_socket::ListenerOptions;
 use interprocess::local_socket::traits::{Listener as _, ListenerExt, Stream as _};
@@ -53,9 +53,182 @@ pub fn connect(path: &Path) -> io::Result<LocalStream> {
     LocalStream::connect(name_for(path)?)
 }
 
+/// Path of the lock file that serializes ownership of a local endpoint.
+///
+/// Unix keeps it beside the socket. Windows derives it from the pipe name
+/// under the per-user temp directory, because a pipe name is not a file.
+pub fn lock_path(endpoint: &Path) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let mut name = endpoint.as_os_str().to_os_string();
+        name.push(".lock");
+        PathBuf::from(name)
+    }
+    #[cfg(windows)]
+    {
+        let raw = endpoint.to_string_lossy();
+        let bare = raw
+            .strip_prefix(r"\\.\pipe\")
+            .or_else(|| raw.strip_prefix(r"\\.\PIPE\"))
+            .unwrap_or(&raw);
+        let safe: String = bare
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        std::env::temp_dir()
+            .join("berth")
+            .join(format!("{safe}.lock"))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = endpoint;
+        PathBuf::new()
+    }
+}
+
+/// Exclusive ownership guard for a local endpoint.
+///
+/// The OS releases the lock when the guard is dropped or the process dies.
+/// The lock file is left in place so concurrent starters always open the same
+/// inode.
+pub struct EndpointLock {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl EndpointLock {
+    /// The lock file held by this guard.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl std::fmt::Debug for EndpointLock {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EndpointLock")
+            .field("path", &self.path)
+            .finish()
+    }
+}
+
+impl Drop for EndpointLock {
+    #[cfg(unix)]
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: the descriptor is valid while `self.file` is alive.
+        unsafe {
+            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+
+    #[cfg(windows)]
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+        use windows_sys::Win32::System::IO::OVERLAPPED;
+        let handle = self.file.as_raw_handle();
+        let mut overlapped = OVERLAPPED::default();
+        // SAFETY: handle belongs to `self.file` and the range matches the lock.
+        unsafe {
+            UnlockFileEx(handle, 0, u32::MAX, u32::MAX, &mut overlapped);
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn drop(&mut self) {}
+}
+
+/// Take exclusive ownership of an endpoint before binding it.
+///
+/// Returns `AddrInUse` when another live instance already owns the endpoint.
+/// A stale socket or lock file left by a crashed process is reclaimed.
+pub fn lock_endpoint(endpoint: &Path) -> io::Result<EndpointLock> {
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = endpoint;
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Berth transport is not implemented on this platform",
+        ));
+    }
+
+    let path = lock_path(endpoint);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::io::AsRawFd;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        // SAFETY: the descriptor is valid for the call.
+        let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if held != 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::WouldBlock {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("another Berth already owns {}", endpoint.display()),
+                ));
+            }
+            return Err(error);
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+        };
+        use windows_sys::Win32::System::IO::OVERLAPPED;
+        let handle = file.as_raw_handle();
+        let mut overlapped = OVERLAPPED::default();
+        let held = unsafe {
+            LockFileEx(
+                handle,
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                u32::MAX,
+                u32::MAX,
+                &mut overlapped,
+            )
+        };
+        if held == 0 {
+            let error = io::Error::last_os_error();
+            // ERROR_LOCK_VIOLATION (33) means another instance holds the lock.
+            if error.raw_os_error() == Some(33) {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("another Berth already owns {}", endpoint.display()),
+                ));
+            }
+            return Err(error);
+        }
+    }
+
+    Ok(EndpointLock { file, path })
+}
+
 /// The uid of the process on the other end of a local connection, when the
-/// platform exposes it. Windows named pipes have no equivalent here, so they
-/// return `None` and the server keeps its token check.
+/// platform exposes it. Windows named pipes have no uid; [`peer_is_same_user`]
+/// compares the named-pipe client's process-token SID instead.
 #[cfg(unix)]
 pub fn peer_uid(stream: &LocalStream) -> io::Result<Option<u32>> {
     use interprocess::local_socket::traits::StreamCommon as _;
@@ -76,6 +249,118 @@ pub fn current_uid() -> u32 {
     }
     #[cfg(not(unix))]
     0
+}
+
+/// Whether the process on the other end of `stream` belongs to the same user
+/// as this process. Unix compares effective uids; Windows resolves the
+/// named-pipe client's process-token SID and compares it with this process's
+/// user SID. An endpoint that cannot report the peer's identity is refused.
+#[cfg(unix)]
+pub fn peer_is_same_user(stream: &LocalStream) -> io::Result<bool> {
+    Ok(peer_uid(stream)? == Some(current_uid()))
+}
+
+#[cfg(windows)]
+pub fn peer_is_same_user(stream: &LocalStream) -> io::Result<bool> {
+    use interprocess::local_socket::traits::StreamCommon as _;
+    let creds = stream.peer_creds()?;
+    let Some(pid) = creds.pid() else {
+        return Ok(false);
+    };
+    Ok(process_token_user(pid)? == current_process_token_user()?)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn peer_is_same_user(_stream: &LocalStream) -> io::Result<bool> {
+    Ok(false)
+}
+
+#[cfg(windows)]
+fn current_process_token_user() -> io::Result<Vec<u8>> {
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: the pseudo-handle needs no cleanup and is valid for token queries.
+    let process = unsafe { GetCurrentProcess() };
+    process_token_user_handle(process)
+}
+
+#[cfg(windows)]
+fn process_token_user(pid: u32) -> io::Result<Vec<u8>> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: OpenProcess returns a null handle on failure; the handle is closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        let error = io::Error::last_os_error();
+        return Err(io::Error::new(
+            error.kind(),
+            format!("open peer process {pid}: {error}"),
+        ));
+    }
+    let user = process_token_user_handle(process);
+    // SAFETY: the handle was opened above and is not used afterwards.
+    unsafe {
+        CloseHandle(process);
+    }
+    user
+}
+
+#[cfg(windows)]
+fn process_token_user_handle(
+    process: windows_sys::Win32::Foundation::HANDLE,
+) -> io::Result<Vec<u8>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        CopySid, GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::System::Threading::OpenProcessToken;
+
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: `process` is a valid process handle; `token` is filled on success.
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let result = (|| {
+        let mut needed: u32 = 0;
+        // SAFETY: the first query with a null buffer reports the required size.
+        unsafe {
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        }
+        if needed == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buffer = vec![0u8; needed as usize];
+        // SAFETY: `buffer` is `needed` bytes, the size the first call asked for.
+        if unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buffer.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: GetTokenInformation filled a TOKEN_USER at the buffer start.
+        let sid = unsafe { (*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid };
+        // SAFETY: `sid` points into the live token buffer.
+        let length = unsafe { GetLengthSid(sid) };
+        if length == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut bytes = vec![0u8; length as usize];
+        // SAFETY: `bytes` has room for the SID and `sid` is valid.
+        if unsafe { CopySid(length, bytes.as_mut_ptr().cast(), sid) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(bytes)
+    })();
+    // SAFETY: the token was opened above and is not used afterwards.
+    unsafe {
+        CloseHandle(token);
+    }
+    result
 }
 
 /// Bound blocking reads and writes on a stream. Used by clients that speak a
@@ -274,6 +559,28 @@ mod tests {
         let _client = connect(&dir).unwrap();
         let server = listener.accept().unwrap();
         assert_eq!(peer_uid(&server).unwrap(), Some(current_uid()));
+        assert!(peer_is_same_user(&server).unwrap());
         let _ = std::fs::remove_file(&dir);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn endpoint_lock_is_exclusive_and_reusable() {
+        let dir = std::env::temp_dir().join(format!("berth-lock-{}", std::process::id()));
+        let endpoint = dir.join("berth.sock");
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = lock_endpoint(&endpoint).expect("first lock");
+        assert_eq!(first.path(), lock_path(&endpoint).as_path());
+        let second = lock_endpoint(&endpoint).expect_err("second lock must fail");
+        assert_eq!(second.kind(), std::io::ErrorKind::AddrInUse);
+        drop(first);
+        let third = lock_endpoint(&endpoint).expect("lock released when dropped");
+        drop(third);
+        // A leftover lock file from a crashed owner does not block a new one.
+        std::fs::write(lock_path(&endpoint), b"stale").unwrap();
+        let fourth = lock_endpoint(&endpoint).expect("stale lock file is reusable");
+        drop(fourth);
+        let _ = std::fs::remove_file(lock_path(&endpoint));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

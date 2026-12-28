@@ -1,6 +1,6 @@
 # Known gaps and missing behavior
 
-Last audited: 2026-12-14, code at the 0.32.0 release (0.18 close-out). The audit covers real text,
+Last audited: 2026-12-27, code at the 0.33.0 release (1.0 re-baseline). The audit covers real text,
 scrollback, selection with auto-scroll, clipboard, mouse reporting, IME, links, OSC events,
 prompt marks and command timing, copy mode, paste history, search across panes, output
 rules, session logging, scrollback restore, file drops, quality-of-life window work
@@ -258,11 +258,13 @@ app itself has the gaps listed in
   headless Weston session); Windows and macOS remain compile and test coverage
   with manual punch-through. Mixed-DPI hotplug is still manual; the automatic
   scale rule and the font rebuild on `ScaleFactorChanged` are covered.
-- **Only three packages.** Releases attach a Debian `.deb`, ship an Arch
-  `PKGBUILD` in the tree, and attach a per-user Windows MSI built from
-  `packaging/windows/berth.wxs`; there is no AppImage, Flatpak or rpm. The MSI is
-  unsigned and there is no auto-update, so SmartScreen warns on first run: both
-  need an Authenticode certificate. The AUR submission is manual.
+- **Linux and Windows packages.** Releases attach a Debian `.deb`, an RPM, an Arch
+  `PKGBUILD`, and a per-user Windows MSI built from `packaging/windows/berth.wxs`;
+  there is no AppImage or Flatpak. The MSI is unsigned and there is no auto-update yet
+  (both are 1.0 work), so SmartScreen warns on first run. The AUR submission is manual.
+- **Android arm64 (0.33.0) is an early sideload port.** The APK is debug-signed and no
+  device or emulator has exercised the runtime in CI; clipboard and the wallpaper picker
+  are compiled out, and soft-keyboard typing is unreliable on NativeActivity.
 - **HiDPI and multi-monitor** are exercised through winit's scale factor and the
   font rebuild on scale change; mixed-DPI hotplug is untested.
 - **The Windows taskbar mirrors the session.** The window's button shows the highest
@@ -308,15 +310,17 @@ app itself has the gaps listed in
   TLS, SSH tunnel helper or remote transport.
 - **Token auth is the whole authorization model.** `local` needs a token for
   mutations; `trusted` bypasses it; `off` denies. Unix endpoints reject a
-  different peer uid before the token check; Windows named pipes have no
-  peer-SID check. There is no per-client identity, audit trail, rate limit or
-  documented client cap.
+  different peer uid before the token check, and Windows named pipes compare the
+  client process-token SID with this process's user SID. There is no per-client
+  identity, audit trail, rate limit or documented client cap yet.
 - **Tokens live in a 0600 file**, not in child environments. `trusted` mode
   intentionally has no token check.
-- **Socket ownership is probed, not locked.** `Server::start` connects first and
-  refuses with `AddrInUse` when a live instance answers, and only the handle that
-  bound the endpoint unlinks it. Two starts that race inside the probe window can
-  still clash; there is no lockfile.
+- **Socket ownership is locked.** `Server::start` takes an exclusive OS lock on
+  the endpoint's lock file (beside the socket on Unix, derived from the pipe
+  name under the per-user temp directory on Windows) before probing, binding or
+  unlinking; only the handle that bound the endpoint unlinks it. A stale lock or
+  socket left by a crashed owner is reclaimed; the `connect()` probe remains as
+  a fast path for an older instance that predates the lock.
 - **CLI is complete for the documented methods.** Tabs, pane focus/close,
   surface rename/close, session save, workspace rename/select, tab move and the
   group commands exist; when no window answers, `ping`, `ls`, `read`, `send` and
@@ -336,7 +340,9 @@ app itself has the gaps listed in
 
 The Swift/AppKit app still uses its own `SocketServer.swift`/
 `CoreHandler.swift`; it has not been migrated onto `berth-server` through
-UniFFI. Known gaps already tracked in the macOS docs:
+UniFFI. The shell is parked in maintenance ([14-swift-shell-parked.md](14-swift-shell-parked.md));
+1.0 ships `berth-gui` as the macOS app, and the notes below are maintenance/gap
+tracking, not 1.0 deliverables. Known gaps already tracked in the macOS docs:
 
 - Group management UI (create/rename/color) is absent even though
   `group.create/update/delete` exist.
@@ -345,8 +351,8 @@ UniFFI. Known gaps already tracked in the macOS docs:
   covers the focused surface only, not the other panes of the workspace. Prompt
   navigation (`Cmd+Shift+Up/Down`) is Ghostty's `jump_to_prompt`, so it has no gutter.
 - No tab rename UI, tab drag-reorder, or tab overflow handling.
-- Geometric focus: `⌘]`/`⌘[` walk tree order; arrow-key spatial navigation is
-  missing.
+- Geometric focus is implemented: arrow-key spatial navigation sends
+  `surface.activate` (`AppDelegate.focusDirection`, `WorkspaceWindow.surfaceInDirection`).
 - Agent mute and multi-agent workspace rows are incomplete; banners have no
   per-provider mute.
 - Journal stores whole snapshots, not replayable structural events; a crash can
@@ -366,7 +372,8 @@ UniFFI. Known gaps already tracked in the macOS docs:
   (`fontFamily`, `closeExitedPanes`, `restoreLaunchFlags`, `copyOnSelect`,
   `scrollbackLines`, `graphics`, `shell`, `resumeArgs`, `muteProviders`,
   `sidebarWidth`); the Swift shell reads `shortcuts`, `fontSize`, `fontScale`,
-  `compactSidebar` and `socket` only.
+  `compactSidebar`, `theme`, `opacity`, `backgroundBlur`, `socket`, and keeps
+  `profiles`/`commands` as raw JSON.
 
 ## 5. Explicit non-goals (intentional, not gaps)
 From [docs/01-vision.md](01-vision.md#4-non-goals-for-v1):
@@ -377,8 +384,8 @@ From [docs/01-vision.md](01-vision.md#4-non-goals-for-v1):
 - Plugin marketplace, TUI mode, custom command DSLs.
 - Feature parity with cmux.
 
-Deferred until after v1: webview panes, cloud, plugins, telemetry and
-auto-update. The renderer decision is settled: winit + `vt100` +
+Deferred until after v1: webview panes, cloud, plugins and telemetry. Auto-update is
+1.0 work for the macOS portable window. The renderer decision is settled: winit + `vt100` +
 cosmic-text, with a side-channel scanner for graphics, so there is no planned
 move to GTK4 + `libghostty-vt`.
 
@@ -406,7 +413,7 @@ arrived at:
 4. **Durability and agent depth** (0.18): detached PTY host (decided, `berthd` in
    [16-durability.md](16-durability.md)), agent inbox, cost meter, more providers,
    headless test loop.
-5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage or Flatpak,
-   Windows package.
+5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage, AUR,
+   Windows package for the portable window.
 6. **Kitty protocol depth:** shared memory, z-index and direct placements, only
    if a tool in use needs them.

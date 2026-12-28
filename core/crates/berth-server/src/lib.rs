@@ -139,6 +139,14 @@ impl Server {
             SocketMode::Trusted | SocketMode::Off => self.config.token,
         };
 
+        // Take the exclusive endpoint lock before probing or unlinking anything.
+        // The probe keeps the friendly error for an older instance that does
+        // not take the lock; the lock closes the race between two starters.
+        let lock = if self.config.mode == SocketMode::Off {
+            None
+        } else {
+            Some(berth_transport::lock_endpoint(&self.config.path)?)
+        };
         if self.config.mode != SocketMode::Off
             && berth_transport::connect(&self.config.path).is_ok()
         {
@@ -174,6 +182,7 @@ impl Server {
             shared: Arc::clone(&shared),
             thread: None,
             owns_endpoint: false,
+            lock,
         };
         if self.config.mode == SocketMode::Off {
             return Ok(handle);
@@ -198,6 +207,8 @@ pub struct ServerHandle {
     thread: Option<JoinHandle<()>>,
     /// Only the handle that bound the endpoint may unlink it on stop.
     owns_endpoint: bool,
+    /// Exclusive ownership of the endpoint, held for the server's lifetime.
+    lock: Option<berth_transport::EndpointLock>,
 }
 
 impl ServerHandle {
@@ -235,6 +246,9 @@ impl ServerHandle {
         if self.owns_endpoint {
             let _ = std::fs::remove_file(&self.shared.path);
         }
+        // Release ownership only after the endpoint is gone, so the next starter
+        // cannot bind and then be unlinked by this handle.
+        self.lock = None;
     }
 }
 
@@ -519,13 +533,13 @@ fn accept_loop(listener: berth_transport::Listener, shared: Arc<Shared>) {
             Err(_) => break,
         };
         // A local socket is reachable by every process of every user on the
-        // machine; the token is the second gate, the uid is the first.
-        match berth_transport::peer_uid(&stream) {
-            Ok(Some(uid)) if uid != berth_transport::current_uid() => {
-                eprintln!("berth-server: rejected a client from uid {uid}");
+        // machine; the token is the second gate, the user identity is the first.
+        match berth_transport::peer_is_same_user(&stream) {
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!("berth-server: rejected a client from another user");
                 continue;
             }
-            Ok(_) => {}
             Err(error) => {
                 eprintln!("berth-server: peer credentials: {error}");
                 continue;

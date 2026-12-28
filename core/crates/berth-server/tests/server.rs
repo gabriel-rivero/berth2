@@ -183,6 +183,25 @@ fn handshake_auth_mutations_and_session_save() {
 }
 
 #[test]
+fn a_second_server_is_refused_and_stop_releases_the_endpoint() {
+    let path = endpoint("ownership");
+    let start = || {
+        Server::new(
+            ServerConfig::new(path.clone(), SocketMode::Trusted),
+            Arc::new(Mutex::new(AppState::default())),
+            Arc::new(NullOps),
+        )
+        .start()
+    };
+    let mut first = start().expect("first server starts");
+    let second = start().expect_err("second server must not steal the endpoint");
+    assert_eq!(second.kind(), std::io::ErrorKind::AddrInUse);
+    first.stop();
+    let mut third = start().expect("the endpoint lock is released on stop");
+    third.stop();
+}
+
+#[test]
 fn an_oversized_request_gets_payload_too_large_and_a_close() {
     let path = endpoint("oversized");
     let mut config = ServerConfig::new(path, SocketMode::Trusted);

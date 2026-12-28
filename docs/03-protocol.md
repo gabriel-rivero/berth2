@@ -5,6 +5,7 @@ The protocol is the durable contract. Everything else (Swift shell, CLI, future 
 ## 1. Transport
 
 - Local IPC: a Unix domain socket on Linux/macOS (`$XDG_RUNTIME_DIR/berth/berth.sock` or `~/Library/Application Support/Berth/berth.sock`) and a named pipe on Windows (`\\.\pipe\berth-<user>`). Override: `BERTH_SOCKET_PATH`.
+- **One owner per endpoint.** A server takes an exclusive OS lock on the endpoint's lock file before probing and binding: `<socket>.lock` on Unix, or `<pipe-name>.lock` under the per-user temp directory on Windows. A second starter gets `AddrInUse`; a stale socket or lock file from a crashed owner is reclaimed. Only the handle that bound the endpoint unlinks it.
 - **NDJSON**: one JSON object per line, `\n`-terminated, UTF-8. Bidirectional: clients send requests, server sends responses **and** events on the same connection.
 - No length prefixes, no binary framing. Payloads above 8 MiB are rejected (`payload_too_large`).
 
@@ -21,8 +22,10 @@ Modes (config `socket` in `~/.config/berth/config.json`):
 | Mode | Behaviour |
 | --- | --- |
 | `off` | no socket |
-| `local` (default) | socket `0600`, same-uid only; mutating methods require the token |
-| `trusted` | socket `0600`, same-uid only; no token (hooks convenience) |
+| `local` (default) | socket `0600`, same-user only; mutating methods require the token |
+| `trusted` | socket `0600`, same-user only; no token (hooks convenience) |
+
+Same-user is the first gate: Unix compares the peer's effective uid, and Windows compares the named-pipe client's process-token SID with the server's user SID; a peer the platform cannot identify is refused.
 
 Token: `<data>/token` (`0600`; `~/Library/Application Support/Berth/token` on macOS, `%APPDATA%\Berth\token` on Windows, `$XDG_DATA_HOME/berth/token` on Linux), also exported to children as `BERTH_TOKEN`. Clients pass it as a top-level `token` field (or inside `params`). Auth is uid + token, not process ancestry — ancestry checks break under tmux, `nohup`, editors, and remote shells, which is exactly where we need to work. Read-only methods (`*.list`, `*.get`, `system.*`, `events.subscribe`, `session.dump`) are allowed without a token in `local` mode; anything that reads terminal text or mutates state needs one. A failed check returns `permission_denied` with the request `id` and does not close the connection.
 

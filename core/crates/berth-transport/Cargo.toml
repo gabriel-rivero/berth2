@@ -10,5 +10,15 @@ license.workspace = true
 libc = { workspace = true }
 interprocess = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+# Exclusive endpoint lock (LockFileEx) and the named-pipe peer-user check.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+] }
+
 [lib]
 name = "berth_transport"
