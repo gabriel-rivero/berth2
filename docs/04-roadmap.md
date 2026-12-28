@@ -4,9 +4,9 @@ Schedule assumes one developer, evenings + weekends, on an Apple Silicon Mac. Da
 
 M0–M4 are closed at **0.14.1**, and the pull-forward milestones have shipped since: 0.15
 (the terminal floor), 0.16 (the window model), 0.17 (shell integration and recall,
-finished by 0.21.1), and 0.18 (durability and agent depth, closed by 0.32.0). What is
-left is distribution (1.0). The evidence for every item below, including what
-competitors ship and what the code actually does, is
+finished by 0.21.1), 0.18 (durability and agent depth, closed by 0.32.0), and Android
+arm64 in 0.33.0. What is left is distribution (1.0). The evidence for every item below,
+including what competitors ship and what the code actually does, is
 [docs/11-competitive-gaps.md](11-competitive-gaps.md).
 
 ## Shipped
@@ -19,6 +19,7 @@ competitors ship and what the code actually does, is
 | **M3 Agent layer** | 0.8.x | Typed `AgentSurface` state machine, attention ladder, one-second passive detection, `berth run`, resume payloads, agent-aware restore. |
 | **M4 Daily driver** | 0.9–0.14 | Perf budgets met (cold start 135–143 ms, idle ~0 % CPU, 161 MB at 8 panes), crash hardening, hooks for five providers, notarization script ready. |
 | **0.18 Durability and agent depth** | 0.29–0.32.0 | Detached `berthd` owning the PTYs with attach/adoption, clean shutdown screen save, crash recovery with fresh shell and last-screen divider, provider hooks and skill targets for Gemini/Cursor/Amp, inbox, cost meter, notification depth, accessibility panels and high contrast, and the remaining 0.17-known-gaps follow-ups. |
+| **Android arm64** | 0.33.0 | `berth-gui` builds as a `cdylib` for `aarch64-linux-android` and loads into a NativeActivity shell; CI builds and debug-signs a sideload APK beside the desktop archives. |
 
 The three defects that daily use found (split-resize feedback crash, detection deadlock,
 half-size rendering on 1× displays) are fixed and recorded in `CHANGELOG.md`. The
@@ -36,7 +37,8 @@ The M5 pull-forward list is closed. Items that finished:
   environment, `trusted` mode warns (0.14).
 - **Perf and notarization** — the Instruments trace and §9 budgets (0.14).
 - **Portable parity** — search, rename/reorder, accessibility tree, kitty/sixel/iTerm2
-  graphics, .deb and PKGBUILD. Remaining AppKit parity is now 1.0 work, below.
+  graphics, .deb and PKGBUILD. Remaining AppKit parity stays out of 1.0; the shell is
+  parked ([14-swift-shell-parked.md](14-swift-shell-parked.md)).
 
 Items that did **not** close, and where they went:
 
@@ -220,7 +222,7 @@ Goal: the prompt becomes a place in the buffer, not a string in a stream.
 status, a search in one pane reaches the others, a selection can be made without the
 mouse, and a WSL/Git Bash/admin preset starts in one click. The first three hold in the
 portable window; the fourth holds there for WSL and Git Bash through `profiles`, while an
-admin preset is an elevated launch and stays at 1.0 with
+admin preset is an elevated launch and stays after 1.0 with
 [the rest of the elevated-pane work](#known-gaps-after-0170). The AppKit shell reaches none
 of this through a picker yet; see [the Swift gap table](#not-implemented-in-the-swift-appkit-shell).
 
@@ -313,55 +315,68 @@ window through `berthd` ([docs/16-durability.md](16-durability.md)). The AppKit 
 is parked and owns its PTYs in one process; it is not part of this milestone's
 acceptance.
 
-## 1.0 — Distribution and the macOS shell (≈2 weeks)
+## 1.0 — Distribution and the portable window (≈2 weeks)
 
-Goal: a product, not a repository.
+Goal: a product, not a repository. 1.0 ships the portable window (`berth-gui`) on
+macOS, Linux and Windows; Android stays the sideload APK from 0.33.0. The Swift/AppKit
+shell stays parked in maintenance ([14-swift-shell-parked.md](14-swift-shell-parked.md));
+its parity list is no longer 1.0 work. The work is ordered in five phases: contract,
+distribution, platform coverage, docs, release. Each phase closes with its tests and CI
+green.
 
-- **macOS**: notarized Developer ID build in releases, Sparkle auto-update, Homebrew
-  cask. Close the AppKit-only list: search, tab rename/reorder and overflow, group UI,
-  geometric focus, terminal accessibility. Move the shell's own socket onto
-  `berth-server`, so peer-uid and the token file apply there too, and read every
-  documented `config.json` key.
-- **Linux**: AppImage or Flatpak beside the .deb and PKGBUILD; AUR submission; a systemd
-  user unit and autostart entry.
-- **Windows**: MSI or winget package, real toast notifications, taskbar progress and jump
-  lists, peer-SID check and a per-user pipe name, autostart, and the Windows 11
-  default-terminal handoff so `cmd` and `pwsh` open in Berth. Elevated panes stay a
-  separate instance, not a PTY.
-- **Contract**: freeze the protocol at v1 with semver, regenerate
-  `docs/schema/berth.schema.json`, publish typed client crates with an example, and close
-  the transport gaps: socket lock, per-client identity, audit trail, rate limit and
-  server-side protocol negotiation.
-- **Platform coverage**: mixed-DPI hotplug tested, and window smokes on Windows and macOS
-  CI, not only Xvfb and Weston.
-- **Docs**: every `config.json` key documented for both shells and a migration note for
-  anyone on 0.x.
+- **Contract and transport (first):** freeze the protocol at v1 with semver; close the
+  transport gaps — socket ownership lock (not a probe), per-client identity, audit trail,
+  rate limit and client cap, server-side protocol negotiation; regenerate
+  `docs/schema/berth.schema.json`; publish typed client crates with an example; add the
+  protocol changelog.
+- **Distribution:**
+  - **macOS**: `berth-gui` is the distributed app — notarized Developer ID build,
+    hardened runtime, Sparkle auto-update, Homebrew cask. The parked AppKit shell is
+    built for maintenance but is not the shipped default.
+  - **Linux**: AppImage beside the .deb, RPM and PKGBUILD; AUR submission; a systemd
+    user unit and autostart entry; Linux aarch64 release asset.
+  - **Windows**: MSI or winget package, real toast notifications, taskbar progress and
+    jump lists, peer-SID check and a per-user pipe name, autostart. The Windows 11
+    default-terminal handoff and elevated panes stay after 1.0 ([12-windows-default-terminal.md](12-windows-default-terminal.md)).
+  - Every artifact carries `LICENSE`, `THIRD-PARTY-NOTICES.md` and `LICENSES/`, plus a
+    release checksum manifest.
+- **Platform coverage**: mixed-DPI hotplug tested, window smokes on Windows and macOS
+  CI (not only Xvfb and Weston), system cursor for file drops on macOS/Linux,
+  quick-terminal work-area insets, and row-wrap flags for the optional VT engines.
+- **Docs**: every `config.json` key documented for both shells with a coverage test and
+  a migration note for anyone on 0.x; CLI reference, man page and completions; re-audit
+  `09-known-gaps.md` and `11-competitive-gaps.md`; release process, ADR index, notices,
+  SPDX/trademark notes and the README product image.
 
-**Done when:** a stranger can install on three platforms without opening a terminal, the
-app updates itself, and an editor plugin can be written against a frozen schema.
+**Done when:** a stranger can install the portable window on three platforms without
+opening a terminal, the macOS app updates itself, and an editor plugin can be written
+against a frozen v1 schema and published typed client.
 
 ## After 1.0 (ordered, not scheduled)
 
-1. **Session search** — find the workspace where that `pnpm test` failed, across all
+1. **Windows 11 default-terminal handoff and elevated instances** — design in
+   [12-windows-default-terminal.md](12-windows-default-terminal.md); changes the process
+   model (adopted surfaces and COM handoff), so it stays after 1.0.
+2. **Session search** — find the workspace where that `pnpm test` failed, across all
    scrollback.
-2. **Editor integration** — a `berth` shim so an agent in Neovim/Zed reports state
+3. **Editor integration** — a `berth` shim so an agent in Neovim/Zed reports state
    without hooks.
-3. **Remote clients** — mobile or web read-only view over the same event stream.
-4. **Kitty graphics depth** (shared memory, z-index, direct placements) and **automatic
+4. **Remote clients** — mobile or web read-only view over the same event stream.
+5. **Kitty graphics depth** (shared memory, z-index, direct placements) and **automatic
    profile switching** per directory, only if a tool or workflow needs them.
-5. **Browser pane**, **SSH workspaces**, **remote tmux mirror** — only if the above is
+6. **Browser pane**, **SSH workspaces**, **remote tmux mirror** — only if the above is
    boring and stable.
-6. **GPU backend for the portable window** — `wgpu` + `glyphon` behind a `gpu` feature,
+7. **GPU backend for the portable window** — `wgpu` + `glyphon` behind a `gpu` feature,
    `softbuffer` staying the default until the numbers say otherwise. The shaping runs
    `cosmic-text` already computes become glyph-atlas quads, and the image paint pass
    ([10-graphics.md](10-graphics.md) step 3) stops scaling pixels on the CPU every frame.
    Gate to flip the default: idle CPU and 10k-line scrollback frame time improve at least
    2x on the reference machine with no change to `terminalBackend` behaviour.
-7. **Published numbers** — `scripts/bench.sh --json` already reports startup, CPU and RSS
+8. **Published numbers** — `scripts/bench.sh --json` already reports startup, CPU and RSS
    per pane against Ghostty; add a present-to-present frame-time probe for the window, and
    let the README link a table generated from both. A measured claim ages better than an
    adjective.
-8. **Distribution surface** — Show HN, awesome-rust, This Week in Rust, lib.rs. Nothing to
+9. **Distribution surface** — Show HN, awesome-rust, This Week in Rust, lib.rs. Nothing to
    build; it is the cheapest reach available and it is a task, not a milestone.
 
 ## The Swift/AppKit shell — parked (2026-12-12)
@@ -474,10 +489,10 @@ not an oversight.
 | Herdr: peek overlay, short clickable terminal addresses, done→idle once looked at | 0.18, closed 0.32.0 (`Peek`, `t7`/`workspace/t7`, done→idle on view) |
 | Herdr: settings cog, sidebar toggle, shaped tabs with hover | **0.26.0**, portable window |
 | Herdr: bench script with fixed workloads and a Ghostty comparison | **0.30.0**, `scripts/bench.sh` |
-| Notarization, Sparkle, Homebrew, AppImage or Flatpak, AUR, Windows package, autostart | 1.0 |
-| AppKit parity (search, rename/reorder/overflow, groups, geometric focus, a11y, socket, config keys) | 1.0 |
-| Protocol freeze, typed clients, socket lock, client identity and audit, rate limit, negotiation | 1.0 |
-| Windows 11 default-terminal handoff, elevated instance | 1.0, design in [12-windows-default-terminal.md](12-windows-default-terminal.md) |
+| Notarization, Sparkle, Homebrew, AppImage, AUR, Windows package, autostart | 1.0 (macOS app is `berth-gui`) |
+| AppKit parity (search, rename/reorder/overflow, groups, geometric focus, a11y, socket, config keys) | Parked shell, not 1.0 ([14-swift-shell-parked.md](14-swift-shell-parked.md)) |
+| Protocol freeze, typed clients, socket lock, client identity and audit, rate limit, negotiation | 1.0 (first phase) |
+| Windows 11 default-terminal handoff, elevated instance | After 1.0, design in [12-windows-default-terminal.md](12-windows-default-terminal.md) |
 | Mixed-DPI hotplug and Windows/macOS window CI | 1.0 |
 | Session search, editor shim, remote clients, kitty graphics depth, automatic profiles | After 1.0 |
 | GPU backend (`wgpu` + `glyphon`) behind a flag, `softbuffer` fallback | After 1.0 |
@@ -520,7 +535,7 @@ oversights. They are picked up by the milestones named beside them.
 | Pane swap/move are protocol and CLI only; no palette or menu entry | 0.16.x follow-up |
 | The portable menu strip is decorative; it has no dropdowns | 0.16.x follow-up |
 | The portable shell still exits on a busy socket instead of raising the running window | 0.16.x follow-up |
-| AppKit parity list (search, rename/reorder, groups, a11y, socket, config keys) | 1.0 |
+| AppKit parity list (search, rename/reorder, groups, a11y, socket, config keys) | Parked shell, not 1.0 |
 
 ## Known gaps after 0.16.2
 
@@ -542,30 +557,30 @@ longer listed here.
 
 | Gap | Where it goes |
 | --- | --- |
-| Paste history is portable-only; the AppKit shell ignores the key and `Cmd+Shift+V` pastes through Ghostty | 1.0 AppKit parity |
-| Profiles and commands are offered in the portable palette only; the AppKit palette does not index them | 1.0 AppKit parity |
+| Paste history is portable-only; the AppKit shell ignores the key and `Cmd+Shift+V` pastes through Ghostty | Parked shell (not 1.0) |
+| Profiles and commands are offered in the portable palette only; the AppKit palette does not index them | Parked shell (not 1.0) |
 | Palette rows are rebuilt on every paint; the list is uncapped, so a very large session makes each frame allocate | **Closed 0.32.0**: cached per query and capped at 500 rows |
-| AppKit has no palette entry for profiles, commands, layouts or session rows | 1.0 AppKit parity |
-| File drops are portable-only; the AppKit shell does not accept a dropped file yet | 1.0 AppKit parity |
+| AppKit has no palette entry for profiles, commands, layouts or session rows | Parked shell (not 1.0) |
+| File drops are portable-only; the AppKit shell does not accept a dropped file yet | Parked shell (not 1.0) |
 | A drop uses the last pointer position, which winit freezes during a native drag, so a multi-pane release can target the wrong pane | 1.0 platform coverage (Windows reads the cursor; macOS/Linux use the last reported position) |
 | `cmd` cannot escape `"` or `%` inside a path, so such a path is emitted without the quote and `%` is left unexpanded | **Closed 0.32.0**: such paths are refused for `cmd` instead of typed wrong |
-| Scrollback restore is portable-only and captured at clean exit, so a crash restores the previous screen or none | 1.0 AppKit parity |
-| Output rules and session logging are portable-only; the AppKit shell reads neither key | 1.0 AppKit parity |
+| Scrollback restore is portable-only and captured at clean exit, so a crash restores the previous screen or none | Parked shell (not 1.0) |
+| Output rules and session logging are portable-only; the AppKit shell reads neither key | Parked shell (not 1.0) |
 | Output rules tint a row but cannot match across a wrapped line, and cannot rewrite text (no capture-group substitution) | **Closed 0.32.0**: logical lines joined across wrapped rows, `replace` with capture groups; wrapped matching is engine-reported (builtin yes, optional Alacritty/WezTerm engines still per-row) |
 | A saved layout captures only each pane's active tab, not every tab | **Closed 0.32.0**: layouts save every tab and active index; per-pane `env` captured 0.30.0 |
 | `layout.open` leaves a saved layout's weights unnormalised, so a hand-made layout can jump on the first resize | **Closed 0.30.0**: `open_layout` normalises the tree it rebuilds |
 | Saved layouts live in memory for the session; nothing writes them to disk or to `config.json` | **Closed 0.30.0**: `layouts.json` in the data directory, reloaded before a palette or `layout.open` read |
-| Quick terminal registers no OS-wide hotkey in the AppKit shell; it is menu- and shortcut-only | 1.0 AppKit parity |
+| Quick terminal registers no OS-wide hotkey in the AppKit shell; it is menu- and shortcut-only | Parked shell (not 1.0) |
 | The quick terminal has one display placement, not a per-display dropdown, and is not positioned inside the work area's menu-bar/dock insets | 1.0 platform coverage (follows the current monitor) |
 | A global `quickHotkey` colliding with an in-app binding is not detected; the OS takes the key silently | **Closed 0.32.0**: validated against the shortcut table at startup and logged/refused |
 | The OS-wide quick chord is X11/macOS/Windows only; a pure-Wayland session falls back to the menu | **Closed 0.32.0**: pure-Wayland sessions log the fallback and keep the menu/chord |
 | Paste history is one ring shared by every native window, not per window | **Closed 0.32.0**: stashed per window |
 | Picking a single-line history entry does not move it to the front, while a confirmed multi-line one does | **Closed 0.32.0**: both paths record and promote the picked entry |
-| The AppKit shell has no prompt gutter: it inherits Ghostty's marks and `jump_to_prompt` but draws no gutter | 1.0 AppKit parity |
+| The AppKit shell has no prompt gutter: it inherits Ghostty's marks and `jump_to_prompt` but draws no gutter | Parked shell (not 1.0) |
 | Prompt marks are dropped on a column change rather than remapped through the reflow | **Closed 0.32.0**: marks follow matching row text through the reflow |
 | Search indexes each pane's active surface only, so a non-active tab in a pane is not searched | **Closed 0.32.0**: every tab in every pane is indexed |
 | Search captures its buffers when the panel opens; output that arrives while it is open is not indexed | **Closed 0.32.0**: buffers refresh while the panel is open |
-| The AppKit find bar is focused-surface only and has no regex or whole-word toggles (Ghostty owns the matching) | 1.0 AppKit parity |
+| The AppKit find bar is focused-surface only and has no regex or whole-word toggles (Ghostty owns the matching) | Parked shell (not 1.0) |
 | Copy mode has no `vi` operator-pending grammar (`d`/`c`), no block selection and no in-mode `/` search | After 1.0 |
 | Copy mode captures its buffer on entry, so output that arrives mid-session is not selectable | **Closed 0.32.0**: copy-mode buffer refreshes while open |
 
@@ -573,7 +588,7 @@ longer listed here.
 
 | Gap | Where it goes |
 | --- | --- |
-| The inbox panel is portable-only; the AppKit shell has no inbox view | 1.0 AppKit parity |
+| The inbox panel is portable-only; the AppKit shell has no inbox view | Parked shell (not 1.0) |
 | The inbox keeps the newest 1000 entries and drops the oldest, so a long session is a window rather than a complete history | Accepted cap, documented in [09-known-gaps.md](09-known-gaps.md) |
 
 ## Known gaps after 0.30.0
@@ -585,7 +600,7 @@ longer listed here.
 | The attention panel filters by level only; there is no per-workspace grouping | **Closed 0.32.0**: `g` toggles grouping by workspace |
 | macOS still has no dock badge or menu-bar item; Windows banners raise the window and stop; Linux has no click channel | **Closed 0.32.0**: dock badge + menu-bar attention item, Windows balloon route, Linux `notify-send --wait` action |
 | Panels are not in the AccessKit tree and there is no high-contrast mode | **Closed 0.32.0**: panel dialog/rows published, `highContrast` palette + Settings row |
-| `layouts.json` is portable-only; the AppKit shell reads no layouts | 1.0 AppKit parity |
+| `layouts.json` is portable-only; the AppKit shell reads no layouts | Parked shell (not 1.0) |
 | A saved layout still captures only each pane's active tab | **Closed 0.32.0**: all tabs and active index saved |
 | `scripts/bench.sh` measures the headless core; the GUI's own numbers still come from the Instruments trace | 1.0 platform coverage |
 | Wrapped-line output-rule matching needs engine row-wrap flags; builtin reports them, Alacritty and WezTerm do not yet | 1.0 engine parity |
@@ -596,7 +611,8 @@ The Swift shell in `app/` is the macOS-native front end; it drives Ghostty for t
 and shares the Rust core over the socket. The portable window (`core/crates/berth-gui`)
 implemented much of 0.17 first, so the list below is what the Swift shell still does not
 do. Each row names the portable behaviour it is missing. None of these blocks a release;
-they are the 1.0 AppKit parity work, recorded here so the gap is visible in one place.
+they are parked-shell maintenance notes, not 1.0 work, recorded here so the gap is visible
+in one place.
 
 | Area | Portable window | Swift (AppKit) shell |
 | --- | --- | --- |
@@ -613,4 +629,4 @@ they are the 1.0 AppKit parity work, recorded here so the gap is visible in one 
 | Quick terminal | OS-wide `quickHotkey` dropdown | Menu and chord only; no system-wide hotkey |
 | Copy mode | Modal vi-style selection and yank | Uses Ghostty's own copy-mode bindings |
 | Find bar | Regex and whole-word toggles, search across every pane of the workspace | `Cmd+F` over Ghostty's search: focused surface only, no toggles |
-| Elevated panes | n/a | No elevated instance; see the 1.0 Windows note |
+| Elevated panes | n/a | No elevated instance; see the After 1.0 Windows note |

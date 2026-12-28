@@ -4,7 +4,7 @@ A terminal workspace for running coding agents side by side — a Rust core and 
 window on Linux, macOS, Windows and Android (arm64), with a typed agent lifecycle and a
 push-based protocol.
 
-Status: 0.31.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
+Status: 0.33.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
 [docs/README.md](docs/README.md).
 
 **What it does today.** Put terminals side by side in workspaces, run an agent CLI in each, and
@@ -31,7 +31,9 @@ Arch PKGBUILD; Android ships a sideload APK (`berth-gui-*-android-arm64.apk`).
 **macOS.** Releases still carry the AppKit app (macOS 14+, Apple Silicon, ad-hoc signed) — the
 only build with Ghostty's emulation and renderer. It went into maintenance at 0.30.0: fixes
 only, no new features. [docs/14-swift-shell-parked.md](docs/14-swift-shell-parked.md) has the
-decision, the deletion gate and what the parked tree is still worth.
+decision, the deletion gate and what the parked tree is still worth. For 1.0 the portable
+window (`berth-gui`) is the macOS app that gets notarized, auto-updated and packaged; the
+AppKit shell stays parked.
 
 ## Install
 
@@ -61,7 +63,7 @@ make run          # macOS: bundle + launch
 ```
 
 The Rust half — `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui`
-and the `berth` CLI — builds and tests on Linux, macOS and Windows, all at 0.30.1.
+and the `berth` CLI — builds and tests on Linux, macOS and Windows, all at 0.33.0.
 `berth-headless` is the portable PTY/protocol shell and `berth-gui` is the window above; both
 shells speak the same protocol, so a client written against the socket does not care which one
 is on screen. Parity and remaining gaps are tracked in
@@ -90,6 +92,7 @@ cmux proved the shape (sidebar of workspaces next to a split grid of terminals) 
 | [docs/12-windows-default-terminal.md](docs/12-windows-default-terminal.md) | Windows 11 default-terminal handoff: contract, design, effort |
 | [docs/13-herdr-teardown.md](docs/13-herdr-teardown.md) | Herdr: what it is, the side-by-side, and the behaviours worth taking |
 | [docs/14-swift-shell-parked.md](docs/14-swift-shell-parked.md) | Why the AppKit shell is in maintenance, and the gate before it is deleted |
+| [docs/15-install.md](docs/15-install.md) | Installing on Debian, Fedora/RHEL and Arch: packages, dependencies, service entries, uninstall |
 | [docs/README.md](docs/README.md) | The document map, if you do not know which one to open |
 | [docs/16-durability.md](docs/16-durability.md) | Live process durability: `berthd` owns PTYs, the portable window attaches, the attach wire and slices |
 | [docs/config.md](docs/config.md) | `config.json`, font/display scale, sidebar density, socket and env vars, logs |

@@ -1,8 +1,9 @@
 # Competitive gap analysis
 
 Audited 2026-11-26 at 0.21.3, with the Windows surfaces re-checked on 2026-11-28
-for 0.22.0 and the 0.18 close-out rows updated on 2026-12-14 for 0.32.0; earlier
-items are marked as they land. Berth's column is read
+for 0.22.0, the 0.18 close-out rows updated on 2026-12-14 for 0.32.0, and the 1.0
+re-baseline level checked on 2026-12-27 at 0.33.0; earlier items are marked as they land.
+Berth's column is read
 from source in this tree; the competitor columns come from vendor docs and release notes of
 the same month, not from memory. The purpose is to separate three things that get
 confused: **already shipped**, **missing and worth building**, and **deliberately not

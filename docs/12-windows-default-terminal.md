@@ -1,7 +1,7 @@
 # Windows 11 default terminal: design note
 
-Status: **not implemented in 0.21.x.** This note records what the feature needs, why
-it is not a small patch, and the design it should land with. It is the largest
+Status: **not implemented; deferred after 1.0.** This note records what the feature needs,
+why it is not a small patch, and the design it should land with. It is the largest
 Windows adoption item left: without it, Berth is an application people remember to
 open, not the thing `cmd` and `pwsh` open into.
 

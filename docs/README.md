@@ -58,7 +58,7 @@ says. Each one is evidence for an item in [04-roadmap.md](04-roadmap.md).
 ## Conventions
 
 - GitHub-flavored Markdown, hard-wrapped at ~100 columns, plain declarative prose.
-- A numbered prefix (`00`–`14`) means the document is ordered reading; `config.md` and
+- A numbered prefix (`00`–`16`) means the document is ordered reading; `config.md` and
   `schema/` are references and carry no number.
 - When a document states a competitor's behaviour, it names the source and the month. When it
   states our behaviour, it names the file or the command, so a reader can check.

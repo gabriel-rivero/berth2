@@ -35,19 +35,18 @@ cleanup.
 Allowed:
 - build fixes (toolchain, Xcode, Ghostty upgrade churn),
 - security fixes,
-- fixes for data loss, crashes, or a broken release already on the channel,
-- the small parity items already scheduled for 1.0 that only exist in AppKit
-  ([09-known-gaps.md](09-known-gaps.md)).
+- fixes for data loss, crashes, or a broken release already on the channel.
 
 Not allowed:
 - new features,
 - new config keys that only AppKit reads,
 - porting a portable-window feature *up* into AppKit "for symmetry",
-- protocol changes that are not already in `berth-server`.
+- protocol changes that are not already in `berth-server`,
+- the AppKit parity list that used to sit in 1.0.
 
-The shell is done when the 1.0 macOS list in [04-roadmap.md](04-roadmap.md) closes: search,
-tab rename/reorder/overflow, group UI, geometric focus, terminal accessibility, and its
-socket moved onto `berth-server` so peer-uid and the token file apply there too.
+1.0 ships `berth-gui` as the macOS app (notarized, auto-updating, packaged). The AppKit
+shell stays parked in maintenance until the deletion gate below opens on its own
+timeline; the parity list is no longer a milestone deliverable.
 
 ## The gate before deleting it
 
