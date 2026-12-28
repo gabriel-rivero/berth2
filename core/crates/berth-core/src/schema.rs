@@ -21,6 +21,8 @@ pub fn document() -> Value {
         "request": schemars::schema_for!(protocol::Request),
         "response": schemars::schema_for!(protocol::Response),
         "event": schemars::schema_for!(protocol::Event),
+        "hello": schemars::schema_for!(protocol::HelloParams),
+        "client": schemars::schema_for!(protocol::ClientInfo),
         "agent": schemars::schema_for!(crate::model::AgentSurface),
         "notification": schemars::schema_for!(crate::model::Notification),
         "snapshot": schemars::schema_for!(store::Snapshot),

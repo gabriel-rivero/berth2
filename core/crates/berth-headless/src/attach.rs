@@ -558,7 +558,13 @@ impl SurfaceClient {
     }
 
     fn handshake(&self) -> Result<(), String> {
-        let hello = self.request("hello", json!({}))?;
+        let hello = self.request(
+            "hello",
+            json!({
+                "client_name": "berth-headless",
+                "client_version": env!("CARGO_PKG_VERSION"),
+            }),
+        )?;
         if hello.get("app").and_then(Value::as_str) != Some("berthd") {
             return Err("not a berthd daemon".into());
         }

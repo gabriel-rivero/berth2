@@ -11,10 +11,13 @@ The protocol is the durable contract. Everything else (Swift shell, CLI, future 
 
 ## 2. Handshake and auth
 
-On connect the server sends a hello event; the client may then send `system.hello`.
+On connect the server sends a hello event; the client then sends `system.hello` with its name and version. This registers the client's identity for `system.clients` and the audit trail.
 
 ```json
-{"event":"hello","data":{"protocol":1,"app":"Berth","version":"0.1.0","instance":"inst_8c1d","auth":"local"}}
+{"event":"hello","data":{"protocol":1,"app":"Berth","version":"0.33.0","instance":"inst_8c1d","auth":"local"}}
+```
+```json
+{"id":0,"method":"system.hello","params":{"client_name":"berth-cli","client_version":"0.33.0"}}
 ```
 
 Modes (config `socket` in `~/.config/berth/config.json`):
@@ -30,6 +33,8 @@ Same-user is the first gate: Unix compares the peer's effective uid, and Windows
 Token: `<data>/token` (`0600`; `~/Library/Application Support/Berth/token` on macOS, `%APPDATA%\Berth\token` on Windows, `$XDG_DATA_HOME/berth/token` on Linux), also exported to children as `BERTH_TOKEN`. Clients pass it as a top-level `token` field (or inside `params`). Auth is uid + token, not process ancestry — ancestry checks break under tmux, `nohup`, editors, and remote shells, which is exactly where we need to work. Read-only methods (`*.list`, `*.get`, `system.*`, `events.subscribe`, `session.dump`) are allowed without a token in `local` mode; anything that reads terminal text or mutates state needs one. A failed check returns `permission_denied` with the request `id` and does not close the connection.
 
 Limits: request lines above 8 MiB are rejected (`payload_too_large`) and the connection is closed, because the framing can no longer be trusted. If a client stops reading and its outbound queue exceeds 4 MiB, the server disconnects it rather than growing without bound.
+
+Audit: when the shell configures an audit path (the portable window and `berth-headless` use `<logs>/audit.ndjson`), the server appends one NDJSON record per request with `ts`, `client_id`, `client_name?`, `client_version?`, `uid?`, `method`, `ok` and `error_code?`. It never records request params, tokens or screen text, and an audit write failure is reported on stderr without failing the request. A client's identity is the `client_name`/`client_version` it sent with `system.hello`, plus its connected `id`, `uid` (Unix) and `connected_ms`; `system.clients` returns those records for live connections.
 
 ## 3. Envelope
 
@@ -72,9 +77,12 @@ Event:
 ### system
 | method | params | result |
 | --- | --- | --- |
-| `system.hello` | `{client_name?, client_version?}` | `{protocol, app, version, instance, auth}` |
+| `system.hello` | `{client_name?, client_version?}` | `{protocol, app, version, instance, auth, client:ClientInfo}` |
 | `system.ping` | `{}` | `{pong:true, uptime_ms}` |
 | `system.capabilities` | `{}` | `{methods:[…], events:[…], features:[…]}` |
+| `system.clients` | `{}` | `{clients:[ClientInfo]}` — live connections, sorted by numeric `id` |
+
+`ClientInfo` is `{id, name?, version?, uid?, connected_ms}`. `id` is the server's connection number, `name`/`version` come from the client's `system.hello`, `uid` is the Unix peer effective uid (absent where Windows gates by SID), and `connected_ms` is epoch milliseconds.
 
 ### window
 | method | params | result |

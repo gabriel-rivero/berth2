@@ -308,11 +308,14 @@ app itself has the gaps listed in
 
 - **Local endpoints only.** Unix domain socket or Windows named pipe; no TCP,
   TLS, SSH tunnel helper or remote transport.
-- **Token auth is the whole authorization model.** `local` needs a token for
+- **Token auth is the authorization model.** `local` needs a token for
   mutations; `trusted` bypasses it; `off` denies. Unix endpoints reject a
   different peer uid before the token check, and Windows named pipes compare the
-  client process-token SID with this process's user SID. There is no per-client
-  identity, audit trail, rate limit or documented client cap yet.
+  client process-token SID with this process's user SID. Clients identify
+  themselves with `system.hello`; `system.clients` reports live connections and
+  an audit trail appends one NDJSON record per request when the shell configures
+  `audit_path` (the portable window and `berth-headless` use
+  `<logs>/audit.ndjson`). There is still no rate limit or documented client cap.
 - **Tokens live in a 0600 file**, not in child environments. `trusted` mode
   intentionally has no token check.
 - **Socket ownership is locked.** `Server::start` takes an exclusive OS lock on

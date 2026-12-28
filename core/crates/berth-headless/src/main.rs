@@ -72,6 +72,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let mut config = ServerConfig::new(options.socket.clone(), options.mode);
+    config = config.with_audit_path(paths::log_dir().map(|dir| dir.join("audit.ndjson")));
     if let Some(token) = &token {
         config = config.token(token.clone());
     }

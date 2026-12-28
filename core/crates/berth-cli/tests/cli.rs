@@ -52,6 +52,29 @@ fn json_of(output: &Output) -> serde_json::Value {
 }
 
 #[test]
+fn cli_identifies_itself_in_the_audit_trail() {
+    let path = endpoint("identity");
+    let audit_path =
+        std::env::temp_dir().join(format!("berth-cli-audit-{}.ndjson", std::process::id()));
+    let _ = std::fs::remove_file(&audit_path);
+    let mut server = Server::new(
+        ServerConfig::new(path.clone(), SocketMode::Trusted)
+            .with_audit_path(Some(audit_path.clone())),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+    let listed = berth(&path, &["ls", "--json"]);
+    assert!(listed.status.success(), "{listed:?}");
+    let text = std::fs::read_to_string(&audit_path).expect("audit file exists");
+    assert!(text.contains("\"method\":\"system.hello\""), "{text}");
+    assert!(text.contains("\"client_name\":\"berth-cli\""), "{text}");
+    server.stop();
+    let _ = std::fs::remove_file(&audit_path);
+}
+
+#[test]
 fn cli_round_trips_workspaces_over_the_portable_transport() {
     let path = endpoint("roundtrip");
     let mut server = Server::new(

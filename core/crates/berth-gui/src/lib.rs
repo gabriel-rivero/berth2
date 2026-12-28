@@ -730,7 +730,8 @@ fn start(app: AndroidApp) {
     let mut server: Option<ServerHandle> = None;
     if mode != SocketMode::Off {
         let save_state = Arc::clone(&state);
-        let server_config = ServerConfig::new(socket.clone(), mode);
+        let server_config = ServerConfig::new(socket.clone(), mode)
+            .with_audit_path(paths::log_dir().map(|dir| dir.join("audit.ndjson")));
         let server_config = match &token {
             Some(token) => server_config.token(token.clone()),
             None => server_config,

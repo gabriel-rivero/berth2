@@ -170,6 +170,48 @@
     "type": "object"
   },
   "app": "Berth",
+  "client": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "description": "One connected client as reported by `system.clients` and the audit trail.",
+    "properties": {
+      "connected_ms": {
+        "format": "uint64",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "id": {
+        "format": "uint64",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "uid": {
+        "format": "uint32",
+        "minimum": 0.0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "connected_ms",
+      "id"
+    ],
+    "title": "ClientInfo",
+    "type": "object"
+  },
   "event": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "description": "`{\"event\":\"agent.state_changed\",\"seq\":42,\"ts\":\"…\",\"data\":{…}}`",
@@ -234,10 +276,31 @@
     "notification.created",
     "notification.acked"
   ],
+  "hello": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "description": "Parameters a client sends with `system.hello` to identify itself.",
+    "properties": {
+      "client_name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "client_version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "title": "HelloParams",
+    "type": "object"
+  },
   "methods": [
     "system.hello",
     "system.ping",
     "system.capabilities",
+    "system.clients",
     "window.list",
     "window.create",
     "window.quick",

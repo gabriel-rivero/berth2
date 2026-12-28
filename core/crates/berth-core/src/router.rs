@@ -42,6 +42,7 @@ fn handle(
     match method {
         // ---- system ----------------------------------------------------
         "system.hello" => {
+            let _hello: crate::protocol::HelloParams = params(raw)?;
             let instance = state.instance();
             Ok(json!({
                 "protocol": PROTOCOL_VERSION,
@@ -1875,6 +1876,7 @@ pub const METHODS: &[&str] = &[
     "system.hello",
     "system.ping",
     "system.capabilities",
+    "system.clients",
     "window.list",
     "window.create",
     "window.quick",

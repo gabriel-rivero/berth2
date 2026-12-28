@@ -202,6 +202,158 @@ fn a_second_server_is_refused_and_stop_releases_the_endpoint() {
 }
 
 #[test]
+fn clients_report_identity_and_get_distinct_ids() {
+    let path = endpoint("identity");
+    let mut server = Server::new(
+        ServerConfig::new(path, SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    let first = connect(server.path());
+    let mut first_reader = BufReader::new(&first);
+    let _greeting = read_line(&mut first_reader);
+    let (first_hello, _) = request(
+        &first,
+        &mut first_reader,
+        json!({
+            "id": 1,
+            "method": "system.hello",
+            "params": {"client_name": "tester-a", "client_version": "1.2.3"},
+        }),
+    );
+    assert_eq!(first_hello["ok"], true, "{first_hello}");
+    assert_eq!(first_hello["result"]["client"]["name"], "tester-a");
+    assert_eq!(first_hello["result"]["client"]["version"], "1.2.3");
+    assert!(
+        first_hello["result"]["client"]["connected_ms"]
+            .as_u64()
+            .is_some()
+    );
+
+    let second = connect(server.path());
+    let mut second_reader = BufReader::new(&second);
+    let _greeting = read_line(&mut second_reader);
+    let (second_hello, _) = request(
+        &second,
+        &mut second_reader,
+        json!({
+            "id": 1,
+            "method": "system.hello",
+            "params": {"client_name": "tester-b", "client_version": "4.5.6"},
+        }),
+    );
+    assert_eq!(second_hello["result"]["client"]["name"], "tester-b");
+    let first_id = first_hello["result"]["client"]["id"].as_u64().unwrap();
+    let second_id = second_hello["result"]["client"]["id"].as_u64().unwrap();
+    assert_ne!(first_id, second_id);
+
+    let (listed, _) = request(
+        &first,
+        &mut first_reader,
+        json!({"id": 2, "method": "system.clients", "params": {}}),
+    );
+    assert_eq!(listed["ok"], true, "{listed}");
+    let clients = listed["result"]["clients"].as_array().unwrap();
+    assert_eq!(clients.len(), 2);
+    assert!(
+        clients
+            .iter()
+            .any(|client| client["id"] == first_id && client["name"] == "tester-a")
+    );
+    assert!(
+        clients
+            .iter()
+            .any(|client| client["id"] == second_id && client["name"] == "tester-b")
+    );
+
+    server.stop();
+}
+
+#[test]
+fn audit_records_identity_and_outcome_without_tokens_or_payloads() {
+    let path = endpoint("audit");
+    let audit_path =
+        std::env::temp_dir().join(format!("berth-server-audit-{}.ndjson", std::process::id()));
+    let _ = std::fs::remove_file(&audit_path);
+    let config = ServerConfig::new(path, SocketMode::Local)
+        .token("s3cret")
+        .with_audit_path(Some(audit_path.clone()));
+    let mut server = Server::new(
+        config,
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    let stream = connect(server.path());
+    let mut reader = BufReader::new(&stream);
+    let _greeting = read_line(&mut reader);
+    let (hello, _) = request(
+        &stream,
+        &mut reader,
+        json!({
+            "id": 1,
+            "method": "system.hello",
+            "params": {"client_name": "audit-client", "client_version": "0.9"},
+        }),
+    );
+    assert_eq!(hello["ok"], true, "{hello}");
+    let (listed, _) = request(
+        &stream,
+        &mut reader,
+        json!({"id": 2, "method": "workspace.list", "params": {}}),
+    );
+    assert_eq!(listed["ok"], true, "{listed}");
+    let (denied, _) = request(
+        &stream,
+        &mut reader,
+        json!({
+            "id": 3,
+            "method": "workspace.create",
+            "params": {"name": "secret-payload"},
+        }),
+    );
+    assert_eq!(denied["error"]["code"], "permission_denied");
+
+    let text = std::fs::read_to_string(&audit_path).expect("audit file exists");
+    assert!(!text.contains("s3cret"));
+    assert!(!text.contains("secret-payload"));
+    assert!(!text.contains("\"token\""));
+    let records: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("audit line"))
+        .collect();
+    let hello_record = records
+        .iter()
+        .find(|record| record["method"] == "system.hello")
+        .expect("hello audited");
+    assert_eq!(hello_record["client_name"], "audit-client");
+    assert_eq!(hello_record["client_version"], "0.9");
+    assert_eq!(hello_record["ok"], true);
+    assert!(hello_record.get("error_code").is_none());
+    let listed_record = records
+        .iter()
+        .find(|record| record["method"] == "workspace.list")
+        .expect("list audited");
+    assert_eq!(listed_record["ok"], true);
+    assert_eq!(listed_record["client_name"], "audit-client");
+    let denied_record = records
+        .iter()
+        .find(|record| record["method"] == "workspace.create")
+        .expect("denied request audited");
+    assert_eq!(denied_record["ok"], false);
+    assert_eq!(denied_record["error_code"], "permission_denied");
+    assert_eq!(denied_record["client_id"], hello_record["client_id"]);
+
+    server.stop();
+    let _ = std::fs::remove_file(&audit_path);
+}
+
+#[test]
 fn an_oversized_request_gets_payload_too_large_and_a_close() {
     let path = endpoint("oversized");
     let mut config = ServerConfig::new(path, SocketMode::Trusted);

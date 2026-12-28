@@ -73,12 +73,20 @@ impl Client {
             .read_line(&mut hello)
             .map_err(|e| format!("handshake: {e}"))?;
         check_hello(&hello)?;
-        Ok(Self {
+        let mut client = Self {
             stream,
             writer,
             next_id: 1,
             token: token(),
-        })
+        };
+        client.call(
+            "system.hello",
+            json!({
+                "client_name": "berth-cli",
+                "client_version": env!("CARGO_PKG_VERSION"),
+            }),
+        )?;
+        Ok(client)
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
@@ -1493,7 +1501,13 @@ impl DaemonClient {
             next_id: 1,
             token: token(),
         };
-        let hello = client.call("hello", json!({}))?;
+        let hello = client.call(
+            "hello",
+            json!({
+                "client_name": "berth-cli",
+                "client_version": env!("CARGO_PKG_VERSION"),
+            }),
+        )?;
         if hello.get("app").and_then(Value::as_str) != Some("berthd") {
             return Err("the daemon did not identify itself".into());
         }
