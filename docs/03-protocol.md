@@ -34,7 +34,7 @@ Token: `<data>/token` (`0600`; `~/Library/Application Support/Berth/token` on ma
 
 Limits: request lines above 8 MiB are rejected (`payload_too_large`) and the connection is closed, because the framing can no longer be trusted. If a client stops reading and its outbound queue exceeds 4 MiB, the server disconnects it rather than growing without bound.
 
-Audit: when the shell configures an audit path (the portable window and `berth-headless` use `<logs>/audit.ndjson`), the server appends one NDJSON record per request with `ts`, `client_id`, `client_name?`, `client_version?`, `uid?`, `method`, `ok` and `error_code?`. It never records request params, tokens or screen text, and an audit write failure is reported on stderr without failing the request. A client's identity is the `client_name`/`client_version` it sent with `system.hello`, plus its connected `id`, `uid` (Unix) and `connected_ms`; `system.clients` returns those records for live connections.
+Audit: when the shell configures an audit path (the portable window and `berth-headless` use `<logs>/audit.ndjson`, mode `0600` on Unix), the server appends one NDJSON record per request with `ts`, `client_id`, `client_name?`, `client_version?`, `uid?`, `method`, `ok` and `error_code?`. It never records request params, tokens or screen text, and an audit write failure is reported on stderr without failing the request. Names and methods are trimmed, control characters removed, and capped at 64 and 128 characters. A client's identity is the `client_name`/`client_version` it sent with `system.hello`, plus its connected `id`, `uid` (Unix) and `connected_ms`; `system.clients` returns those records for live connections.
 
 ## 3. Envelope
 

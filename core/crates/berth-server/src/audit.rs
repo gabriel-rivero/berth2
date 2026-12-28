@@ -69,12 +69,33 @@ impl AuditSink {
                 state.failed = true;
                 return;
             }
-            match OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&state.path)
-            {
-                Ok(file) => state.file = Some(file),
+            let opened = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .mode(0o600)
+                        .open(&state.path)
+                }
+                #[cfg(not(unix))]
+                {
+                    OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&state.path)
+                }
+            };
+            match opened {
+                Ok(file) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+                    }
+                    state.file = Some(file);
+                }
                 Err(error) => {
                     eprintln!("berth-server: audit {}: {error}", state.path.display());
                     state.failed = true;
@@ -137,6 +158,12 @@ mod tests {
         assert_eq!(lines[0].client_name.as_deref(), Some("berth-cli"));
         assert_eq!(lines[1].error_code.as_deref(), Some("permission_denied"));
         assert!(!lines[1].ok);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

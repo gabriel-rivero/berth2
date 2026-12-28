@@ -318,6 +318,12 @@ fn audit_records_identity_and_outcome_without_tokens_or_payloads() {
         }),
     );
     assert_eq!(denied["error"]["code"], "permission_denied");
+    let (unknown, _) = request(
+        &stream,
+        &mut reader,
+        json!({"id": 4, "method": format!("system.{}", "x".repeat(200)), "params": {}}),
+    );
+    assert_eq!(unknown["error"]["code"], "method_not_found");
 
     let text = std::fs::read_to_string(&audit_path).expect("audit file exists");
     assert!(!text.contains("s3cret"));
@@ -348,6 +354,16 @@ fn audit_records_identity_and_outcome_without_tokens_or_payloads() {
     assert_eq!(denied_record["ok"], false);
     assert_eq!(denied_record["error_code"], "permission_denied");
     assert_eq!(denied_record["client_id"], hello_record["client_id"]);
+    let unknown_record = records
+        .iter()
+        .find(|record| {
+            record["method"]
+                .as_str()
+                .is_some_and(|method| method.starts_with("system.xxx"))
+        })
+        .expect("unknown method audited");
+    assert_eq!(unknown_record["method"].as_str().unwrap().len(), 128);
+    assert_eq!(unknown_record["error_code"], "method_not_found");
 
     server.stop();
     let _ = std::fs::remove_file(&audit_path);

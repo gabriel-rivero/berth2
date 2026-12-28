@@ -390,7 +390,7 @@ impl Shared {
             client_name: info.as_ref().and_then(|info| info.name.clone()),
             client_version: info.as_ref().and_then(|info| info.version.clone()),
             uid: info.and_then(|info| info.uid),
-            method: method.to_string(),
+            method: normalize_method(method),
             ok,
             error_code: error_code.map(str::to_string),
         });
@@ -878,6 +878,20 @@ fn error_line(id: Value, code: ErrorCode, message: &str) -> String {
 
 fn gap_line(dropped: u64) -> String {
     format!(r#"{{"event":"gap","data":{{"dropped":{dropped}}}}}"#)
+}
+
+fn normalize_method(value: &str) -> String {
+    let cleaned: String = value
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(128)
+        .collect();
+    if cleaned.is_empty() {
+        "-".into()
+    } else {
+        cleaned
+    }
 }
 
 fn normalize_identity(value: &str) -> Option<String> {
