@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use berth_core::{AppState, NullOps};
-use berth_server::{Server, ServerConfig, SocketMode};
+use berth_server::{RateLimit, Server, ServerConfig, SocketMode};
 use berth_transport::LocalStream;
 use serde_json::{Value, json};
 
@@ -423,6 +423,149 @@ fn trusted_mode_accepts_mutations_without_a_token() {
         json!({"id": 1, "method": "workspace.create", "params": {"name": "trusted"}}),
     );
     assert_eq!(created["ok"], true, "{created}");
+
+    server.stop();
+}
+
+#[test]
+fn hello_negotiates_the_protocol_version_server_side() {
+    let path = endpoint("negotiate");
+    let mut server = Server::new(
+        ServerConfig::new(path, SocketMode::Trusted),
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    let stream = connect(server.path());
+    let mut reader = BufReader::new(&stream);
+    let _greeting = read_line(&mut reader);
+
+    let (accepted, _) = request(
+        &stream,
+        &mut reader,
+        json!({
+            "id": 1,
+            "method": "system.hello",
+            "params": {"client_name": "tester", "protocol": 1},
+        }),
+    );
+    assert_eq!(accepted["ok"], true, "{accepted}");
+    assert_eq!(accepted["result"]["protocol"], 1);
+
+    let (rejected, _) = request(
+        &stream,
+        &mut reader,
+        json!({"id": 2, "method": "system.hello", "params": {"protocol": 2}}),
+    );
+    assert_eq!(rejected["ok"], false, "{rejected}");
+    assert_eq!(rejected["error"]["code"], "unsupported");
+    assert_eq!(rejected["error"]["data"]["supported"], json!([1]));
+
+    let (legacy, _) = request(
+        &stream,
+        &mut reader,
+        json!({"id": 3, "method": "system.hello", "params": {}}),
+    );
+    assert_eq!(legacy["ok"], true, "{legacy}");
+
+    server.stop();
+}
+
+#[test]
+fn a_connection_is_rate_limited_after_its_burst() {
+    let path = endpoint("rate");
+    let mut config = ServerConfig::new(path, SocketMode::Trusted);
+    config.rate_limit = Some(RateLimit {
+        requests_per_second: 0,
+        burst: 1,
+    });
+    let mut server = Server::new(
+        config,
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    let stream = connect(server.path());
+    let mut reader = BufReader::new(&stream);
+    let _greeting = read_line(&mut reader);
+
+    let (first, _) = request(
+        &stream,
+        &mut reader,
+        json!({"id": 1, "method": "system.ping", "params": {}}),
+    );
+    assert_eq!(first["ok"], true, "{first}");
+    let (second, _) = request(
+        &stream,
+        &mut reader,
+        json!({
+            "id": 2,
+            "method": "workspace.create",
+            "params": {"name": "blocked"},
+        }),
+    );
+    assert_eq!(second["ok"], false, "{second}");
+    assert_eq!(second["error"]["code"], "rate_limited");
+    assert_eq!(second["id"], 2);
+
+    let fresh = connect(server.path());
+    let mut fresh_reader = BufReader::new(&fresh);
+    let _greeting = read_line(&mut fresh_reader);
+    let (listed, _) = request(
+        &fresh,
+        &mut fresh_reader,
+        json!({"id": 1, "method": "workspace.list", "params": {}}),
+    );
+    assert_eq!(listed["ok"], true, "{listed}");
+    assert_eq!(listed["result"]["workspaces"], json!([]));
+
+    server.stop();
+}
+
+#[test]
+fn a_connection_over_the_cap_is_refused_and_closing_one_frees_the_slot() {
+    let path = endpoint("cap");
+    let mut config = ServerConfig::new(path, SocketMode::Trusted);
+    config.max_connections = 1;
+    let mut server = Server::new(
+        config,
+        Arc::new(Mutex::new(AppState::default())),
+        Arc::new(NullOps),
+    )
+    .start()
+    .expect("server starts");
+
+    let first = connect(server.path());
+    let mut first_reader = BufReader::new(&first);
+    let greeting = read_line(&mut first_reader);
+    assert_eq!(greeting["event"], "hello");
+
+    let second = connect(server.path());
+    let mut second_reader = BufReader::new(&second);
+    let refused = read_line(&mut second_reader);
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error"]["code"], "rate_limited");
+    let mut line = String::new();
+    assert_eq!(second_reader.read_line(&mut line).unwrap(), 0);
+
+    drop(first);
+    let mut admitted = false;
+    for _ in 0..100 {
+        if let Ok(stream) = berth_transport::connect(server.path()) {
+            let mut reader = BufReader::new(&stream);
+            let line = read_line(&mut reader);
+            if line["event"] == "hello" {
+                admitted = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(admitted, "closing the first connection frees the slot");
 
     server.stop();
 }

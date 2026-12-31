@@ -10,6 +10,9 @@ use crate::CoreError;
 /// The daemon wire protocol, checked by the `hello` handshake.
 pub const DAEMON_PROTOCOL: u64 = 1;
 
+/// Protocol versions this build accepts: the answer to a hello mismatch.
+pub const PROTOCOL_SUPPORTED: &[u32] = &[PROTOCOL_VERSION];
+
 /// `{"id":1,"method":"surface.split","params":{…}}`
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Request {
@@ -27,6 +30,8 @@ pub struct HelloParams {
     pub client_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<u32>,
 }
 
 /// One connected client as reported by `system.clients` and the audit trail.
@@ -70,6 +75,7 @@ pub enum ErrorCode {
     InvalidState,
     PermissionDenied,
     PayloadTooLarge,
+    RateLimited,
     Unsupported,
     Internal,
 }
@@ -83,6 +89,7 @@ impl ErrorCode {
             Self::InvalidState => "invalid_state",
             Self::PermissionDenied => "permission_denied",
             Self::PayloadTooLarge => "payload_too_large",
+            Self::RateLimited => "rate_limited",
             Self::Unsupported => "unsupported",
             Self::Internal => "internal",
         }
@@ -120,7 +127,7 @@ impl Response {
             error: Some(ErrorBody {
                 code: err.code,
                 message: err.message,
-                data: Value::Null,
+                data: err.data,
             }),
         }
     }

@@ -519,11 +519,24 @@ fn handle(
     }
 
     let result = match method.as_str() {
-        "hello" => Ok(Some(json!({
-            "protocol": DAEMON_PROTOCOL,
-            "app": "berthd",
-            "version": env!("CARGO_PKG_VERSION"),
-        }))),
+        "hello" => {
+            if let Some(protocol) = params.get("protocol").and_then(Value::as_u64)
+                && protocol != DAEMON_PROTOCOL
+            {
+                Err(CoreError::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "protocol {protocol} is not supported; this daemon speaks {DAEMON_PROTOCOL}"
+                    ),
+                ))
+            } else {
+                Ok(Some(json!({
+                    "protocol": DAEMON_PROTOCOL,
+                    "app": "berthd",
+                    "version": env!("CARGO_PKG_VERSION"),
+                })))
+            }
+        }
         "ping" => Ok(Some(json!({"pong": true}))),
         "spawn" => spawn(host, &params).map(Some),
         "attach" => attach(host, out, &id, &params, next_sub, owned).map(|()| None),

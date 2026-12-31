@@ -315,7 +315,9 @@ app itself has the gaps listed in
   themselves with `system.hello`; `system.clients` reports live connections and
   an audit trail appends one NDJSON record per request when the shell configures
   `audit_path` (the portable window and `berth-headless` use
-  `<logs>/audit.ndjson`). There is still no rate limit or documented client cap.
+  `<logs>/audit.ndjson`). The server caps concurrent connections (default 32)
+  and gives each connection a request token bucket (default 100/s, burst 200);
+  both live in `ServerConfig`.
 - **Tokens live in a 0600 file**, not in child environments. `trusted` mode
   intentionally has no token check.
 - **Socket ownership is locked.** `Server::start` takes an exclusive OS lock on
@@ -330,8 +332,10 @@ app itself has the gaps listed in
   `close-surface` fall back to `berthd`. `berth schema` is still documentation,
   not a typed client.
 - **No client library** beyond the Rust crates and the generated Swift bindings.
-- **Protocol negotiation is client-side only.** The client rejects a stated
-  `hello.protocol` mismatch; the server does not negotiate or downgrade.
+- **Protocol negotiation is server-side in `system.hello`.** A stated protocol
+  other than `PROTOCOL_VERSION` returns `unsupported` with `data.supported`; an
+  absent protocol stays accepted for older clients and there is no downgrade.
+  The daemon `hello` rejects a stated `DAEMON_PROTOCOL` mismatch the same way.
 - **Windows named-pipe path is per-user but still one global name**; multiple
   profiles/instances share the collision risk.
 - **Service entries ship as templates.** `packaging/systemd/berthd.service`,

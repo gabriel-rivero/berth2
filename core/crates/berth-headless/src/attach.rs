@@ -563,6 +563,7 @@ impl SurfaceClient {
             json!({
                 "client_name": "berth-headless",
                 "client_version": env!("CARGO_PKG_VERSION"),
+                "protocol": crate::daemon::DAEMON_PROTOCOL,
             }),
         )?;
         if hello.get("app").and_then(Value::as_str) != Some("berthd") {

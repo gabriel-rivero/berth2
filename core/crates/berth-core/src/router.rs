@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use crate::agent::AgentState;
 use crate::model::{NotifLevel, Orientation, Pane, PaneNode, Resume, Surface, WindowBounds};
 use crate::protocol::{
-    APP_NAME, APP_VERSION, ErrorCode, PROTOCOL_VERSION, Request, Response, names,
+    APP_NAME, APP_VERSION, ErrorCode, PROTOCOL_SUPPORTED, PROTOCOL_VERSION, Request, Response,
+    names,
 };
 use crate::providers;
 use crate::state::{AgentRegistration, AppState};
@@ -42,7 +43,18 @@ fn handle(
     match method {
         // ---- system ----------------------------------------------------
         "system.hello" => {
-            let _hello: crate::protocol::HelloParams = params(raw)?;
+            let hello: crate::protocol::HelloParams = params(raw)?;
+            if let Some(protocol) = hello.protocol
+                && protocol != PROTOCOL_VERSION
+            {
+                return Err(CoreError::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "protocol {protocol} is not supported; this server speaks {PROTOCOL_VERSION}"
+                    ),
+                )
+                .with_data(json!({"supported": PROTOCOL_SUPPORTED})));
+            }
             let instance = state.instance();
             Ok(json!({
                 "protocol": PROTOCOL_VERSION,

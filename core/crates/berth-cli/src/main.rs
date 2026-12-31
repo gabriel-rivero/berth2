@@ -84,6 +84,7 @@ impl Client {
             json!({
                 "client_name": "berth-cli",
                 "client_version": env!("CARGO_PKG_VERSION"),
+                "protocol": berth_core::protocol::PROTOCOL_VERSION,
             }),
         )?;
         Ok(client)
@@ -1506,6 +1507,7 @@ impl DaemonClient {
             json!({
                 "client_name": "berth-cli",
                 "client_version": env!("CARGO_PKG_VERSION"),
+                "protocol": berth_core::protocol::DAEMON_PROTOCOL,
             }),
         )?;
         if hello.get("app").and_then(Value::as_str) != Some("berthd") {

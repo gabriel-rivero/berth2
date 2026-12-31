@@ -291,6 +291,14 @@
           "string",
           "null"
         ]
+      },
+      "protocol": {
+        "format": "uint32",
+        "minimum": 0.0,
+        "type": [
+          "integer",
+          "null"
+        ]
       }
     },
     "title": "HelloParams",
@@ -488,6 +496,7 @@
           "invalid_state",
           "permission_denied",
           "payload_too_large",
+          "rate_limited",
           "unsupported",
           "internal"
         ],

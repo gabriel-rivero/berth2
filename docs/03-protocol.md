@@ -11,13 +11,13 @@ The protocol is the durable contract. Everything else (Swift shell, CLI, future 
 
 ## 2. Handshake and auth
 
-On connect the server sends a hello event; the client then sends `system.hello` with its name and version. This registers the client's identity for `system.clients` and the audit trail.
+On connect the server sends a hello event; the client then sends `system.hello` with its name, version and protocol. This registers the client's identity for `system.clients` and the audit trail, and lets the server reject an unsupported protocol with `unsupported` (`data.supported` lists the accepted versions). The server never downgrades.
 
 ```json
 {"event":"hello","data":{"protocol":1,"app":"Berth","version":"0.33.0","instance":"inst_8c1d","auth":"local"}}
 ```
 ```json
-{"id":0,"method":"system.hello","params":{"client_name":"berth-cli","client_version":"0.33.0"}}
+{"id":0,"method":"system.hello","params":{"client_name":"berth-cli","client_version":"0.33.0","protocol":1}}
 ```
 
 Modes (config `socket` in `~/.config/berth/config.json`):
@@ -32,7 +32,7 @@ Same-user is the first gate: Unix compares the peer's effective uid, and Windows
 
 Token: `<data>/token` (`0600`; `~/Library/Application Support/Berth/token` on macOS, `%APPDATA%\Berth\token` on Windows, `$XDG_DATA_HOME/berth/token` on Linux), also exported to children as `BERTH_TOKEN`. Clients pass it as a top-level `token` field (or inside `params`). Auth is uid + token, not process ancestry — ancestry checks break under tmux, `nohup`, editors, and remote shells, which is exactly where we need to work. Read-only methods (`*.list`, `*.get`, `system.*`, `events.subscribe`, `session.dump`) are allowed without a token in `local` mode; anything that reads terminal text or mutates state needs one. A failed check returns `permission_denied` with the request `id` and does not close the connection.
 
-Limits: request lines above 8 MiB are rejected (`payload_too_large`) and the connection is closed, because the framing can no longer be trusted. If a client stops reading and its outbound queue exceeds 4 MiB, the server disconnects it rather than growing without bound.
+Limits: request lines above 8 MiB are rejected (`payload_too_large`) and the connection is closed, because the framing can no longer be trusted. If a client stops reading and its outbound queue exceeds 4 MiB, the server disconnects it rather than growing without bound. The server caps concurrent connections (default 32); a connection over the cap receives `rate_limited` and is closed. Each connection also has a request token bucket (default 100 requests/s, burst 200): a request over the budget receives `rate_limited` with its `id` and is not dispatched, while the connection stays open. Both defaults are `ServerConfig` fields.
 
 Audit: when the shell configures an audit path (the portable window and `berth-headless` use `<logs>/audit.ndjson`, mode `0600` on Unix), the server appends one NDJSON record per request with `ts`, `client_id`, `client_name?`, `client_version?`, `uid?`, `method`, `ok` and `error_code?`. It never records request params, tokens or screen text, and an audit write failure is reported on stderr without failing the request. Names and methods are trimmed, control characters removed, and capped at 64 and 128 characters. A client's identity is the `client_name`/`client_version` it sent with `system.hello`, plus its connected `id`, `uid` (Unix) and `connected_ms`; `system.clients` returns those records for live connections.
 
@@ -69,7 +69,8 @@ Event:
 | `invalid_state` | legal method, illegal in current state |
 | `permission_denied` | token missing/invalid |
 | `payload_too_large` | > 8 MiB |
-| `unsupported` | capability not compiled in (e.g. browser in v1) |
+| `rate_limited` | request rate budget or connection cap exceeded |
+| `unsupported` | capability not compiled in, or an unsupported protocol version |
 | `internal` | bug; `data.detail` carries context |
 
 ## 5. Methods (v1)
@@ -77,12 +78,12 @@ Event:
 ### system
 | method | params | result |
 | --- | --- | --- |
-| `system.hello` | `{client_name?, client_version?}` | `{protocol, app, version, instance, auth, client:ClientInfo}` |
+| `system.hello` | `{client_name?, client_version?, protocol?}` | `{protocol, app, version, instance, auth, client:ClientInfo}` |
 | `system.ping` | `{}` | `{pong:true, uptime_ms}` |
 | `system.capabilities` | `{}` | `{methods:[…], events:[…], features:[…]}` |
 | `system.clients` | `{}` | `{clients:[ClientInfo]}` — live connections, sorted by numeric `id` |
 
-`ClientInfo` is `{id, name?, version?, uid?, connected_ms}`. `id` is the server's connection number, `name`/`version` come from the client's `system.hello`, `uid` is the Unix peer effective uid (absent where Windows gates by SID), and `connected_ms` is epoch milliseconds.
+`ClientInfo` is `{id, name?, version?, uid?, connected_ms}`. `id` is the server's connection number, `name`/`version` come from the client's `system.hello`, `uid` is the Unix peer effective uid (absent where Windows gates by SID), and `connected_ms` is epoch milliseconds. `system.hello` accepts a stated `protocol` of 1 (or omits it for older clients); any other value returns `unsupported` with `data: {supported: [1]}`.
 
 ### window
 | method | params | result |
@@ -401,9 +402,10 @@ The wrapper is the recommended default: it makes Tier 2 (and therefore correct r
 
 The window attaches to `berthd` on `<runtime>/berthd.sock` (`\.\pipe\berthd-<user>` on
 Windows), separate from the automation socket. Same NDJSON envelope, uid check and token
-file as the app socket. Clients send `hello` first and require
-`{protocol: 1, app: "berthd", version}`; a mismatch is not accepted — the window asks the
-stale daemon to `shutdown` and starts a replacement. Besides `hello`, `ping`, `spawn`,
+file as the app socket. Clients send `hello` first with their name, version and optional
+`protocol`, and require `{protocol: 1, app: "berthd", version}`; the daemon rejects a stated
+protocol other than 1 with `unsupported`, and the client treats any mismatch the same way: the
+window asks the stale daemon to `shutdown` and starts a replacement. Besides `hello`, `ping`, `spawn`,
 `attach`, `detach`, `write`, `resize`, `read_text`, `scrollback`, `pid_info`, `digest`,
 `close` and `list` (documented in `docs/16-durability.md`), the daemon exposes
 `peek_last_screen {surface_id}` (non-consuming), `take_last_screen {surface_id}` (returns and consumes a screen saved on clean shutdown) and
@@ -459,5 +461,6 @@ berth snapshot                        # session.dump to stdout
 ## 9. Compatibility rules
 
 - `protocol` integer bumps only for breaking changes; additive methods/fields do not bump it.
+- A client states its protocol in `system.hello`; when present and unsupported, the server returns `unsupported` with `data.supported` and does not downgrade. The daemon `hello` applies the same rule to `DAEMON_PROTOCOL`.
 - Deprecations: announce in `system.capabilities.features` for one minor release, then remove.
 - JSON Schema for requests/events is generated from the Rust types and shipped in `docs/schema/` so non-Rust clients (Swift, TS, Python) can validate.

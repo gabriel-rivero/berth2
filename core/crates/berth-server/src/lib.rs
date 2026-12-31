@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use berth_core::protocol::{ClientInfo, ErrorCode, HelloParams, Request, Response};
 use berth_core::{AppState, CoreError, SurfaceOps, dispatch};
@@ -68,7 +68,23 @@ pub struct ServerConfig {
     /// NDJSON audit trail file. `None` disables the trail; shells point this at
     /// `<log_dir>/audit.ndjson`.
     pub audit_path: Option<PathBuf>,
+    /// Maximum concurrent client connections; excess connections are refused.
+    pub max_connections: usize,
+    /// Per-connection request token bucket. `None` disables throttling.
+    pub rate_limit: Option<RateLimit>,
 }
+
+/// Per-connection request budget: `burst` immediate requests, refilled at
+/// `requests_per_second`. A zero rate allows only the initial burst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimit {
+    pub requests_per_second: u32,
+    pub burst: u32,
+}
+
+const DEFAULT_MAX_CONNECTIONS: usize = 32;
+const DEFAULT_REQUESTS_PER_SECOND: u32 = 100;
+const DEFAULT_REQUEST_BURST: u32 = 200;
 
 impl ServerConfig {
     pub fn new(path: impl Into<PathBuf>, mode: SocketMode) -> Self {
@@ -80,6 +96,11 @@ impl ServerConfig {
             max_pending_bytes: 4 << 20,
             max_line_bytes: berth_transport::MAX_LINE_BYTES,
             audit_path: None,
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            rate_limit: Some(RateLimit {
+                requests_per_second: DEFAULT_REQUESTS_PER_SECOND,
+                burst: DEFAULT_REQUEST_BURST,
+            }),
         }
     }
 
@@ -192,6 +213,9 @@ impl Server {
             running: AtomicBool::new(true),
             max_pending_bytes: self.config.max_pending_bytes,
             max_line_bytes: self.config.max_line_bytes,
+            max_connections: self.config.max_connections,
+            active_connections: AtomicUsize::new(0),
+            rate_limit: self.config.rate_limit,
             path: self.config.path.clone(),
         });
 
@@ -332,6 +356,9 @@ struct Shared {
     running: AtomicBool,
     max_pending_bytes: usize,
     max_line_bytes: usize,
+    max_connections: usize,
+    active_connections: AtomicUsize,
+    rate_limit: Option<RateLimit>,
     path: PathBuf,
 }
 
@@ -652,16 +679,67 @@ fn accept_loop(listener: berth_transport::Listener, shared: Arc<Shared>) {
         if !shared.running.load(Ordering::SeqCst) {
             break;
         }
+        let active = shared.active_connections.fetch_add(1, Ordering::SeqCst) + 1;
+        if active > shared.max_connections {
+            shared.active_connections.fetch_sub(1, Ordering::SeqCst);
+            let refusal = error_line(Value::Null, ErrorCode::RateLimited, "too many connections");
+            let _ = (&stream).write_all(format!("{refusal}\n").as_bytes());
+            continue;
+        }
+        let slot = ConnectionSlot(Arc::clone(&shared));
         let uid = berth_transport::peer_uid(&stream).ok().flatten();
         let shared = Arc::clone(&shared);
         let _ = thread::Builder::new()
             .name("berth-client".into())
-            .spawn(move || client_loop(shared, stream, uid));
+            .spawn(move || {
+                let _slot = slot;
+                client_loop(shared, stream, uid);
+            });
+    }
+}
+
+struct ConnectionSlot(Arc<Shared>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.active_connections.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct TokenBucket {
+    rate: f64,
+    capacity: f64,
+    tokens: f64,
+    last: Instant,
+}
+
+impl TokenBucket {
+    fn new(limit: RateLimit) -> Self {
+        let capacity = f64::from(limit.burst.max(1));
+        Self {
+            rate: f64::from(limit.requests_per_second),
+            capacity,
+            tokens: capacity,
+            last: Instant::now(),
+        }
+    }
+
+    fn allow(&mut self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.last);
+        self.last = now;
+        self.tokens = (self.tokens + elapsed.as_secs_f64() * self.rate).min(self.capacity);
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
     }
 }
 
 fn client_loop(shared: Arc<Shared>, stream: LocalStream, uid: Option<u32>) {
     let id = shared.next_client.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut limiter = shared.rate_limit.map(TokenBucket::new);
     let info = ClientInfo {
         id,
         name: None,
@@ -721,7 +799,7 @@ fn client_loop(shared: Arc<Shared>, stream: LocalStream, uid: Option<u32>) {
                     break;
                 }
                 for line in framed.lines {
-                    if !handle_client_line(&shared, id, &line) {
+                    if !handle_client_line(&shared, id, &line, &mut limiter) {
                         alive = false;
                         break;
                     }
@@ -748,12 +826,37 @@ fn client_loop(shared: Arc<Shared>, stream: LocalStream, uid: Option<u32>) {
 
 /// Transport-level methods are handled here as well as in the core: the
 /// subscription must be armed before live events can be queued.
-fn handle_client_line(shared: &Shared, id: u64, line: &str) -> bool {
+fn handle_client_line(
+    shared: &Shared,
+    id: u64,
+    line: &str,
+    limiter: &mut Option<TokenBucket>,
+) -> bool {
     let parsed = serde_json::from_str::<Value>(line).ok();
     let method = parsed
         .as_ref()
         .and_then(|value| value.get("method"))
         .and_then(Value::as_str);
+
+    if let Some(limiter) = limiter.as_mut()
+        && !limiter.allow(Instant::now())
+    {
+        let request_id = parsed
+            .as_ref()
+            .and_then(|value| value.get("id"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let method = method.unwrap_or("<invalid>");
+        shared.record_audit(id, method, false, Some(ErrorCode::RateLimited.as_str()));
+        return shared.send_to(
+            id,
+            error_line(
+                request_id,
+                ErrorCode::RateLimited,
+                "request rate limit exceeded",
+            ),
+        );
+    }
 
     match method {
         Some("events.subscribe") => {
@@ -961,6 +1064,23 @@ mod tests {
             Arc::new(Mutex::new(AppState::default())),
             Arc::new(NullOps),
         )
+    }
+
+    #[test]
+    fn token_bucket_allows_burst_and_refills_at_the_configured_rate() {
+        let start = Instant::now();
+        let mut bucket = TokenBucket {
+            rate: 2.0,
+            capacity: 2.0,
+            tokens: 2.0,
+            last: start,
+        };
+        assert!(bucket.allow(start));
+        assert!(bucket.allow(start));
+        assert!(!bucket.allow(start));
+        assert!(!bucket.allow(start + Duration::from_millis(250)));
+        assert!(bucket.allow(start + Duration::from_millis(500)));
+        assert!(!bucket.allow(start + Duration::from_millis(500)));
     }
 
     #[test]
