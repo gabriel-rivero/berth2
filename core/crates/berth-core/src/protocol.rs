@@ -198,6 +198,8 @@ pub mod names {
         SURFACE_CREATED,
         SURFACE_CLOSED,
         SURFACE_TITLE_CHANGED,
+        SURFACE_RENAMED,
+        SURFACE_MOVED,
         SURFACE_PWD_CHANGED,
         SURFACE_BELL,
         SURFACE_PROGRESS,
@@ -244,8 +246,94 @@ mod tests {
 
     #[test]
     fn error_codes_are_snake_case() {
-        let s = serde_json::to_string(&ErrorCode::MethodNotFound).unwrap();
-        assert_eq!(s, "\"method_not_found\"");
+        let codes = [
+            (ErrorCode::BadRequest, "bad_request"),
+            (ErrorCode::MethodNotFound, "method_not_found"),
+            (ErrorCode::NotFound, "not_found"),
+            (ErrorCode::InvalidState, "invalid_state"),
+            (ErrorCode::PermissionDenied, "permission_denied"),
+            (ErrorCode::PayloadTooLarge, "payload_too_large"),
+            (ErrorCode::RateLimited, "rate_limited"),
+            (ErrorCode::Unsupported, "unsupported"),
+            (ErrorCode::Internal, "internal"),
+        ];
+        for (code, text) in codes {
+            assert_eq!(code.as_str(), text);
+            assert_eq!(serde_json::to_string(&code).unwrap(), format!("\"{text}\""));
+        }
+    }
+
+    #[test]
+    fn documented_error_codes_match_the_enum() {
+        let doc = include_str!("../../../../docs/03-protocol.md");
+        let errors = doc
+            .split("## 4. Errors")
+            .nth(1)
+            .and_then(|section| section.split("\n## ").next())
+            .expect("errors section");
+        let mut documented: Vec<&str> = errors
+            .lines()
+            .filter_map(|line| line.strip_prefix("| `")?.split('`').next())
+            .collect();
+        let mut actual: Vec<&str> = [
+            ErrorCode::BadRequest,
+            ErrorCode::MethodNotFound,
+            ErrorCode::NotFound,
+            ErrorCode::InvalidState,
+            ErrorCode::PermissionDenied,
+            ErrorCode::PayloadTooLarge,
+            ErrorCode::RateLimited,
+            ErrorCode::Unsupported,
+            ErrorCode::Internal,
+        ]
+        .iter()
+        .map(|code| code.as_str())
+        .collect();
+        documented.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(documented, actual);
+    }
+
+    #[test]
+    fn names_all_lists_every_event_constant() {
+        let expected = [
+            names::HELLO,
+            names::WINDOW_CREATED,
+            names::WINDOW_CLOSED,
+            names::WINDOW_CHANGED,
+            names::WINDOW_SELECTED,
+            names::WORKSPACE_CREATED,
+            names::WORKSPACE_CLOSED,
+            names::WORKSPACE_CHANGED,
+            names::WORKSPACE_SELECTED,
+            names::WORKSPACE_MOVED,
+            names::GROUP_CREATED,
+            names::GROUP_UPDATED,
+            names::GROUP_DELETED,
+            names::PANE_FOCUS_CHANGED,
+            names::PANE_ZOOM_CHANGED,
+            names::PANE_SWAPPED,
+            names::PANE_MOVED,
+            names::SURFACE_CREATED,
+            names::SURFACE_CLOSED,
+            names::SURFACE_TITLE_CHANGED,
+            names::SURFACE_RENAMED,
+            names::SURFACE_MOVED,
+            names::SURFACE_PWD_CHANGED,
+            names::SURFACE_BELL,
+            names::SURFACE_PROGRESS,
+            names::SURFACE_EXITED,
+            names::SURFACE_RESTARTED,
+            names::AGENT_CREATED,
+            names::AGENT_DELETED,
+            names::AGENT_STATE_CHANGED,
+            names::AGENT_ATTENTION_CHANGED,
+            names::AGENT_PROGRESS,
+            names::AGENT_REPORT,
+            names::NOTIFICATION_CREATED,
+            names::NOTIFICATION_ACKED,
+        ];
+        assert_eq!(names::ALL, &expected[..]);
     }
 
     #[test]

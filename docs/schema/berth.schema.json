@@ -262,6 +262,8 @@
     "surface.created",
     "surface.closed",
     "surface.title_changed",
+    "surface.renamed",
+    "surface.moved",
     "surface.pwd_changed",
     "surface.bell",
     "surface.progress",

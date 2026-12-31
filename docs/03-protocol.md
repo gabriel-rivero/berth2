@@ -1,6 +1,6 @@
-# Berth — Protocol (v1 draft)
+# Berth — Protocol (v1)
 
-The protocol is the durable contract. Everything else (Swift shell, CLI, future Linux shell, editor plugins) is a client of it.
+The protocol is the durable contract. Everything else (Swift shell, CLI, future Linux shell, editor plugins) is a client of it. Protocol 1 is frozen for Berth 1.0: additive methods and fields stay on 1, and breaking changes bump the integer. Changes that arrived since the 0.x draft are in the [v1 changelog](#10-v1-changelog).
 
 ## 1. Transport
 
@@ -182,8 +182,11 @@ Layouts are persisted by the shell in `layouts.json` (see below); the core holds
 | `agent.ack` | `{agent_id}` | `{agent}` — clears derived attention and acks its notifications |
 | `agent.report` | `{agent_id, message}` | `{agent}` — types `[child] message` + Enter into the parent's pane |
 | `agent.usage` | `{agent_id, tokens_in?, tokens_out?, cost_usd?}` | `{agent}` |
+| `agent.usage_summary` | `{workspace_id?}` | `{usage:WorkspaceUsage}` — sums the agents in one workspace, or all agents when omitted |
 | `agent.mute` | `{providers: [...]}` | `{}` — silences OS notifications; in-app attention stays |
 | `agent.resume` | `{agent_id}` | `{surface_id}` |
+
+`WorkspaceUsage` is `{workspace_id?, tokens_in, tokens_out, cost_usd, agents, reporting}`: `agents` counts every agent in scope and `reporting` counts those that reported at least one number.
 
 `agent.register` is idempotent per surface: re-registering rebinds rather than
 duplicating. `agent_id` lets `berth run` mint the id before spawning so the
@@ -419,48 +422,22 @@ for breaking changes.
 
 ## 8. CLI surface (thin, protocol-only)
 
-```
-berth ls [--json]                     # workspaces, groups, panes, surfaces, agents
-berth new-tab [--pane PANE_ID] [--cwd DIR]
-berth split SURFACE_ID right|left|up|down
-berth rename-workspace WORKSPACE_ID NAME
-berth select-workspace WORKSPACE_ID
-berth group-create NAME [--color C]
-berth group-rename GROUP_ID NAME
-berth group-color GROUP_ID COLOR|clear
-berth group-delete GROUP_ID
-berth focus-pane PANE_ID
-berth close-pane PANE_ID
-berth close-surface SURFACE_ID
-berth rename SURFACE_ID TITLE
-berth move-tab SURFACE_ID INDEX
-berth save
-berth send SURFACE_ID "text"
-berth send-key SURFACE_ID enter
-berth read SURFACE_ID [--scrollback] [--max-bytes N]
-berth notify "text" [--level needs_input] [--body B]
-berth agent-register SURFACE_ID [--provider P] [--name N] [--id AGENT_ID]
-berth agent-set AGENT_ID [--state S] [--detail D] [--progress 0.4] [--clear-progress] [--session-ref ID]
-berth agent-set --surface SURFACE_ID [--state S] [--detail D]
-berth inbox [--workspace ID] [--agent ID] [--limit N]
-berth working [--workspace W] [--json] # agents working, and agents needing you
-berth hooks install [claude|opencode|copilot|cmd|gemini|cursor|amp|all]  # idempotent; embeds this binary's path
-berth hooks print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]    # recipes without writing
-berth skills install [claude|opencode|copilot|cmd|gemini|cursor|amp|all] # node the harness reads; idempotent
-berth skills print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]   # the document without writing
-berth hook claude                     # stdin hook payload; used by generated config
-berth hook copilot <event>            # Copilot CLI hook payload
-berth hook cmd <event>                # Command Code hook payload
-berth hook gemini <event>             # Gemini CLI hook payload
-berth hook cursor <event>             # Cursor CLI hook payload
-berth run [--name N] [--provider P] [--cwd DIR] [--workspace W | --pane P] [--no-focus] -- <argv…>
-berth events [--types a,b] [--since N] # streams NDJSON
-berth snapshot                        # session.dump to stdout
-```
+The `berth` binary is a thin client over the methods in §5. `berth --help` lists the current commands and flags, and `berth schema` prints this protocol's generated schema. Each command maps to the methods and envelopes above.
 
 ## 9. Compatibility rules
 
-- `protocol` integer bumps only for breaking changes; additive methods/fields do not bump it.
+- Protocol 1 is frozen for Berth 1.0. The crate major version and the protocol integer bump together for a breaking change; additive methods and fields do not bump either.
 - A client states its protocol in `system.hello`; when present and unsupported, the server returns `unsupported` with `data.supported` and does not downgrade. The daemon `hello` applies the same rule to `DAEMON_PROTOCOL`.
 - Deprecations: announce in `system.capabilities.features` for one minor release, then remove.
 - JSON Schema for requests/events is generated from the Rust types and shipped in `docs/schema/` so non-Rust clients (Swift, TS, Python) can validate.
+
+## 10. v1 changelog
+
+Protocol 1 was frozen for 1.0.0. From the 0.x draft to this freeze, these additive changes landed without bumping the protocol integer:
+
+- **Identity and negotiation.** `system.hello` takes `client_name`, `client_version` and optional `protocol`; a stated unsupported protocol returns `unsupported` with `data.supported` and never downgrades. `system.clients` returns live connections as `ClientInfo`.
+- **Error data.** Error bodies may carry a non-null `data` object; protocol negotiation uses it.
+- **Audit.** The server can append one NDJSON record per request to `<logs>/audit.ndjson` (mode `0600` on Unix). It records the client identity, method and outcome, never params, tokens or screen text.
+- **Limits.** A per-connection request token bucket (default 100/s, burst 200) and a connection cap (default 32) return `rate_limited`.
+- **Transport.** An exclusive endpoint lock owns `<socket>.lock` on Unix or a pipe-derived lock file on Windows; the same-user gate covers Windows named pipes by process-token SID.
+- **Events.** `surface.renamed` and `surface.moved` are included in the advertised event list and schema.

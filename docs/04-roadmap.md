@@ -435,7 +435,6 @@ permissive option used; none is copyleft-only.
 | `config.md` coverage test | [B] | Serialize the config struct, compare against the table, fail on drift; 78 keys are documented by hand today |
 | Release process document | [A] | `scripts/release.sh`, notarization, the manual `CHANGELOG.md` section, the version bump order |
 | Re-audit `09-known-gaps.md` and `11-competitive-gaps.md` | [B] | Both say "audited 2026-11-26 at 0.21.3"; the tree is 0.30.0, and the matrix predates the Warp comparison |
-| Protocol changelog | [A] | `03-protocol.md` is still "v1 draft" while the schema moved; a client cannot tell what breaks where |
 | README opens with a product image and a one-line pitch | [C] | Needs the app running and a clean capture; the changelog paragraph belongs in `CHANGELOG.md` |
 | Man page and shell completions | [B] | `clap` emits all three; `packaging/debian` installs them |
 | ADR index | [A] | `02-architecture.md` refers to ADRs that are scattered across the docs |
