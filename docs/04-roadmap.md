@@ -490,7 +490,7 @@ not an oversight.
 | Herdr: bench script with fixed workloads and a Ghostty comparison | **0.30.0**, `scripts/bench.sh` |
 | Notarization, Sparkle, Homebrew, AppImage, AUR, Windows package, autostart | 1.0 (macOS app is `berth-gui`) |
 | AppKit parity (search, rename/reorder/overflow, groups, geometric focus, a11y, socket, config keys) | Parked shell, not 1.0 ([14-swift-shell-parked.md](14-swift-shell-parked.md)) |
-| Protocol freeze, typed clients, socket lock, client identity and audit, rate limit, negotiation | 1.0 (first phase) |
+| Protocol freeze, typed clients, socket lock, client identity and audit, rate limit, negotiation | 1.0 Phase 1: v1 frozen, `berth-client` published |
 | Windows 11 default-terminal handoff, elevated instance | After 1.0, design in [12-windows-default-terminal.md](12-windows-default-terminal.md) |
 | Mixed-DPI hotplug and Windows/macOS window CI | 1.0 |
 | Session search, editor shim, remote clients, kitty graphics depth, automatic profiles | After 1.0 |

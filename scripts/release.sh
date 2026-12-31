@@ -89,6 +89,7 @@ else
 
   echo "==> $CURRENT -> $VERSION"
   perl -pi -e "s/^version = \"\Q$CURRENT\E\"/version = \"$VERSION\"/" core/Cargo.toml
+  perl -pi -e "s/\{ version = \"\Q$CURRENT\E\", path = /{ version = \"$VERSION\", path = /g" core/crates/*/Cargo.toml
   perl -pi -e "s/^pkgver=.*/pkgver=$VERSION/" packaging/arch/PKGBUILD
   DATE="$(date +%Y-%m-%d)"
   perl -0pi -e "s/^## Unreleased$/## $VERSION — $DATE/m" CHANGELOG.md
@@ -115,7 +116,7 @@ else
   echo "==> lint"
   (cd core && cargo clippy --workspace --all-targets)
 
-  git add CHANGELOG.md core/Cargo.toml core/Cargo.lock packaging/arch/PKGBUILD \
+  git add CHANGELOG.md core/Cargo.toml core/crates/*/Cargo.toml core/Cargo.lock packaging/arch/PKGBUILD \
     docs/schema/berth.schema.json THIRD-PARTY-NOTICES.md LICENSES
   git commit -m "release: $VERSION"
   git tag -a "v$VERSION" -m "Berth $VERSION"

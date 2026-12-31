@@ -35,7 +35,7 @@ pub struct HelloParams {
 }
 
 /// One connected client as reported by `system.clients` and the audit trail.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClientInfo {
     pub id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -62,7 +62,7 @@ make fetch-engine # macOS, Command Line Tools only: download the CI-built Ghostt
 make run          # macOS: bundle + launch
 ```
 
-The Rust half — `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui`
+The Rust half — `berth-core`, `berth-transport`, `berth-server`, `berth-client`, `berth-headless`, `berth-gui`
 and the `berth` CLI — builds and tests on Linux, macOS and Windows, all at 0.33.0.
 `berth-headless` is the portable PTY/protocol shell and `berth-gui` is the window above; both
 shells speak the same protocol, so a client written against the socket does not care which one
@@ -102,7 +102,7 @@ cmux proved the shape (sidebar of workspaces next to a split grid of terminals) 
 
 ```
 app/            Swift 6 + AppKit shell, hosts GhosttyKit (Package.swift + Sources/Berth)
-core/           cargo workspace: berth-core (portable domain) · berth-transport (sockets/pipes) · berth-server (NDJSON server) · berth-headless (PTY/VT shell) · berth-gui (portable window) · berth-cli (`berth`)
+core/           cargo workspace: berth-core (portable domain) · berth-transport (sockets/pipes) · berth-server (NDJSON server) · berth-client (typed Rust client) · berth-headless (PTY/VT shell) · berth-gui (portable window) · berth-cli (`berth`)
 vendor/ghostty  git submodule, pinned to v1.4.0
 scripts/        bootstrap.sh (engine) · fetch-engine.sh (CI-built engine) · bundle.sh (.app)
 docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap · 05 build · 07 headless shell · 08 minimal window · 09 known gaps · 10 graphics · 11 competitive gaps · 12 windows default terminal · 13 herdr teardown · 14 swift parked · 15 install · 16 durability · config

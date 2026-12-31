@@ -422,7 +422,7 @@ for breaking changes.
 
 ## 8. CLI surface (thin, protocol-only)
 
-The `berth` binary is a thin client over the methods in §5. `berth --help` lists the current commands and flags, and `berth schema` prints this protocol's generated schema. Each command maps to the methods and envelopes above.
+The `berth` binary is a thin client over the methods in §5. `berth --help` lists the current commands and flags, and `berth schema` prints this protocol's generated schema. Each command maps to the methods and envelopes above. The published Rust client crate `berth-client` adds typed hello, capabilities, client, workspace, agent, notification and snapshot calls plus an event stream.
 
 ## 9. Compatibility rules
 

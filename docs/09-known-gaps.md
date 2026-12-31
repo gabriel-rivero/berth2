@@ -329,9 +329,12 @@ app itself has the gaps listed in
 - **CLI is complete for the documented methods.** Tabs, pane focus/close,
   surface rename/close, session save, workspace rename/select, tab move and the
   group commands exist; when no window answers, `ping`, `ls`, `read`, `send` and
-  `close-surface` fall back to `berthd`. `berth schema` is still documentation,
-  not a typed client.
-- **No client library** beyond the Rust crates and the generated Swift bindings.
+  `close-surface` fall back to `berthd`.
+- **Typed Rust client.** `berth-client` wraps the hello, capabilities, clients,
+  workspace/agent/notification/snapshot results and the event stream, with
+  `crates/berth-client/examples/list_workspaces.rs` as the example. Other
+  languages use `docs/schema/berth.schema.json` or the generated Swift bindings;
+  there is no TS or Python client package yet.
 - **Protocol negotiation is server-side in `system.hello`.** A stated protocol
   other than `PROTOCOL_VERSION` returns `unsupported` with `data.supported`; an
   absent protocol stays accepted for older clients and there is no downgrade.

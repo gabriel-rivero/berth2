@@ -1,9 +1,11 @@
 [package]
 name = "berth-ffi"
+description = "UniFFI bridge between the Berth core and the Swift shell."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+publish = false
 
 [lib]
 name = "berth_ffi"

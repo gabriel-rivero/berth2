@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Portable window for Berth (Linux, Windows, macOS, Android)"
+publish = false
 
 [[bin]]
 name = "berth-gui"

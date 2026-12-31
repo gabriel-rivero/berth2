@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/berth-core",
+    "crates/berth-client",
     "crates/berth-cli",
     "crates/berth-ffi",
     "crates/berth-headless",
