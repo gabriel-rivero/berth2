@@ -335,7 +335,8 @@ app itself has the gaps listed in
 - **Protocol negotiation is server-side in `system.hello`.** A stated protocol
   other than `PROTOCOL_VERSION` returns `unsupported` with `data.supported`; an
   absent protocol stays accepted for older clients and there is no downgrade.
-  The daemon `hello` rejects a stated `DAEMON_PROTOCOL` mismatch the same way.
+  The daemon `hello` rejects a stated `DAEMON_PROTOCOL` mismatch with
+  `unsupported`.
 - **Windows named-pipe path is per-user but still one global name**; multiple
   profiles/instances share the collision risk.
 - **Service entries ship as templates.** `packaging/systemd/berthd.service`,

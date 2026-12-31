@@ -35,7 +35,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use berth_core::protocol::{ClientInfo, ErrorCode, HelloParams, Request, Response};
+use berth_core::protocol::{
+    ClientInfo, ErrorCode, HelloParams, PROTOCOL_VERSION, Request, Response,
+};
 use berth_core::{AppState, CoreError, SurfaceOps, dispatch};
 use berth_transport::{Framer, LocalStream};
 use interprocess::TryClone;
@@ -465,7 +467,12 @@ impl Shared {
 
         if method == Some("system.hello") {
             let hello = serde_json::from_value::<HelloParams>(params).unwrap_or_default();
-            self.update_identity(client_id, hello);
+            if hello
+                .protocol
+                .is_none_or(|protocol| protocol == PROTOCOL_VERSION)
+            {
+                self.update_identity(client_id, hello);
+            }
         }
 
         if let Some(method) = method {
