@@ -397,8 +397,11 @@ Developer account:
 The script signs the nested `berth-gui`, `berth` and `berthd` binaries and the bundle with
 the hardened runtime and a timestamp, submits a zip with `notarytool --wait`,
 staples the ticket, and checks the result with `spctl`. Without the certificate
-it stops before changing anything. CI still publishes the ad-hoc bundle until
-the signing identity is available as a secret.
+it stops before changing anything. Tagged CI runs the same script when
+`DEVELOPER_ID` and the `NOTARY_*` repository secrets are set, and otherwise
+publishes the ad-hoc bundle with a warning. After the release assets exist, run
+`scripts/update-homebrew.sh VERSION` to refresh `packaging/homebrew/berth.rb`
+with the published zip's digest.
 
 ## M4 crash and restore checkpoint (run on the Mac)
 

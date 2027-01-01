@@ -47,8 +47,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Berth Portable</string>
-  <key>CFBundleDisplayName</key><string>Berth Portable</string>
+  <key>CFBundleName</key><string>Berth</string>
+  <key>CFBundleDisplayName</key><string>Berth</string>
   <key>CFBundleIdentifier</key><string>dev.berth.gui</string>
   <key>CFBundleIconFile</key><string>Berth.icns</string>
   <key>CFBundleExecutable</key><string>berth-gui</string>
@@ -68,7 +68,12 @@ PLIST
 IDENTITY="${CODESIGN_IDENTITY:-}"
 if [ -n "$IDENTITY" ]; then
   echo "==> signing as $IDENTITY"
-  codesign --force --deep --sign "$IDENTITY" "$APP"
+  for nested in "$APP/Contents/MacOS/berth-gui" "$APP/Contents/MacOS/berth" \
+    "$APP/Contents/MacOS/berthd"; do
+    [[ -f "$nested" ]] || continue
+    codesign --force --timestamp --options runtime --sign "$IDENTITY" "$nested"
+  done
+  codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
 else
   echo "==> ad-hoc signing (no notification identity)"
   codesign --force --sign - "$APP"

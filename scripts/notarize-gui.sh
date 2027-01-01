@@ -9,7 +9,7 @@
 #
 # Then:
 #   DEVELOPER_ID="Developer ID Application: Name (TEAMID)" \
-#   NOTARY_PROFILE=berth-notary make notarize
+#   NOTARY_PROFILE=berth-notary make gui-notarize
 #
 # Without the certificate this exits with a clear message; `make gui-app`
 # stays ad-hoc signed for local use.

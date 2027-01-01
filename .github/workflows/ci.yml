@@ -200,10 +200,33 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then
             if [[ "$GITHUB_REF" == refs/tags/* ]]; then export VERSION="$version"; fi
             ./scripts/bundle-gui.sh release
-            ditto -c -k --keepParent build/BerthGui.app \
-              "berth-gui-${version}-${{ matrix.target }}.app.zip"
           fi
           ls -la berth-gui-* dist/berth_*.deb 2>/dev/null || true
+      - name: notarize
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          DEVELOPER_ID: ${{ secrets.DEVELOPER_ID }}
+          NOTARY_PROFILE: ${{ secrets.NOTARY_PROFILE }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          if [ -n "$DEVELOPER_ID" ]; then
+            ./scripts/notarize-gui.sh
+          else
+            echo "::warning::DEVELOPER_ID is not configured; publishing an ad-hoc signed macOS app"
+          fi
+      - name: archive macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0"
+          fi
+          ditto -c -k --keepParent build/BerthGui.app \
+            "berth-gui-${version}-${{ matrix.target }}.app.zip"
       # The MSI is the install path a Windows user expects. It is built on every
       # Windows run so a broken WiX source fails the branch, not a release; only
       # a tag keeps it as an artifact.
@@ -318,11 +341,6 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Berth-${{ github.sha }}
-          path: dist
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
           name: portable-linux-x86_64
           path: dist
       - uses: actions/download-artifact@v4
@@ -366,7 +384,7 @@ jobs:
             'berth_*_amd64.deb' 'berth_*_arm64.deb' \
             'berth-*-1.x86_64.rpm' 'berth-*-1.aarch64.rpm' \
             'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
-            'berth-gui-*-macos-*' 'Berth-*.zip'; do
+            'berth-gui-*-macos-*'; do
             if ! compgen -G "dist/$pattern" >/dev/null; then
               missing+=("$pattern")
             fi
@@ -388,7 +406,7 @@ jobs:
             'berth_*_amd64.deb' 'berth_*_arm64.deb' \
             'berth-*-1.x86_64.rpm' 'berth-*-1.aarch64.rpm' \
             'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
-            'berth-gui-*-macos-*' 'Berth-*.zip'; do
+            'berth-gui-*-macos-*'; do
             if ! compgen -G "dist/$pattern" >/dev/null; then
               missing+=("$pattern")
             fi
@@ -396,9 +414,10 @@ jobs:
           {
             echo "Berth ${GITHUB_REF_NAME}."
             echo
-            if compgen -G "dist/Berth-*.zip" >/dev/null; then
-              echo "macOS app: download \`Berth-*.zip\`, unzip, then right-click and Open"
-              echo "the first time (the app is ad-hoc signed, not notarized)."
+            if compgen -G "dist/berth-gui-*-macos-*.app.zip" >/dev/null; then
+              echo "macOS: download \`berth-gui-*-macos-aarch64.app.zip\`, unzip, then drag"
+              echo "\`BerthGui.app\` into Applications (or \`brew install --cask berth\`)."
+              echo "Release builds are notarized when the signing secrets are set; branch builds are ad-hoc."
               echo
             fi
             echo "The portable window is in \`berth-gui-*\` (Linux/Windows/macOS,"
