@@ -419,7 +419,7 @@ move to GTK4 + `libghostty-vt`.
 | `berth-core`, `berth-transport`, `berth-server` | Unit + integration tests | Linux local; Ubuntu/macOS/Windows CI |
 | `berth-cli` | Integration round-trip | Linux local; CI |
 | `berth-headless` | PTY integration test + OSC/meta unit tests | Linux local; CI |
-| `berth-gui` | Geometry, view-model, font, config, keymap, mouse, link, panel, a11y and journal tests | PNG frames on macOS; Xvfb smoke + artifact on Linux CI; release archives per platform |
+| `berth-gui` | Geometry, view-model, font, config, keymap, mouse, link, panel, a11y and journal tests | PNG frames on Windows/macOS CI; Xvfb + headless Weston smoke and artifacts on Linux CI; release archives per platform |
 | macOS app | Swift tests + build in CI | manual daily use |
 
 ## 7. Recommended order
@@ -436,7 +436,8 @@ arrived at:
 4. **Durability and agent depth** (0.18): detached PTY host (decided, `berthd` in
    [16-durability.md](16-durability.md)), agent inbox, cost meter, more providers,
    headless test loop.
-5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage, AUR,
-   Windows package for the portable window.
+5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage, AUR metadata,
+   Windows package and autostart landed in the 1.0 line; external AUR, winget and
+   Homebrew publication are manual.
 6. **Kitty protocol depth:** shared memory, z-index and direct placements, only
    if a tool in use needs them.
