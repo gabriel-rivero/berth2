@@ -1,23 +1,20 @@
-//! The Windows notification area: one tray icon, balloons, and its menu.
+//! Windows notification area: tray icon, Action Center toasts, balloon fallback.
 //!
-//! Windows has no dependency-free toast for an unpackaged app; a shell balloon
-//! through `Shell_NotifyIcon` is the one path that works from a run-in-place
-//! binary and from an installed copy, and Windows 10 and later render it as a
-//! normal toast in the Action Center. The same tray icon is the Windows
-//! equivalent of a menu-bar item, so its menu reaches the quick terminal and
-//! `Quit` even when the window is hidden.
-//!
-//! The icon lives on a hidden top-level window owned by the event-loop thread,
-//! not on a terminal window: the shell swaps the visible window when the user
-//! changes windows, and the tray icon must survive that.
+//! Installed builds use the MSI shortcut's AppUserModelID for WinRT toasts and
+//! fall back to Shell_NotifyIcon balloons for portable copies. The tray icon
+//! lives on a hidden event-loop window so it survives window swaps.
 
+use std::cell::RefCell;
 use std::sync::Mutex;
+use windows::Data::Xml::Dom::XmlDocument;
+use windows::Foundation::TypedEventHandler;
+use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
+    NOTIFYICONDATAW, NOTIFYICONDATAW_0, SetCurrentProcessExplicitAppUserModelID, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
@@ -28,11 +25,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
     WS_OVERLAPPED,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 use winit::event_loop::EventLoopProxy;
 
 use crate::UserEvent;
 
+/// The AppUserModelID the Start Menu shortcut registers in the MSI.
+const APP_USER_MODEL_ID: &str = "dev.berth.gui";
 /// The tray icon's identifier inside our hidden window.
 const TRAY_ID: u32 = 1;
 /// The window message the shell sends for a click on the icon.
@@ -68,12 +67,21 @@ static TASKBAR_CREATED: Mutex<u32> = Mutex::new(0);
 static ACTIVATE_MESSAGE: Mutex<u32> = Mutex::new(0);
 /// The route of the last balloon shown, so a click selects its workspace.
 static PENDING_ROUTE: Mutex<Option<String>> = Mutex::new(None);
+thread_local! {
+    /// Keep the ToastNotification alive so its Activated handler can fire.
+    static ACTIVE_TOAST: RefCell<Option<ToastNotification>> = const { RefCell::new(None) };
+}
 
 /// Create the tray icon. Safe to call more than once; later calls replace the
 /// proxy and re-add the icon instead of creating a second window.
 pub fn install(proxy: EventLoopProxy<UserEvent>) {
     if let Ok(mut slot) = PROXY.lock() {
         *slot = Some(proxy);
+    }
+    if let Err(error) = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("dev.berth.gui")) } {
+        if std::env::var_os("BERTH_TRACE").is_some() {
+            eprintln!("berth-gui: AppUserModelID: {error}");
+        }
     }
     if window() != 0 {
         add_icon();
@@ -88,8 +96,87 @@ pub fn install(proxy: EventLoopProxy<UserEvent>) {
     add_icon();
 }
 
-/// Show one balloon notification, the Windows form of a desktop banner.
+/// Show one desktop notification, preferring the Action Center toast.
 pub fn show(
+    title: &str,
+    body: &str,
+    sound: bool,
+    route: Option<&crate::notice::Route>,
+) -> std::io::Result<()> {
+    match show_toast(title, body, sound, route) {
+        Ok(()) => {
+            if std::env::var_os("BERTH_TRACE").is_some() {
+                eprintln!("berth-gui: toast notification shown");
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if std::env::var_os("BERTH_TRACE").is_some() {
+                eprintln!("berth-gui: toast unavailable ({error}); using balloon");
+            }
+            show_balloon(title, body, sound, route)
+        }
+    }
+}
+
+fn show_toast(
+    title: &str,
+    body: &str,
+    sound: bool,
+    route: Option<&crate::notice::Route>,
+) -> windows::core::Result<()> {
+    let audio = if sound {
+        ""
+    } else {
+        r#"<audio silent="true"/>"#
+    };
+    let xml = format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{audio}</toast>"#,
+        escape_xml(title),
+        escape_xml(body),
+    );
+    let document = XmlDocument::new()?;
+    document.LoadXml(&HSTRING::from(xml))?;
+    let toast = ToastNotification::CreateToastNotification(&document)?;
+    let encoded = route.map(crate::notice::Route::encode);
+    let handler = TypedEventHandler::new(move |_sender, _args| {
+        if let Some(encoded) = encoded.clone()
+            && let Some(route) = crate::notice::Route::decode(&encoded)
+        {
+            if let Ok(slot) = PROXY.lock()
+                && let Some(proxy) = slot.as_ref()
+            {
+                let _ = proxy.send_event(UserEvent::NotificationActivated { route });
+            }
+        } else {
+            send(TrayCommand::Focus);
+        }
+        Ok(())
+    });
+    toast.Activated(&handler)?;
+    let notifier =
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_USER_MODEL_ID))?;
+    notifier.Show(&toast)?;
+    ACTIVE_TOAST.with(|slot| *slot.borrow_mut() = Some(toast));
+    Ok(())
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .chars()
+        .take(400)
+        .flat_map(|c| match c {
+            '&' => "&amp;".chars().collect::<Vec<_>>(),
+            '<' => "&lt;".chars().collect(),
+            '>' => "&gt;".chars().collect(),
+            '"' => "&quot;".chars().collect(),
+            '\'' => "&apos;".chars().collect(),
+            _ => vec![c],
+        })
+        .collect()
+}
+
+fn show_balloon(
     title: &str,
     body: &str,
     sound: bool,

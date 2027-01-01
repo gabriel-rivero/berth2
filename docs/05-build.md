@@ -377,9 +377,13 @@ $wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
   -o dist\berth-0.22.0-windows-x86_64.msi dist\berth.wixobj
 ```
 
-The MSI is **not signed**. Windows SmartScreen warns on first run, and there is
-no auto-update: both need an Authenticode certificate, which is the one Windows
-item still open. The declaration of who installs Berth is in
+The MSI is **not signed**. Windows SmartScreen warns on first run.
+Notifications use the WinRT toast API when the Start Menu shortcut is installed
+with the `dev.berth.gui` AppUserModelID (the MSI sets it), and fall back to the
+tray balloon for a portable copy. The MSI also adds `berth-gui.exe` to the
+current user's `Run` key for autostart. `packaging/winget/GabrielRivero.Berth.yaml`
+is the winget singleton manifest; run `scripts/update-winget.sh VERSION` after
+the release MSI exists. The declaration of who installs Berth is in
 [docs/09-known-gaps.md](09-known-gaps.md).
 
 ## Signing and notarizing the macOS app

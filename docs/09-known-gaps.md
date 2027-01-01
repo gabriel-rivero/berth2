@@ -197,12 +197,13 @@ app itself has the gaps listed in
   reachable from the menu bar and palette, not the sidebar.
 - **Banners, badges and click routes are per platform.** Every notification the core
   emits reaches the desktop through `SurfaceOps::notify_os`, so an agent that needs
-  input banners on macOS, Linux and Windows. Windows uses a tray balloon
-  (`Shell_NotifyIcon` with `NIF_INFO`), which Windows 10 and later render as a toast,
-  a taskbar badge with the unacknowledged count, a flash while the window is behind
-  another, and a jump list with New Window and Quick Terminal; a balloon click routes
-  to the notification target. Linux uses `notify-send --wait` with an action for the
-  click route, and macOS uses `UNUserNotificationCenter` on a signed bundle with
+  input banners on macOS, Linux and Windows. Windows posts an Action Center toast
+  through the WinRT toast API on an installed copy (the MSI start-menu shortcut carries
+  `dev.berth.gui` as its AppUserModelID) and falls back to a `Shell_NotifyIcon` balloon
+  for a portable copy; both support the click route, plus a taskbar badge with the
+  unacknowledged count, a flash while the window is behind another, and a jump list
+  with New Window and Quick Terminal. Linux uses `notify-send --wait` with an action
+  for the click route, and macOS uses `UNUserNotificationCenter` on a signed bundle with
   `osascript` fallback, plus a dock badge and menu-bar attention item. Sound is
   controlled by `notificationSound` (default true); a tray icon on Windows carries
   Show, Quick Terminal, New Window and Quit. `notify_os` in the headless shell still
@@ -258,10 +259,13 @@ app itself has the gaps listed in
   headless Weston session); Windows and macOS remain compile and test coverage
   with manual punch-through. Mixed-DPI hotplug is still manual; the automatic
   scale rule and the font rebuild on `ScaleFactorChanged` are covered.
-- **Linux and Windows packages.** Releases attach a Debian `.deb`, an RPM, an Arch
-  `PKGBUILD`, and a per-user Windows MSI built from `packaging/windows/berth.wxs`;
-  there is no AppImage or Flatpak. The MSI is unsigned and there is no auto-update yet
-  (both are 1.0 work), so SmartScreen warns on first run. The AUR submission is manual.
+- **Linux and Windows packages.** Releases attach an AppImage, a Debian `.deb`, an RPM,
+  an Arch `PKGBUILD`, and a per-user Windows MSI built from
+  `packaging/windows/berth.wxs`; the MSI registers autostart and the winget manifest
+  lives in `packaging/winget/`. The Linux packages install the systemd user unit and
+  the XDG autostart entry. The MSI is unsigned and there is no Windows auto-update yet,
+  so SmartScreen warns on first run; the macOS app carries Sparkle. AUR submission is
+  manual.
 - **Android arm64 (0.33.0) is an early sideload port.** The APK is debug-signed and no
   device or emulator has exercised the runtime in CI; clipboard and the wallpaper picker
   are compiled out, and soft-keyboard typing is unreliable on NativeActivity.
@@ -344,8 +348,10 @@ app itself has the gaps listed in
   profiles/instances share the collision risk.
 - **Service entries ship as templates.** `packaging/systemd/berthd.service`,
   `packaging/launchd/dev.berth.berthd.plist` and `packaging/windows/berthd-task.xml`
-  exist for a reboot to bring `berthd` up before the window; installers do not register
-  them automatically, and there is no autostart entry for the window itself.
+  exist for a reboot to bring `berthd` up before the window. The Linux packages install
+  the systemd user unit and XDG autostart, the MSI registers the window in the per-user
+  `Run` key, and the macOS bundle carries the app; there is no macOS launchd autostart
+  entry for the window itself.
 
 ## 4. macOS app (existing, not regressions)
 
