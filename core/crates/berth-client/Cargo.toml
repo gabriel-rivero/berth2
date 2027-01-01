@@ -1,0 +1,23 @@
+[package]
+name = "berth-client"
+description = "Typed Rust client for the Berth socket protocol."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["terminal", "protocol", "client", "berth", "socket"]
+categories = ["command-line-utilities", "network-programming"]
+
+[dependencies]
+berth-core = { version = "0.33.0", path = "../berth-core" }
+berth-transport = { version = "0.33.0", path = "../berth-transport" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+berth-server = { version = "0.33.0", path = "../berth-server" }
+
+[lib]
+name = "berth_client"

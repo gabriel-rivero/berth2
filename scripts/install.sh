@@ -66,7 +66,8 @@ if [ "$UNINSTALL" = 1 ]; then
     rhel)   as_root dnf remove -y berth 2>/dev/null || as_root rpm -e berth ;;
     *)      as_root rm -f "$PREFIX/bin/berth" "$PREFIX/bin/berth-gui" "$PREFIX/bin/berthd" \
               "$PREFIX/share/applications/berth.desktop" \
-              "$PREFIX/share/icons/hicolor/scalable/apps/berth.svg" ;;
+              "$PREFIX/share/icons/hicolor/scalable/apps/berth.svg"
+            as_root rm -rf "$PREFIX/share/doc/berth" ;;
   esac
   log "berth: removed"
   exit 0
@@ -99,6 +100,16 @@ install_tarball() {
   if [ -f "$tmp/berthd" ]; then
     as_root install -m 0755 "$tmp/berthd" "$PREFIX/bin/"
   fi
+  as_root install -d "$PREFIX/share/doc/berth/LICENSES"
+  for doc in LICENSE THIRD-PARTY-NOTICES.md; do
+    if [ -f "$tmp/$doc" ]; then
+      as_root install -m 0644 "$tmp/$doc" "$PREFIX/share/doc/berth/"
+    fi
+  done
+  for license_file in "$tmp"/LICENSES/*; do
+    [ -f "$license_file" ] || continue
+    as_root install -m 0644 "$license_file" "$PREFIX/share/doc/berth/LICENSES/"
+  done
   fetch "https://raw.githubusercontent.com/$REPO/v$REL/packaging/berth.desktop" \
     "$tmp/berth.desktop"
   fetch "https://raw.githubusercontent.com/$REPO/v$REL/packaging/berth.svg" "$tmp/berth.svg"

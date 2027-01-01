@@ -3,7 +3,7 @@
 # every derivative (CachyOS, EndeavourOS, Manjaro). This is what an `-bin` AUR
 # package would ship.
 pkgname=berth-bin
-pkgver=0.32.0
+pkgver=0.33.0
 pkgrel=1
 pkgdesc="Terminal workspace for running coding agents side by side (prebuilt)"
 arch=('x86_64' 'aarch64')
@@ -31,12 +31,34 @@ source_x86_64=(
   "berth.desktop::$url/raw/v$pkgver/packaging/berth.desktop"
   "berth.svg::$url/raw/v$pkgver/packaging/berth.svg"
   "LICENSE::$url/raw/v$pkgver/LICENSE"
+  "THIRD-PARTY-NOTICES.md::$url/raw/v$pkgver/THIRD-PARTY-NOTICES.md"
+  "Apache-2.0.txt::$url/raw/v$pkgver/LICENSES/Apache-2.0.txt"
+  "BSD-2-Clause.txt::$url/raw/v$pkgver/LICENSES/BSD-2-Clause.txt"
+  "BSD-3-Clause.txt::$url/raw/v$pkgver/LICENSES/BSD-3-Clause.txt"
+  "BSL-1.0.txt::$url/raw/v$pkgver/LICENSES/BSL-1.0.txt"
+  "ISC.txt::$url/raw/v$pkgver/LICENSES/ISC.txt"
+  "MIT.txt::$url/raw/v$pkgver/LICENSES/MIT.txt"
+  "MPL-2.0.txt::$url/raw/v$pkgver/LICENSES/MPL-2.0.txt"
+  "Unicode-3.0.txt::$url/raw/v$pkgver/LICENSES/Unicode-3.0.txt"
+  "Zlib.txt::$url/raw/v$pkgver/LICENSES/Zlib.txt"
+  "lucide.txt::$url/raw/v$pkgver/LICENSES/lucide.txt"
 )
 sha256sums_x86_64=(
-  '0cab4040219e5deef68c1cfe4095e4b2b418c954e208968656f50e7609d57aa6'
+  'f638b6aecd43a1554de374b12d1fb417d47eab109bdf7d2db66798189d083aad'
   '1266bfa1e83f4c23a3838d08454b511eaa02f7306ae0fb3e657a85344d598269'
   '72dd890b129e153ae6c8538fc3300cf86865bd15b8ecac10ab429cc30d6afee1'
   '6f30425faf4b2ba7c96835b2f1378b99d7ab0f9f3f350d6240ee7f290ab1b65d'
+  '1e3885e8eb5964d632b2086ea313196f20b02be1f4ec25185bbb17a001b4d468'
+  '553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583'
+  '83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32'
+  '0be96d891d00e0ae0df75d7f3289b12871c000a1f5ac744f3b570768d4bb277c'
+  'c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566'
+  'b29f8b01452350c20dd1af16ef83b598fea3053578ccc1c7a0ef40e57be2620f'
+  '4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1'
+  '3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04'
+  'f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1'
+  'd201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c'
+  'b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57'
 )
 
 source_aarch64=(
@@ -44,14 +66,36 @@ source_aarch64=(
   "berth.desktop::$url/raw/v$pkgver/packaging/berth.desktop"
   "berth.svg::$url/raw/v$pkgver/packaging/berth.svg"
   "LICENSE::$url/raw/v$pkgver/LICENSE"
+  "THIRD-PARTY-NOTICES.md::$url/raw/v$pkgver/THIRD-PARTY-NOTICES.md"
+  "Apache-2.0.txt::$url/raw/v$pkgver/LICENSES/Apache-2.0.txt"
+  "BSD-2-Clause.txt::$url/raw/v$pkgver/LICENSES/BSD-2-Clause.txt"
+  "BSD-3-Clause.txt::$url/raw/v$pkgver/LICENSES/BSD-3-Clause.txt"
+  "BSL-1.0.txt::$url/raw/v$pkgver/LICENSES/BSL-1.0.txt"
+  "ISC.txt::$url/raw/v$pkgver/LICENSES/ISC.txt"
+  "MIT.txt::$url/raw/v$pkgver/LICENSES/MIT.txt"
+  "MPL-2.0.txt::$url/raw/v$pkgver/LICENSES/MPL-2.0.txt"
+  "Unicode-3.0.txt::$url/raw/v$pkgver/LICENSES/Unicode-3.0.txt"
+  "Zlib.txt::$url/raw/v$pkgver/LICENSES/Zlib.txt"
+  "lucide.txt::$url/raw/v$pkgver/LICENSES/lucide.txt"
 )
-# Replace with `packaging/arch/update-checksums.sh $pkgver` once the aarch64
-# asset exists in the release.
+# SKIP stays only until a release publishes an aarch64 asset; then regenerate
+# with `packaging/arch/update-checksums.sh $pkgver`.
 sha256sums_aarch64=(
   'SKIP'
   '1266bfa1e83f4c23a3838d08454b511eaa02f7306ae0fb3e657a85344d598269'
   '72dd890b129e153ae6c8538fc3300cf86865bd15b8ecac10ab429cc30d6afee1'
   '6f30425faf4b2ba7c96835b2f1378b99d7ab0f9f3f350d6240ee7f290ab1b65d'
+  '1e3885e8eb5964d632b2086ea313196f20b02be1f4ec25185bbb17a001b4d468'
+  '553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583'
+  '83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32'
+  '0be96d891d00e0ae0df75d7f3289b12871c000a1f5ac744f3b570768d4bb277c'
+  'c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566'
+  'b29f8b01452350c20dd1af16ef83b598fea3053578ccc1c7a0ef40e57be2620f'
+  '4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1'
+  '3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04'
+  'f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1'
+  'd201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c'
+  'b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57'
 )
 
 package() {
@@ -62,4 +106,10 @@ package() {
   install -Dm644 berth.svg \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/berth.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD-PARTY-NOTICES.md \
+    "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.md"
+  install -d "$pkgdir/usr/share/licenses/$pkgname/LICENSES"
+  install -m644 Apache-2.0.txt BSD-2-Clause.txt BSD-3-Clause.txt BSL-1.0.txt \
+    ISC.txt MIT.txt MPL-2.0.txt Unicode-3.0.txt Zlib.txt lucide.txt \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSES/"
 }

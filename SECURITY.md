@@ -58,9 +58,10 @@ Credit is given in the advisory and the changelog unless you ask otherwise.
 5. **The bundled engine.** Ghostty is vendored and built at a pinned commit. A Ghostty-level
    vulnerability that reaches Berth is reported here and reported upstream; the fix path is a
    pin bump.
-6. **The updater and distribution.** Today there is no auto-update and macOS builds are ad-hoc
-   signed, which is documented in the release notes. A supply-chain issue in the build or
-   packaging scripts is in scope.
+6. **The updater and distribution.** The macOS release app embeds Sparkle and checks the signed
+   `appcast.xml`; the EdDSA public key is pinned in Info.plist. Branch builds and the portable
+   archives carry no updater, and the Windows installer is still unsigned. A supply-chain issue
+   in the build or packaging scripts is in scope.
 
 ## Out of scope
 
@@ -72,6 +73,7 @@ Credit is given in the advisory and the changelog unless you ask otherwise.
 
 ## What the project does not do
 
-- No analytics, no crash reporting upload, no network calls on startup. `berth` works offline.
+- No analytics and no crash reporting upload. Release macOS builds check for updates through
+  Sparkle; nothing else makes a network call on startup, and `berth` works offline.
 - No shell integration that runs without being installed explicitly (`berth hooks install`).
 - No reading of files outside the paths documented in `docs/config.md` and the session store.

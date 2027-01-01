@@ -89,7 +89,8 @@ else
 
   echo "==> $CURRENT -> $VERSION"
   perl -pi -e "s/^version = \"\Q$CURRENT\E\"/version = \"$VERSION\"/" core/Cargo.toml
-  perl -pi -e "s/^pkgver=.*/pkgver=$VERSION/" packaging/arch/PKGBUILD
+  perl -pi -e "s/\{ version = \"\Q$CURRENT\E\", path = /{ version = \"$VERSION\", path = /g" core/crates/*/Cargo.toml
+  perl -pi -e "s/^pkgver=.*/pkgver=$VERSION/" packaging/arch/PKGBUILD packaging/arch/PKGBUILD-bin
   DATE="$(date +%Y-%m-%d)"
   perl -0pi -e "s/^## Unreleased$/## $VERSION — $DATE/m" CHANGELOG.md
 
@@ -115,7 +116,8 @@ else
   echo "==> lint"
   (cd core && cargo clippy --workspace --all-targets)
 
-  git add CHANGELOG.md core/Cargo.toml core/Cargo.lock packaging/arch/PKGBUILD \
+  git add CHANGELOG.md core/Cargo.toml core/crates/*/Cargo.toml core/Cargo.lock \
+    packaging/arch/PKGBUILD packaging/arch/PKGBUILD-bin \
     docs/schema/berth.schema.json THIRD-PARTY-NOTICES.md LICENSES
   git commit -m "release: $VERSION"
   git tag -a "v$VERSION" -m "Berth $VERSION"
@@ -180,6 +182,8 @@ build_linux() {
   arch="$(uname -m)"
   stage="$(mktemp -d)"
   cp core/target/release/berth-gui core/target/release/berth core/target/release/berthd "$stage/"
+  cp LICENSE THIRD-PARTY-NOTICES.md "$stage/"
+  cp -R LICENSES "$stage/"
   tar -czf "$DOWNLOADS/berth-gui-$VERSION-linux-$arch.tar.gz" -C "$stage" .
   rm -rf "$stage"
   echo "ok: $DOWNLOADS/berth-gui-$VERSION-linux-$arch.tar.gz"
@@ -198,6 +202,8 @@ build_windows() {
   stage="$(mktemp -d)"
   cp core/target/release/berth-gui.exe core/target/release/berth.exe \
     core/target/release/berthd.exe "$stage/"
+  cp LICENSE THIRD-PARTY-NOTICES.md "$stage/"
+  cp -R LICENSES "$stage/"
   zip="$DOWNLOADS/berth-gui-$VERSION-windows-x86_64.zip"
   if command -v 7z >/dev/null 2>&1; then
     (cd "$stage" && 7z a "$(cygpath -w "$zip")" .)
@@ -211,6 +217,9 @@ build_windows() {
   # release made without it still attaches the MSI to the tag.
   local wix="${WIX_BIN:-/c/Program Files (x86)/WiX Toolset v3.14/bin}"
   if [ -f "$wix/candle.exe" ]; then
+    cp LICENSE THIRD-PARTY-NOTICES.md core/target/release/
+    mkdir -p core/target/release/LICENSES
+    cp LICENSES/* core/target/release/LICENSES/
     "$wix/candle.exe" -nologo -arch x64 -ext WixUIExtension \
       "-dVersion=$VERSION" '-dSourceDir=core\target\release' \
       -o "$DOWNLOADS/berth.wixobj" packaging/windows/berth.wxs >/dev/null

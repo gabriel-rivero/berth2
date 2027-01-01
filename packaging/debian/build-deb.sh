@@ -19,7 +19,20 @@ install -m 0755 "$bin_dir/berth" "$bin_dir/berth-gui" "$bin_dir/berthd" "$pkg/us
 install -m 0644 packaging/berth.desktop "$pkg/usr/share/applications/berth.desktop"
 install -m 0644 packaging/berth.svg \
   "$pkg/usr/share/icons/hicolor/scalable/apps/berth.svg"
-install -m 0644 README.md LICENSE "$pkg/usr/share/doc/berth/"
+install -Dm644 packaging/systemd/berthd.service \
+  "$pkg/usr/lib/systemd/user/berthd.service"
+install -Dm644 packaging/berth-autostart.desktop \
+  "$pkg/etc/xdg/autostart/berth.desktop"
+install -Dm644 packaging/berth.1 "$pkg/usr/share/man/man1/berth.1"
+install -Dm644 packaging/completions/berth.bash \
+  "$pkg/usr/share/bash-completion/completions/berth"
+install -Dm644 packaging/completions/_berth \
+  "$pkg/usr/share/zsh/vendor-completions/_berth"
+install -Dm644 packaging/completions/berth.fish \
+  "$pkg/usr/share/fish/vendor_completions.d/berth.fish"
+install -m 0644 README.md LICENSE THIRD-PARTY-NOTICES.md "$pkg/usr/share/doc/berth/"
+install -d "$pkg/usr/share/doc/berth/LICENSES"
+install -m 0644 LICENSES/* "$pkg/usr/share/doc/berth/LICENSES/"
 
 installed_size="$(du -sk "$pkg" | cut -f1)"
 

@@ -235,6 +235,48 @@ mod tests {
         assert!(engine.screen_text().contains("seven"));
     }
 
+    #[cfg(feature = "alacritty-backend")]
+    #[test]
+    fn alacritty_reports_wrapped_rows_like_builtin() {
+        let bytes = b"abcdefghij";
+        let mut builtin = engine(Backend::Builtin);
+        let mut alacritty = engine(Backend::Alacritty);
+        builtin.resize(24, 5, false);
+        alacritty.resize(24, 5, false);
+        builtin.process(bytes);
+        alacritty.process(bytes);
+        for row in 0..4 {
+            assert_eq!(
+                builtin.row_wrapped(row),
+                alacritty.row_wrapped(row),
+                "row {row}"
+            );
+        }
+        assert!(alacritty.row_wrapped(0));
+        assert!(!alacritty.row_wrapped(2));
+    }
+
+    #[cfg(feature = "wezterm-backend")]
+    #[test]
+    fn wezterm_reports_wrapped_rows_like_builtin() {
+        let bytes = b"abcdefghij";
+        let mut builtin = engine(Backend::Builtin);
+        let mut wezterm = wezterm();
+        builtin.resize(24, 5, false);
+        wezterm.resize(24, 5, false);
+        builtin.process(bytes);
+        wezterm.process(bytes);
+        for row in 0..4 {
+            assert_eq!(
+                builtin.row_wrapped(row),
+                wezterm.row_wrapped(row),
+                "row {row}"
+            );
+        }
+        assert!(wezterm.row_wrapped(0));
+        assert!(!wezterm.row_wrapped(2));
+    }
+
     #[cfg(feature = "wezterm-backend")]
     fn wezterm() -> Box<dyn TerminalEngine> {
         let meta = Arc::new(Mutex::new(ScreenMeta::default()));

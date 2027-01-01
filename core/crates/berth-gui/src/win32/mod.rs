@@ -61,6 +61,27 @@ pub fn restore_and_focus(window: &Window) {
     }
 }
 
+/// The monitor work area (excluding taskbar and docked app bars) in physical
+/// pixels, for a window on that monitor.
+pub fn work_area(window: &Window) -> Option<(i32, i32, u32, u32)> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    let hwnd = hwnd(window)?;
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let ok = unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool();
+    if !ok {
+        return None;
+    }
+    let width = (info.rcWork.right - info.rcWork.left).max(0) as u32;
+    let height = (info.rcWork.bottom - info.rcWork.top).max(0) as u32;
+    (width > 0 && height > 0).then_some((info.rcWork.left, info.rcWork.top, width, height))
+}
+
 /// The pointer in client coordinates, in physical pixels.
 ///
 /// winit does not report pointer movement while the shell owns a file drag, so

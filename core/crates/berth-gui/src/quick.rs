@@ -355,6 +355,19 @@ mod tests {
     }
 
     #[test]
+    fn given_a_work_area_inset_then_the_dropdown_stays_inside_it() {
+        // A 1920x1080 display with a 25pt menu bar and an 80pt dock: the top
+        // dropdown must start below the menu bar and not cover the dock when
+        // it reaches the bottom of the available rectangle.
+        let work = (0.0, 25.0, 1920.0, 975.0);
+        let (x, y, width, height) = Placement::Top.rect(work, 0.45);
+        assert_eq!((x, y, width), (0.0, 25.0, 1920.0));
+        assert!(height <= 975.0);
+        let (_, bottom_y, _, bottom_height) = Placement::Bottom.rect(work, 0.45);
+        assert_eq!(bottom_y + bottom_height, 25.0 + 975.0);
+    }
+
+    #[test]
     fn given_no_config_then_the_defaults_are_used() {
         let options = Options::from_config(None, None, None);
         assert_eq!(options, Options::default());

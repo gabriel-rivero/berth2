@@ -66,14 +66,12 @@ reinstalling; the socket mode is read at launch.
   portable window converts points to device pixels at the display's DPI
   (`points × 96/72 × scale`), so one `fontSize` keeps nearly the same physical
   size on a 1× monitor and a 2× Retina panel. `1.0` is the same as automatic;
-  `0.5…3` multiplies it.
+  `0.5…3` multiplies it. When the window rasterises the configured face with
+  cosmic-text it redraws with the new metrics on a display with a different
+  scale factor.
 - Settings → **Display Font Scale** writes this value and applies it to live
   surfaces immediately (`ghostty_surface_update_config`), so no relaunch is
   needed. Each surface re-evaluates when it moves between screens.
-
-The portable window applies this conversion when it rasterises the configured
-face with cosmic-text, and redraws with the new metrics when the window moves to
-a display with a different scale factor.
 - `fontFamily` takes one name or a list, the shape Ghostty accepts. The first
   installed name draws the text; the rest fill in what it lacks, in order, so a
   Nerd Font later in the list supplies prompt icons and powerline separators.
@@ -296,9 +294,8 @@ widen a row. A `replace` rule is paint-only: selection, copy, search and OSC 8
 links still read the original cell text, and wide glyphs can leave trailing
 cells showing the original text. A rule that sets none of `fg`, `bg`, `bold` or
 `replace`, or whose pattern does not compile, is reported at startup and skipped
-rather than silently doing nothing. Wrapped-line matching relies on the engine
-reporting row-wrap flags; the builtin engine does, while the optional Alacritty
-and WezTerm engines currently expose plain per-row text.
+rather than silently doing nothing. Wrapped-line matching works on the builtin,
+Alacritty and WezTerm engines, all of which report row-wrap flags.
 
 ## Session log
 
@@ -406,8 +403,9 @@ palette both put recent picks first; the order is per app run and lives in memor
 `layout.save NAME` captures the selected workspace's split tree with each pane's
 cwd and command; `layout.open NAME` restores it as a new workspace with fresh
 pane ids. The palette offers `Save Layout <workspace name>` and `Layout <name>`.
-Layouts live in memory for the session, like the paste history: they are not
-written to disk yet.
+Layouts are persisted to `layouts.json` in the data directory and reloaded before a
+palette or `layout.open` read, so a hand edit applies without a relaunch; a corrupt
+file is reported and left on disk.
 
 ## Quick terminal
 
@@ -620,6 +618,18 @@ sibling that will stall.
 
 Command Code's CLI is `cmd` on Unix, `cmdc` on Windows and `command-code`
 everywhere; the short `cmd` alias never matches the Windows `cmd.exe` shell.
+
+## Migrating from 0.x
+
+A 0.x `config.json` keeps working unchanged: the file path and keys are the same,
+new keys are optional, and missing keys take the defaults above. Unknown keys
+(including keys only a shell does not read) survive a Settings save, so an older
+file is not truncated when the window writes a change. Session snapshots and
+`layouts.json` from 0.x are migrated by `berth-core` when loaded; layouts with
+invalid trees are reported and ignored rather than replacing the live session.
+`terminalBackend` values added after 0.x fall back to the builtin engine when an
+optional backend is not compiled in. No manual edit is needed to move a 0.x file
+to 1.0.
 
 ## Logs
 

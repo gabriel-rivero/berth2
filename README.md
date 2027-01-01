@@ -1,10 +1,12 @@
 # Berth
 
+![Berth portable window](docs/berth-window.png)
+
 A terminal workspace for running coding agents side by side — a Rust core and one portable
 window on Linux, macOS, Windows and Android (arm64), with a typed agent lifecycle and a
 push-based protocol.
 
-Status: 0.31.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
+Status: 0.33.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
 [docs/README.md](docs/README.md).
 
 **What it does today.** Put terminals side by side in workspaces, run an agent CLI in each, and
@@ -24,24 +26,31 @@ panel, settings, and per-workspace cost and token meters. Terminals live in `ber
 detached host that keeps them across a window restart: the window starts it, attaches over its
 own socket, and adopts the live surface after a relaunch or an update
 ([docs/16-durability.md](docs/16-durability.md)). On Windows it is an installed
-application — native `HMENU` menu bar, tray icon with desktop notifications, taskbar progress
-and jump list, per-user MSI with the CLI on PATH. Linux releases ship a Debian package and an
-Arch PKGBUILD; Android ships a sideload APK (`berth-gui-*-android-arm64.apk`).
+application — native `HMENU` menu bar, WinRT Action Center toasts with a balloon fallback,
+taskbar progress and jump list, per-user MSI with the CLI on PATH and autostart, and a winget
+manifest. Linux releases ship an AppImage, a Debian package, an RPM and Arch PKGBUILDs, with a
+systemd user unit and XDG autostart entry; Android ships a sideload APK
+(`berth-gui-*-android-arm64.apk`).
 
-**macOS.** Releases still carry the AppKit app (macOS 14+, Apple Silicon, ad-hoc signed) — the
-only build with Ghostty's emulation and renderer. It went into maintenance at 0.30.0: fixes
-only, no new features. [docs/14-swift-shell-parked.md](docs/14-swift-shell-parked.md) has the
-decision, the deletion gate and what the parked tree is still worth.
+**macOS.** The shipped macOS app is the portable window (`berth-gui`) as `BerthGui.app`:
+notarized with a Developer ID when the release secrets are set, Sparkle auto-updates, and a
+Homebrew cask. The AppKit shell is built by CI for maintenance coverage but is no longer the
+distributed app; it went into maintenance at 0.30.0. [docs/14-swift-shell-parked.md](docs/14-swift-shell-parked.md)
+has the decision, the deletion gate and what the parked tree is still worth.
 
 ## Install
 
 ```sh
+# macOS
+brew install --cask berth
+# Linux, any distribution (download the .AppImage from the release page and run it)
 # Debian / Ubuntu
 sudo apt install ./berth_<version>_amd64.deb
 # Fedora / RHEL / Rocky / Alma
 sudo dnf install ./berth-<version>-1.x86_64.rpm
 # Arch / CachyOS / EndeavourOS, prebuilt (no compiler)
 cd packaging/arch && cp PKGBUILD-bin PKGBUILD && makepkg -si
+# Windows: download berth-<version>-windows-x86_64.msi from the release page
 # anything else, or to let the script choose
 curl -fsSL https://raw.githubusercontent.com/gabriel-rivero/berth2/main/scripts/install.sh | sh
 ```
@@ -60,8 +69,8 @@ make fetch-engine # macOS, Command Line Tools only: download the CI-built Ghostt
 make run          # macOS: bundle + launch
 ```
 
-The Rust half — `berth-core`, `berth-transport`, `berth-server`, `berth-headless`, `berth-gui`
-and the `berth` CLI — builds and tests on Linux, macOS and Windows, all at 0.30.1.
+The Rust half — `berth-core`, `berth-transport`, `berth-server`, `berth-client`, `berth-headless`, `berth-gui`
+and the `berth` CLI — builds and tests on Linux, macOS and Windows, all at 0.33.0.
 `berth-headless` is the portable PTY/protocol shell and `berth-gui` is the window above; both
 shells speak the same protocol, so a client written against the socket does not care which one
 is on screen. Parity and remaining gaps are tracked in
@@ -90,16 +99,20 @@ cmux proved the shape (sidebar of workspaces next to a split grid of terminals) 
 | [docs/12-windows-default-terminal.md](docs/12-windows-default-terminal.md) | Windows 11 default-terminal handoff: contract, design, effort |
 | [docs/13-herdr-teardown.md](docs/13-herdr-teardown.md) | Herdr: what it is, the side-by-side, and the behaviours worth taking |
 | [docs/14-swift-shell-parked.md](docs/14-swift-shell-parked.md) | Why the AppKit shell is in maintenance, and the gate before it is deleted |
+| [docs/15-install.md](docs/15-install.md) | Installing on Debian, Fedora/RHEL and Arch: packages, dependencies, service entries, uninstall |
 | [docs/README.md](docs/README.md) | The document map, if you do not know which one to open |
 | [docs/16-durability.md](docs/16-durability.md) | Live process durability: `berthd` owns PTYs, the portable window attaches, the attach wire and slices |
+| [docs/17-release.md](docs/17-release.md) | Release runbook: bump, tag, signing secrets, published assets, post-release package updates |
+| [docs/18-decisions.md](docs/18-decisions.md) | Index of settled decisions and where each is recorded |
 | [docs/config.md](docs/config.md) | `config.json`, font/display scale, sidebar density, socket and env vars, logs |
+| [docs/cli.md](docs/cli.md) | `berth` CLI reference: every command, generated usage and environment |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes for every version |
 
 ## Repo layout
 
 ```
 app/            Swift 6 + AppKit shell, hosts GhosttyKit (Package.swift + Sources/Berth)
-core/           cargo workspace: berth-core (portable domain) · berth-transport (sockets/pipes) · berth-server (NDJSON server) · berth-headless (PTY/VT shell) · berth-gui (portable window) · berth-cli (`berth`)
+core/           cargo workspace: berth-core (portable domain) · berth-transport (sockets/pipes) · berth-server (NDJSON server) · berth-client (typed Rust client) · berth-headless (PTY/VT shell) · berth-gui (portable window) · berth-cli (`berth`)
 vendor/ghostty  git submodule, pinned to v1.4.0
 scripts/        bootstrap.sh (engine) · fetch-engine.sh (CI-built engine) · bundle.sh (.app)
 docs/           00 teardown · 01 vision · 02 architecture · 03 protocol · 04 roadmap · 05 build · 07 headless shell · 08 minimal window · 09 known gaps · 10 graphics · 11 competitive gaps · 12 windows default terminal · 13 herdr teardown · 14 swift parked · 15 install · 16 durability · config
@@ -129,5 +142,7 @@ redistributor needs more than `LICENSE`:
   used under, generated from `core/Cargo.lock` by `make notices`.
 - [LICENSES/](LICENSES/) — the verbatim text of each license family in use.
 - `deny.toml` — the allow list CI enforces; a GPL/AGPL-only dependency fails the build.
+- [TRADEMARK.md](TRADEMARK.md) — project naming and third-party marks; Berth is not affiliated
+  with Ghostty or the platforms and agents it works with.
 
 Contributions are MIT in, MIT out; see [CONTRIBUTING.md](CONTRIBUTING.md).

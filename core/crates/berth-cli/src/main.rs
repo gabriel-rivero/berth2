@@ -42,6 +42,14 @@ struct Client {
 
 fn check_hello(line: &str) -> Result<(), String> {
     let value: Value = serde_json::from_str(line).map_err(|e| format!("handshake: {e}"))?;
+    if value.get("ok").and_then(Value::as_bool) == Some(false) {
+        let error = value.get("error").cloned().unwrap_or(Value::Null);
+        return Err(format!(
+            "{}: {}",
+            error.get("code").and_then(Value::as_str).unwrap_or("error"),
+            error.get("message").and_then(Value::as_str).unwrap_or("")
+        ));
+    }
     if value["event"] != "hello" {
         return Ok(());
     }
@@ -73,12 +81,21 @@ impl Client {
             .read_line(&mut hello)
             .map_err(|e| format!("handshake: {e}"))?;
         check_hello(&hello)?;
-        Ok(Self {
+        let mut client = Self {
             stream,
             writer,
             next_id: 1,
             token: token(),
-        })
+        };
+        client.call(
+            "system.hello",
+            json!({
+                "client_name": "berth-cli",
+                "client_version": env!("CARGO_PKG_VERSION"),
+                "protocol": berth_core::protocol::PROTOCOL_VERSION,
+            }),
+        )?;
+        Ok(client)
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
@@ -1493,7 +1510,14 @@ impl DaemonClient {
             next_id: 1,
             token: token(),
         };
-        let hello = client.call("hello", json!({}))?;
+        let hello = client.call(
+            "hello",
+            json!({
+                "client_name": "berth-cli",
+                "client_version": env!("CARGO_PKG_VERSION"),
+                "protocol": berth_core::protocol::DAEMON_PROTOCOL,
+            }),
+        )?;
         if hello.get("app").and_then(Value::as_str) != Some("berthd") {
             return Err("the daemon did not identify itself".into());
         }
@@ -2640,6 +2664,14 @@ mod tests {
             berth_core::protocol::PROTOCOL_VERSION + 1
         );
         assert!(check_hello(&bad).is_err());
+    }
+
+    #[test]
+    fn a_refusal_line_is_surfaced_as_a_handshake_error() {
+        let line = r#"{"id":null,"ok":false,"error":{"code":"rate_limited","message":"too many connections"}}"#;
+        let error = check_hello(line).expect_err("a refusal must not look like a greeting");
+        assert!(error.contains("rate_limited"), "{error}");
+        assert!(error.contains("too many connections"), "{error}");
     }
 
     #[test]

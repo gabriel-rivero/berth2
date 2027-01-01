@@ -21,9 +21,11 @@ BUILD="${BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 
 echo "==> assembling $APP ($VERSION build $BUILD)"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/LICENSES"
 cp "$BIN" "$APP/Contents/MacOS/berth-gui"
 cp packaging/Berth.icns "$APP/Contents/Resources/Berth.icns"
+cp LICENSE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
+cp LICENSES/* "$APP/Contents/Resources/LICENSES/"
 # The hook and wrapper commands need the CLI beside the window. Build it with
 # `make cli` (or `make gui-app`); a bare window build simply omits it.
 CLI="core/target/$CONFIG/berth"
@@ -37,6 +39,20 @@ if [[ -x "$DAEMON" ]]; then
   cp "$DAEMON" "$APP/Contents/MacOS/berthd"
 fi
 
+SPARKLE_KEYS=""
+if [[ -d vendor/sparkle/Sparkle.framework && -n "${SPARKLE_PUBLIC_KEY:-}" ]]; then
+  echo "==> embedding Sparkle"
+  mkdir -p "$APP/Contents/Frameworks"
+  cp -R vendor/sparkle/Sparkle.framework "$APP/Contents/Frameworks/"
+  cp vendor/sparkle/LICENSE "$APP/Contents/Resources/LICENSES/Sparkle-LICENSE"
+  SPARKLE_KEYS=$(cat <<KEYS
+  <key>SUFeedURL</key><string>https://github.com/gabriel-rivero/berth2/releases/latest/download/appcast.xml</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUPublicEDKey</key><string>${SPARKLE_PUBLIC_KEY}</string>
+KEYS
+)
+fi
+
 # The window itself is the bundle executable. A launcher script here would make
 # the running code a nested binary with no bundle identity, and macOS refuses
 # notifications to such a process; the window sets its own data directory.
@@ -45,8 +61,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Berth Portable</string>
-  <key>CFBundleDisplayName</key><string>Berth Portable</string>
+  <key>CFBundleName</key><string>Berth</string>
+  <key>CFBundleDisplayName</key><string>Berth</string>
   <key>CFBundleIdentifier</key><string>dev.berth.gui</string>
   <key>CFBundleIconFile</key><string>Berth.icns</string>
   <key>CFBundleExecutable</key><string>berth-gui</string>
@@ -56,6 +72,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+${SPARKLE_KEYS}
 </dict>
 </plist>
 PLIST
@@ -66,9 +83,18 @@ PLIST
 IDENTITY="${CODESIGN_IDENTITY:-}"
 if [ -n "$IDENTITY" ]; then
   echo "==> signing as $IDENTITY"
-  codesign --force --deep --sign "$IDENTITY" "$APP"
+  if [[ -d "$APP/Contents/Frameworks/Sparkle.framework" ]]; then
+    codesign --force --deep --timestamp --options runtime --sign "$IDENTITY" \
+      "$APP/Contents/Frameworks/Sparkle.framework"
+  fi
+  for nested in "$APP/Contents/MacOS/berth-gui" "$APP/Contents/MacOS/berth" \
+    "$APP/Contents/MacOS/berthd"; do
+    [[ -f "$nested" ]] || continue
+    codesign --force --timestamp --options runtime --sign "$IDENTITY" "$nested"
+  done
+  codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
 else
   echo "==> ad-hoc signing (no notification identity)"
-  codesign --force --sign - "$APP"
+  codesign --force --deep --sign - "$APP"
 fi
 echo "ok: $APP ($VERSION)"

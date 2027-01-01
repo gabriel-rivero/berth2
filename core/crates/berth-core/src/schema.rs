@@ -21,6 +21,8 @@ pub fn document() -> Value {
         "request": schemars::schema_for!(protocol::Request),
         "response": schemars::schema_for!(protocol::Response),
         "event": schemars::schema_for!(protocol::Event),
+        "hello": schemars::schema_for!(protocol::HelloParams),
+        "client": schemars::schema_for!(protocol::ClientInfo),
         "agent": schemars::schema_for!(crate::model::AgentSurface),
         "notification": schemars::schema_for!(crate::model::Notification),
         "snapshot": schemars::schema_for!(store::Snapshot),
@@ -40,5 +42,18 @@ mod tests {
         assert!(methods.iter().any(|m| m == "session.restore"));
         assert!(schema["request"]["properties"]["method"].is_object());
         assert!(schema["snapshot"]["properties"]["workspaces"].is_object());
+    }
+
+    #[test]
+    fn schema_carries_the_v1_identity_and_event_surface() {
+        let schema = document();
+        assert_eq!(schema["protocol"], 1);
+        let methods = schema["methods"].as_array().unwrap();
+        assert!(methods.iter().any(|m| m == "system.clients"));
+        let events = schema["events"].as_array().unwrap();
+        assert!(events.iter().any(|e| e == "surface.renamed"));
+        assert!(events.iter().any(|e| e == "surface.moved"));
+        assert!(schema["hello"]["properties"]["protocol"].is_object());
+        assert!(schema["client"]["properties"]["connected_ms"].is_object());
     }
 }

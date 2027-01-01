@@ -22,18 +22,22 @@
 //! Any shell can host it: the macOS app currently uses its Swift twin, while
 //! Linux and Windows shells use this crate so they share one contract.
 
+pub mod audit;
 pub mod auth;
 pub mod ring;
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use berth_core::protocol::{ErrorCode, Request, Response};
+use berth_core::protocol::{
+    ClientInfo, ErrorCode, HelloParams, PROTOCOL_VERSION, Request, Response,
+};
 use berth_core::{AppState, CoreError, SurfaceOps, dispatch};
 use berth_transport::{Framer, LocalStream};
 use interprocess::TryClone;
@@ -63,7 +67,26 @@ pub struct ServerConfig {
     pub max_pending_bytes: usize,
     /// Longest accepted request line.
     pub max_line_bytes: usize,
+    /// NDJSON audit trail file. `None` disables the trail; shells point this at
+    /// `<log_dir>/audit.ndjson`.
+    pub audit_path: Option<PathBuf>,
+    /// Maximum concurrent client connections; excess connections are refused.
+    pub max_connections: usize,
+    /// Per-connection request token bucket. `None` disables throttling.
+    pub rate_limit: Option<RateLimit>,
 }
+
+/// Per-connection request budget: `burst` immediate requests, refilled at
+/// `requests_per_second`. A zero rate allows only the initial burst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimit {
+    pub requests_per_second: u32,
+    pub burst: u32,
+}
+
+const DEFAULT_MAX_CONNECTIONS: usize = 32;
+const DEFAULT_REQUESTS_PER_SECOND: u32 = 100;
+const DEFAULT_REQUEST_BURST: u32 = 200;
 
 impl ServerConfig {
     pub fn new(path: impl Into<PathBuf>, mode: SocketMode) -> Self {
@@ -74,11 +97,22 @@ impl ServerConfig {
             replay_capacity: 1024,
             max_pending_bytes: 4 << 20,
             max_line_bytes: berth_transport::MAX_LINE_BYTES,
+            audit_path: None,
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            rate_limit: Some(RateLimit {
+                requests_per_second: DEFAULT_REQUESTS_PER_SECOND,
+                burst: DEFAULT_REQUEST_BURST,
+            }),
         }
     }
 
     pub fn token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into());
+        self
+    }
+
+    pub fn with_audit_path(mut self, path: Option<PathBuf>) -> Self {
+        self.audit_path = path;
         self
     }
 }
@@ -139,6 +173,14 @@ impl Server {
             SocketMode::Trusted | SocketMode::Off => self.config.token,
         };
 
+        // Take the exclusive endpoint lock before probing or unlinking anything.
+        // The probe keeps the friendly error for an older instance that does
+        // not take the lock; the lock closes the race between two starters.
+        let lock = if self.config.mode == SocketMode::Off {
+            None
+        } else {
+            Some(berth_transport::lock_endpoint(&self.config.path)?)
+        };
         if self.config.mode != SocketMode::Off
             && berth_transport::connect(&self.config.path).is_ok()
         {
@@ -160,13 +202,22 @@ impl Server {
             on_request: self.on_request,
             fanout: Mutex::new(Fanout {
                 ring: EventRing::new(self.config.replay_capacity),
-                clients: std::collections::HashMap::new(),
+                clients: HashMap::new(),
             }),
+            identities: Mutex::new(HashMap::new()),
+            audit: if self.config.mode == SocketMode::Off {
+                None
+            } else {
+                self.config.audit_path.clone().map(audit::AuditSink::new)
+            },
             request: Mutex::new(()),
             next_client: AtomicU64::new(0),
             running: AtomicBool::new(true),
             max_pending_bytes: self.config.max_pending_bytes,
             max_line_bytes: self.config.max_line_bytes,
+            max_connections: self.config.max_connections,
+            active_connections: AtomicUsize::new(0),
+            rate_limit: self.config.rate_limit,
             path: self.config.path.clone(),
         });
 
@@ -174,6 +225,7 @@ impl Server {
             shared: Arc::clone(&shared),
             thread: None,
             owns_endpoint: false,
+            lock,
         };
         if self.config.mode == SocketMode::Off {
             return Ok(handle);
@@ -198,6 +250,8 @@ pub struct ServerHandle {
     thread: Option<JoinHandle<()>>,
     /// Only the handle that bound the endpoint may unlink it on stop.
     owns_endpoint: bool,
+    /// Exclusive ownership of the endpoint, held for the server's lifetime.
+    lock: Option<berth_transport::EndpointLock>,
 }
 
 impl ServerHandle {
@@ -235,6 +289,9 @@ impl ServerHandle {
         if self.owns_endpoint {
             let _ = std::fs::remove_file(&self.shared.path);
         }
+        // Release ownership only after the endpoint is gone, so the next starter
+        // cannot bind and then be unlinked by this handle.
+        self.lock = None;
     }
 }
 
@@ -254,7 +311,7 @@ impl std::fmt::Debug for ServerHandle {
 
 struct Fanout {
     ring: EventRing,
-    clients: std::collections::HashMap<u64, ClientTx>,
+    clients: HashMap<u64, ClientTx>,
 }
 
 struct ClientTx {
@@ -292,6 +349,8 @@ struct Shared {
     on_session_save: Option<SessionHook>,
     on_request: Option<RequestHook>,
     fanout: Mutex<Fanout>,
+    identities: Mutex<HashMap<u64, ClientInfo>>,
+    audit: Option<audit::AuditSink>,
     /// Serializes request dispatch so event sequence order matches response
     /// order across connections (normally the shell's main thread).
     request: Mutex<()>,
@@ -299,6 +358,9 @@ struct Shared {
     running: AtomicBool,
     max_pending_bytes: usize,
     max_line_bytes: usize,
+    max_connections: usize,
+    active_connections: AtomicUsize,
+    rate_limit: Option<RateLimit>,
     path: PathBuf,
 }
 
@@ -315,6 +377,52 @@ impl Shared {
         self.fanout
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_identities(&self) -> MutexGuard<'_, HashMap<u64, ClientInfo>> {
+        self.identities
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn client_info(&self, id: u64) -> Option<ClientInfo> {
+        self.lock_identities().get(&id).cloned()
+    }
+
+    fn client_list(&self) -> Vec<ClientInfo> {
+        let mut clients: Vec<ClientInfo> = self.lock_identities().values().cloned().collect();
+        clients.sort_by_key(|client| client.id);
+        clients
+    }
+
+    fn update_identity(&self, id: u64, hello: HelloParams) {
+        let mut identities = self.lock_identities();
+        let Some(info) = identities.get_mut(&id) else {
+            return;
+        };
+        if let Some(name) = hello.client_name {
+            info.name = normalize_identity(&name);
+        }
+        if let Some(version) = hello.client_version {
+            info.version = normalize_identity(&version);
+        }
+    }
+
+    fn record_audit(&self, client_id: u64, method: &str, ok: bool, error_code: Option<&str>) {
+        let Some(audit) = &self.audit else {
+            return;
+        };
+        let info = self.client_info(client_id);
+        audit.record(&audit::AuditRecord {
+            ts: berth_core::time::rfc3339(berth_core::time::now_ms()),
+            client_id,
+            client_name: info.as_ref().and_then(|info| info.name.clone()),
+            client_version: info.as_ref().and_then(|info| info.version.clone()),
+            uid: info.and_then(|info| info.uid),
+            method: normalize_method(method),
+            ok,
+            error_code: error_code.map(str::to_string),
+        });
     }
 
     fn request_guard(&self) -> MutexGuard<'_, ()> {
@@ -345,16 +453,27 @@ impl Shared {
 
     /// Handle one request line. Returns the response line; events are fanned
     /// out before the response, matching the Swift server.
-    fn handle(&self, line: &str) -> Option<String> {
+    fn handle(&self, client_id: u64, line: &str) -> Option<String> {
         let parsed: Result<Value, _> = serde_json::from_str(line);
-        let (method, id, presented) = match &parsed {
+        let (method, request_id, presented, params) = match &parsed {
             Ok(value) => (
                 value.get("method").and_then(Value::as_str),
                 value.get("id").cloned().unwrap_or(Value::Null),
                 presented_token(value),
+                value.get("params").cloned().unwrap_or(Value::Null),
             ),
-            Err(_) => (None, Value::Null, None),
+            Err(_) => (None, Value::Null, None, Value::Null),
         };
+
+        if method == Some("system.hello") {
+            let hello = serde_json::from_value::<HelloParams>(params).unwrap_or_default();
+            if hello
+                .protocol
+                .is_none_or(|protocol| protocol == PROTOCOL_VERSION)
+            {
+                self.update_identity(client_id, hello);
+            }
+        }
 
         if let Some(method) = method {
             if !auth::authorized(
@@ -363,8 +482,14 @@ impl Shared {
                 self.token.as_deref(),
                 self.mode,
             ) {
+                self.record_audit(
+                    client_id,
+                    method,
+                    false,
+                    Some(ErrorCode::PermissionDenied.as_str()),
+                );
                 return Some(error_line(
-                    id,
+                    request_id,
                     ErrorCode::PermissionDenied,
                     &format!("token required for {method}"),
                 ));
@@ -377,9 +502,17 @@ impl Shared {
         }
 
         let _guard = self.request_guard();
-        let response = self.dispatch_line(line);
+        let response = if method == Some("system.clients") {
+            self.clients_response(request_id)
+        } else {
+            self.dispatch_line(line)
+        };
         let response = if method == Some("system.hello") {
-            inject_auth_mode(&response, self.mode.as_str())
+            inject_hello(
+                &response,
+                self.mode.as_str(),
+                self.client_info(client_id).as_ref(),
+            )
         } else {
             response
         };
@@ -387,7 +520,24 @@ impl Shared {
         if let Some(hook) = &self.on_request {
             hook();
         }
+        let (ok, error_code) = response_outcome(&response);
+        self.record_audit(
+            client_id,
+            method.unwrap_or("<invalid>"),
+            ok,
+            error_code.as_deref(),
+        );
         Some(response)
+    }
+
+    fn clients_response(&self, request_id: Value) -> String {
+        serde_json::to_string(&Response::ok(
+            request_id,
+            json!({"clients": self.client_list()}),
+        ))
+        .unwrap_or_else(|_| {
+            r#"{"id":null,"ok":false,"error":{"code":"internal","message":"encode"}}"#.into()
+        })
     }
 
     fn dispatch_line(&self, line: &str) -> String {
@@ -448,12 +598,14 @@ impl Shared {
         }
     }
 
-    fn register(&self, id: u64, client: ClientTx) {
+    fn register(&self, id: u64, client: ClientTx, info: ClientInfo) {
         self.lock_fanout().clients.insert(id, client);
+        self.lock_identities().insert(id, info);
     }
 
     fn unregister(&self, id: u64) {
         self.lock_fanout().clients.remove(&id);
+        self.lock_identities().remove(&id);
     }
 
     fn send_to(&self, id: u64, line: String) -> bool {
@@ -519,13 +671,13 @@ fn accept_loop(listener: berth_transport::Listener, shared: Arc<Shared>) {
             Err(_) => break,
         };
         // A local socket is reachable by every process of every user on the
-        // machine; the token is the second gate, the uid is the first.
-        match berth_transport::peer_uid(&stream) {
-            Ok(Some(uid)) if uid != berth_transport::current_uid() => {
-                eprintln!("berth-server: rejected a client from uid {uid}");
+        // machine; the token is the second gate, the user identity is the first.
+        match berth_transport::peer_is_same_user(&stream) {
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!("berth-server: rejected a client from another user");
                 continue;
             }
-            Ok(_) => {}
             Err(error) => {
                 eprintln!("berth-server: peer credentials: {error}");
                 continue;
@@ -534,15 +686,74 @@ fn accept_loop(listener: berth_transport::Listener, shared: Arc<Shared>) {
         if !shared.running.load(Ordering::SeqCst) {
             break;
         }
+        let active = shared.active_connections.fetch_add(1, Ordering::SeqCst) + 1;
+        if active > shared.max_connections {
+            shared.active_connections.fetch_sub(1, Ordering::SeqCst);
+            let refusal = error_line(Value::Null, ErrorCode::RateLimited, "too many connections");
+            let _ = (&stream).write_all(format!("{refusal}\n").as_bytes());
+            continue;
+        }
+        let slot = ConnectionSlot(Arc::clone(&shared));
+        let uid = berth_transport::peer_uid(&stream).ok().flatten();
         let shared = Arc::clone(&shared);
         let _ = thread::Builder::new()
             .name("berth-client".into())
-            .spawn(move || client_loop(shared, stream));
+            .spawn(move || {
+                let _slot = slot;
+                client_loop(shared, stream, uid);
+            });
     }
 }
 
-fn client_loop(shared: Arc<Shared>, stream: LocalStream) {
+struct ConnectionSlot(Arc<Shared>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.active_connections.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct TokenBucket {
+    rate: f64,
+    capacity: f64,
+    tokens: f64,
+    last: Instant,
+}
+
+impl TokenBucket {
+    fn new(limit: RateLimit) -> Self {
+        let capacity = f64::from(limit.burst.max(1));
+        Self {
+            rate: f64::from(limit.requests_per_second),
+            capacity,
+            tokens: capacity,
+            last: Instant::now(),
+        }
+    }
+
+    fn allow(&mut self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.last);
+        self.last = now;
+        self.tokens = (self.tokens + elapsed.as_secs_f64() * self.rate).min(self.capacity);
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn client_loop(shared: Arc<Shared>, stream: LocalStream, uid: Option<u32>) {
     let id = shared.next_client.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut limiter = shared.rate_limit.map(TokenBucket::new);
+    let info = ClientInfo {
+        id,
+        name: None,
+        version: None,
+        uid,
+        connected_ms: berth_core::time::now_ms(),
+    };
     let Ok(writer_stream) = stream.try_clone() else {
         return;
     };
@@ -564,6 +775,7 @@ fn client_loop(shared: Arc<Shared>, stream: LocalStream) {
             pending: Arc::clone(&pending),
             limit: shared.max_pending_bytes,
         },
+        info,
     );
     if let Some(hello) = shared.hello()
         && !shared.send_to(id, hello)
@@ -594,7 +806,7 @@ fn client_loop(shared: Arc<Shared>, stream: LocalStream) {
                     break;
                 }
                 for line in framed.lines {
-                    if !handle_client_line(&shared, id, &line) {
+                    if !handle_client_line(&shared, id, &line, &mut limiter) {
                         alive = false;
                         break;
                     }
@@ -621,12 +833,37 @@ fn client_loop(shared: Arc<Shared>, stream: LocalStream) {
 
 /// Transport-level methods are handled here as well as in the core: the
 /// subscription must be armed before live events can be queued.
-fn handle_client_line(shared: &Shared, id: u64, line: &str) -> bool {
+fn handle_client_line(
+    shared: &Shared,
+    id: u64,
+    line: &str,
+    limiter: &mut Option<TokenBucket>,
+) -> bool {
     let parsed = serde_json::from_str::<Value>(line).ok();
     let method = parsed
         .as_ref()
         .and_then(|value| value.get("method"))
         .and_then(Value::as_str);
+
+    if let Some(limiter) = limiter.as_mut()
+        && !limiter.allow(Instant::now())
+    {
+        let request_id = parsed
+            .as_ref()
+            .and_then(|value| value.get("id"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let method = method.unwrap_or("<invalid>");
+        shared.record_audit(id, method, false, Some(ErrorCode::RateLimited.as_str()));
+        return shared.send_to(
+            id,
+            error_line(
+                request_id,
+                ErrorCode::RateLimited,
+                "request rate limit exceeded",
+            ),
+        );
+    }
 
     match method {
         Some("events.subscribe") => {
@@ -657,7 +894,7 @@ fn handle_client_line(shared: &Shared, id: u64, line: &str) -> bool {
         _ => {}
     }
 
-    match shared.handle(line) {
+    match shared.handle(id, line) {
         Some(response) => shared.send_to(id, response),
         None => true,
     }
@@ -753,13 +990,62 @@ fn gap_line(dropped: u64) -> String {
     format!(r#"{{"event":"gap","data":{{"dropped":{dropped}}}}}"#)
 }
 
-/// Replace the core's placeholder `auth` field with the transport's real mode.
-fn inject_auth_mode(response: &str, mode: &str) -> String {
+fn normalize_method(value: &str) -> String {
+    let cleaned: String = value
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(128)
+        .collect();
+    if cleaned.is_empty() {
+        "-".into()
+    } else {
+        cleaned
+    }
+}
+
+fn normalize_identity(value: &str) -> Option<String> {
+    let cleaned: String = value
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn response_outcome(response: &str) -> (bool, Option<String>) {
+    let Ok(value) = serde_json::from_str::<Value>(response) else {
+        return (false, Some(ErrorCode::Internal.as_str().to_string()));
+    };
+    if value.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        return (true, None);
+    }
+    let code = value
+        .get("error")
+        .and_then(|error| error.get("code"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    (false, code)
+}
+
+/// Replace the core's placeholder `auth` field with the transport's real mode,
+/// and attach the connected client's identity to a `system.hello` response.
+fn inject_hello(response: &str, mode: &str, client: Option<&ClientInfo>) -> String {
     let Ok(mut value) = serde_json::from_str::<Value>(response) else {
         return response.to_string();
     };
     if let Some(result) = value.get_mut("result") {
         result["auth"] = json!(mode);
+        if let Some(client) = client
+            && let Ok(client) = serde_json::to_value(client)
+        {
+            result["client"] = client;
+        }
     }
     serde_json::to_string(&value).unwrap_or_else(|_| response.to_string())
 }
@@ -785,6 +1071,23 @@ mod tests {
             Arc::new(Mutex::new(AppState::default())),
             Arc::new(NullOps),
         )
+    }
+
+    #[test]
+    fn token_bucket_allows_burst_and_refills_at_the_configured_rate() {
+        let start = Instant::now();
+        let mut bucket = TokenBucket {
+            rate: 2.0,
+            capacity: 2.0,
+            tokens: 2.0,
+            last: start,
+        };
+        assert!(bucket.allow(start));
+        assert!(bucket.allow(start));
+        assert!(!bucket.allow(start));
+        assert!(!bucket.allow(start + Duration::from_millis(250)));
+        assert!(bucket.allow(start + Duration::from_millis(500)));
+        assert!(!bucket.allow(start + Duration::from_millis(500)));
     }
 
     #[test]

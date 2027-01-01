@@ -1,6 +1,7 @@
 # Known gaps and missing behavior
 
-Last audited: 2026-12-14, code at the 0.32.0 release (0.18 close-out). The audit covers real text,
+Last audited: 2026-12-31, code at the 0.33.0 release plus the 1.0 distribution and
+platform-coverage work. The audit covers real text,
 scrollback, selection with auto-scroll, clipboard, mouse reporting, IME, links, OSC events,
 prompt marks and command timing, copy mode, paste history, search across panes, output
 rules, session logging, scrollback restore, file drops, quality-of-life window work
@@ -86,8 +87,8 @@ app itself has the gaps listed in
   A `quickHotkey` that collides with an in-app shortcut is detected at startup, logged
   and left unregistered; a pure-Wayland session logs that no OS-wide backend exists and
   falls back to the menu or `quickTerminal` chord. There is still one placement, not one
-  dropdown per display, and it follows the current monitor rather than the work-area
-  insets (tracked for 1.0 platform coverage).
+  dropdown per display; it follows the current monitor and on Windows respects the monitor
+  work area (taskbar/app bars), while macOS and Linux still use the full monitor bounds.
 - **File drops are portable-only.** Dropping a file on a pane types its quoted path, with
   the quoting chosen per shell; the AppKit shell does not accept a dropped file yet.
   A `cmd` path containing `"` or `%` is refused rather than typed wrong, because cmd
@@ -121,9 +122,9 @@ app itself has the gaps listed in
 - **Output rules style and rewrite logical lines.** `outputRules` matches the first rule
   whose regex hits a whole visible logical line joined across wrapped rows (first rule
   wins, invalid rules reported and skipped), and can tint, bold or `replace` the line
-  with regex capture groups, clipped to the cell grid. Wrapped matching depends on the
-  engine reporting row-wrap flags; the builtin engine does, the optional Alacritty and
-  WezTerm engines currently return per-row text only.
+  with regex capture groups, clipped to the cell grid. The builtin, Alacritty and WezTerm
+  engines all report row-wrap flags; the optional engines are covered by the engine
+  parity tests.
 - **Session logging is one rotated file per pane.** `sessionLog` appends each pane's output
   to `sessions/<surface id>.log` with a single rotation at 8 MiB; scrollback itself stays in
   memory, and the AppKit shell reads neither key.
@@ -197,12 +198,13 @@ app itself has the gaps listed in
   reachable from the menu bar and palette, not the sidebar.
 - **Banners, badges and click routes are per platform.** Every notification the core
   emits reaches the desktop through `SurfaceOps::notify_os`, so an agent that needs
-  input banners on macOS, Linux and Windows. Windows uses a tray balloon
-  (`Shell_NotifyIcon` with `NIF_INFO`), which Windows 10 and later render as a toast,
-  a taskbar badge with the unacknowledged count, a flash while the window is behind
-  another, and a jump list with New Window and Quick Terminal; a balloon click routes
-  to the notification target. Linux uses `notify-send --wait` with an action for the
-  click route, and macOS uses `UNUserNotificationCenter` on a signed bundle with
+  input banners on macOS, Linux and Windows. Windows posts an Action Center toast
+  through the WinRT toast API on an installed copy (the MSI start-menu shortcut carries
+  `dev.berth.gui` as its AppUserModelID) and falls back to a `Shell_NotifyIcon` balloon
+  for a portable copy; both support the click route, plus a taskbar badge with the
+  unacknowledged count, a flash while the window is behind another, and a jump list
+  with New Window and Quick Terminal. Linux uses `notify-send --wait` with an action
+  for the click route, and macOS uses `UNUserNotificationCenter` on a signed bundle with
   `osascript` fallback, plus a dock badge and menu-bar attention item. Sound is
   controlled by `notificationSound` (default true); a tray icon on Windows carries
   Show, Quick Terminal, New Window and Quit. `notify_os` in the headless shell still
@@ -258,11 +260,16 @@ app itself has the gaps listed in
   headless Weston session); Windows and macOS remain compile and test coverage
   with manual punch-through. Mixed-DPI hotplug is still manual; the automatic
   scale rule and the font rebuild on `ScaleFactorChanged` are covered.
-- **Only three packages.** Releases attach a Debian `.deb`, ship an Arch
-  `PKGBUILD` in the tree, and attach a per-user Windows MSI built from
-  `packaging/windows/berth.wxs`; there is no AppImage, Flatpak or rpm. The MSI is
-  unsigned and there is no auto-update, so SmartScreen warns on first run: both
-  need an Authenticode certificate. The AUR submission is manual.
+- **Linux and Windows packages.** Releases attach an AppImage, a Debian `.deb`, an RPM,
+  an Arch `PKGBUILD`, and a per-user Windows MSI built from
+  `packaging/windows/berth.wxs`; the MSI registers autostart and the winget manifest
+  lives in `packaging/winget/`. The Linux packages install the systemd user unit and
+  the XDG autostart entry. The MSI is unsigned and there is no Windows auto-update yet,
+  so SmartScreen warns on first run; the macOS app carries Sparkle. AUR submission is
+  manual.
+- **Android arm64 (0.33.0) is an early sideload port.** The APK is debug-signed and no
+  device or emulator has exercised the runtime in CI; clipboard and the wallpaper picker
+  are compiled out, and soft-keyboard typing is unreliable on NativeActivity.
 - **HiDPI and multi-monitor** are exercised through winit's scale factor and the
   font rebuild on scale change; mixed-DPI hotplug is untested.
 - **The Windows taskbar mirrors the session.** The window's button shows the highest
@@ -306,37 +313,54 @@ app itself has the gaps listed in
 
 - **Local endpoints only.** Unix domain socket or Windows named pipe; no TCP,
   TLS, SSH tunnel helper or remote transport.
-- **Token auth is the whole authorization model.** `local` needs a token for
+- **Token auth is the authorization model.** `local` needs a token for
   mutations; `trusted` bypasses it; `off` denies. Unix endpoints reject a
-  different peer uid before the token check; Windows named pipes have no
-  peer-SID check. There is no per-client identity, audit trail, rate limit or
-  documented client cap.
+  different peer uid before the token check, and Windows named pipes compare the
+  client process-token SID with this process's user SID. Clients identify
+  themselves with `system.hello`; `system.clients` reports live connections and
+  an audit trail appends one NDJSON record per request when the shell configures
+  `audit_path` (the portable window and `berth-headless` use
+  `<logs>/audit.ndjson`). The server caps concurrent connections (default 32)
+  and gives each connection a request token bucket (default 100/s, burst 200);
+  both live in `ServerConfig`.
 - **Tokens live in a 0600 file**, not in child environments. `trusted` mode
   intentionally has no token check.
-- **Socket ownership is probed, not locked.** `Server::start` connects first and
-  refuses with `AddrInUse` when a live instance answers, and only the handle that
-  bound the endpoint unlinks it. Two starts that race inside the probe window can
-  still clash; there is no lockfile.
+- **Socket ownership is locked.** `Server::start` takes an exclusive OS lock on
+  the endpoint's lock file (beside the socket on Unix, derived from the pipe
+  name under the per-user temp directory on Windows) before probing, binding or
+  unlinking; only the handle that bound the endpoint unlinks it. A stale lock or
+  socket left by a crashed owner is reclaimed; the `connect()` probe remains as
+  a fast path for an older instance that predates the lock.
 - **CLI is complete for the documented methods.** Tabs, pane focus/close,
   surface rename/close, session save, workspace rename/select, tab move and the
   group commands exist; when no window answers, `ping`, `ls`, `read`, `send` and
-  `close-surface` fall back to `berthd`. `berth schema` is still documentation,
-  not a typed client.
-- **No client library** beyond the Rust crates and the generated Swift bindings.
-- **Protocol negotiation is client-side only.** The client rejects a stated
-  `hello.protocol` mismatch; the server does not negotiate or downgrade.
+  `close-surface` fall back to `berthd`.
+- **Typed Rust client.** `berth-client` wraps the hello, capabilities, clients,
+  workspace/agent/notification/snapshot results and the event stream, with
+  `crates/berth-client/examples/list_workspaces.rs` as the example. Other
+  languages use `docs/schema/berth.schema.json` or the generated Swift bindings;
+  there is no TS or Python client package yet.
+- **Protocol negotiation is server-side in `system.hello`.** A stated protocol
+  other than `PROTOCOL_VERSION` returns `unsupported` with `data.supported`; an
+  absent protocol stays accepted for older clients and there is no downgrade.
+  The daemon `hello` rejects a stated `DAEMON_PROTOCOL` mismatch with
+  `unsupported`.
 - **Windows named-pipe path is per-user but still one global name**; multiple
   profiles/instances share the collision risk.
 - **Service entries ship as templates.** `packaging/systemd/berthd.service`,
   `packaging/launchd/dev.berth.berthd.plist` and `packaging/windows/berthd-task.xml`
-  exist for a reboot to bring `berthd` up before the window; installers do not register
-  them automatically, and there is no autostart entry for the window itself.
+  exist for a reboot to bring `berthd` up before the window. The Linux packages install
+  the systemd user unit and XDG autostart, the MSI registers the window in the per-user
+  `Run` key, and the macOS bundle carries the app; there is no macOS launchd autostart
+  entry for the window itself.
 
 ## 4. macOS app (existing, not regressions)
 
 The Swift/AppKit app still uses its own `SocketServer.swift`/
 `CoreHandler.swift`; it has not been migrated onto `berth-server` through
-UniFFI. Known gaps already tracked in the macOS docs:
+UniFFI. The shell is parked in maintenance ([14-swift-shell-parked.md](14-swift-shell-parked.md));
+1.0 ships `berth-gui` as the macOS app, and the notes below are maintenance/gap
+tracking, not 1.0 deliverables. Known gaps already tracked in the macOS docs:
 
 - Group management UI (create/rename/color) is absent even though
   `group.create/update/delete` exist.
@@ -345,8 +369,8 @@ UniFFI. Known gaps already tracked in the macOS docs:
   covers the focused surface only, not the other panes of the workspace. Prompt
   navigation (`Cmd+Shift+Up/Down`) is Ghostty's `jump_to_prompt`, so it has no gutter.
 - No tab rename UI, tab drag-reorder, or tab overflow handling.
-- Geometric focus: `⌘]`/`⌘[` walk tree order; arrow-key spatial navigation is
-  missing.
+- Geometric focus is implemented: arrow-key spatial navigation sends
+  `surface.activate` (`AppDelegate.focusDirection`, `WorkspaceWindow.surfaceInDirection`).
 - Agent mute and multi-agent workspace rows are incomplete; banners have no
   per-provider mute.
 - Journal stores whole snapshots, not replayable structural events; a crash can
@@ -366,7 +390,8 @@ UniFFI. Known gaps already tracked in the macOS docs:
   (`fontFamily`, `closeExitedPanes`, `restoreLaunchFlags`, `copyOnSelect`,
   `scrollbackLines`, `graphics`, `shell`, `resumeArgs`, `muteProviders`,
   `sidebarWidth`); the Swift shell reads `shortcuts`, `fontSize`, `fontScale`,
-  `compactSidebar` and `socket` only.
+  `compactSidebar`, `theme`, `opacity`, `backgroundBlur`, `socket`, and keeps
+  `profiles`/`commands` as raw JSON.
 
 ## 5. Explicit non-goals (intentional, not gaps)
 From [docs/01-vision.md](01-vision.md#4-non-goals-for-v1):
@@ -377,8 +402,9 @@ From [docs/01-vision.md](01-vision.md#4-non-goals-for-v1):
 - Plugin marketplace, TUI mode, custom command DSLs.
 - Feature parity with cmux.
 
-Deferred until after v1: webview panes, cloud, plugins, telemetry and
-auto-update. The renderer decision is settled: winit + `vt100` +
+Deferred until after v1: webview panes, cloud, plugins and telemetry. The macOS
+portable window carries Sparkle auto-update in release builds (branch builds omit
+it when the key is not configured). The renderer decision is settled: winit + `vt100` +
 cosmic-text, with a side-channel scanner for graphics, so there is no planned
 move to GTK4 + `libghostty-vt`.
 
@@ -406,7 +432,7 @@ arrived at:
 4. **Durability and agent depth** (0.18): detached PTY host (decided, `berthd` in
    [16-durability.md](16-durability.md)), agent inbox, cost meter, more providers,
    headless test loop.
-5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage or Flatpak,
-   Windows package.
+5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage, AUR,
+   Windows package for the portable window.
 6. **Kitty protocol depth:** shared memory, z-index and direct placements, only
    if a tool in use needs them.

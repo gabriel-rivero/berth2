@@ -69,6 +69,8 @@ mod session_log;
 mod sessions;
 mod settings;
 mod shells;
+#[cfg(target_os = "macos")]
+mod sparkle;
 mod sync_output;
 mod theme;
 mod ui;
@@ -730,7 +732,8 @@ fn start(app: AndroidApp) {
     let mut server: Option<ServerHandle> = None;
     if mode != SocketMode::Off {
         let save_state = Arc::clone(&state);
-        let server_config = ServerConfig::new(socket.clone(), mode);
+        let server_config = ServerConfig::new(socket.clone(), mode)
+            .with_audit_path(paths::log_dir().map(|dir| dir.join("audit.ndjson")));
         let server_config = match &token {
             Some(token) => server_config.token(token.clone()),
             None => server_config,
@@ -1803,6 +1806,7 @@ impl ApplicationHandler<UserEvent> for Gui {
             self.refresh_sessions();
             macos_menu::install(&self.proxy, &self.config.shortcuts, &self.sessions);
             notify_macos::install(&self.proxy);
+            sparkle::start();
         }
         // Windows has no application-wide menu: each native window gets one
         // when it is created. The tray icon is process-wide and survives the
@@ -8086,14 +8090,25 @@ impl Gui {
         let scale = monitor.scale_factor();
         let area = monitor.position();
         let size = monitor.size();
+        // The dropdown stays inside a platform work area when one is known:
+        // Windows reports the usable desktop minus the taskbar and app bars.
+        let work = {
+            #[cfg(windows)]
+            {
+                win32::work_area(window)
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        };
+        let (position, extent) = match work {
+            Some((x, y, width, height)) => ((x, y), (width, height)),
+            None => ((area.x, area.y), (size.width, size.height)),
+        };
         // macOS reports an already-scaled size; the other platforms report
         // physical pixels. `logical_monitor` is the one place that knows.
-        let area = quick::logical_monitor(
-            (area.x, area.y),
-            (size.width, size.height),
-            scale,
-            cfg!(target_os = "macos"),
-        );
+        let area = quick::logical_monitor(position, extent, scale, cfg!(target_os = "macos"));
         let (x, y, width, height) = self
             .config
             .quick

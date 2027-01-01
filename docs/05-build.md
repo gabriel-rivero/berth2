@@ -291,16 +291,27 @@ Check:
 Every portable archive contains `berth-gui`, the `berth` CLI and `berthd`, the host that
 owns the terminals; the CLI is what `berth run`, `hooks install` and the socket scripts call.
 
-- **Debian/Ubuntu:** the tagged CI Linux job builds `berth_<version>_amd64.deb`
-  with `packaging/debian/build-deb.sh`, installing the three binaries, the desktop
-  entry and icon under `/usr`. The binary needs only `libc6` and `libgcc-s1`;
-  X11 and Wayland libraries are opened at runtime.
+- **Debian/Ubuntu:** the tagged CI Linux job builds `berth_<version>_amd64.deb` (and
+  `_arm64.deb` on the aarch64 runner) with `packaging/debian/build-deb.sh`, installing
+  the three binaries, the desktop entry and icon under `/usr`. The binary needs only
+  `libc6` and `libgcc-s1`; X11 and Wayland libraries are opened at runtime.
 - **Arch:** `packaging/arch/PKGBUILD` builds the three binaries from the tag and
-  installs the same files. The tree copy carries the previous release's digest;
-  run `packaging/arch/update-checksums.sh <version>` once CI publishes the tag
-  tarball and before submitting it to the AUR.
+  installs the same files; `PKGBUILD-bin` installs the prebuilt archives. The tree
+  copies carry the previous release's digests; run
+  `packaging/arch/update-checksums.sh <version>` once CI publishes the tag tarball
+  and before submitting to the AUR.
+- **AppImage:** the tagged CI Linux job also runs
+  `packaging/appimage/build-appimage.sh VERSION` on x86_64 and aarch64, producing
+  `berth-gui-<version>-linux-<arch>.AppImage` with `berth`, `berth-gui`, `berthd`,
+  the desktop entry, icon and license files inside. It downloads the pinned
+  AppImageKit 13 `appimagetool` when `APPIMAGETOOL` is not set; `mksquashfs`
+  (the `squashfs-tools` package) is required.
+- **Systemd and autostart:** the .deb, RPM and Arch source package install
+  `packaging/systemd/berthd.service` as a user unit and
+  `packaging/berth-autostart.desktop` under `/etc/xdg/autostart`.
 - **Local check:** `packaging/debian/build-deb.sh VERSION` after building the
-  Linux binaries, or `makepkg -si` from `packaging/arch` on Arch.
+  Linux binaries, `packaging/appimage/build-appimage.sh VERSION`, or
+  `makepkg -si` from `packaging/arch` on Arch.
 
 ## Packaging Android
 
@@ -366,9 +377,13 @@ $wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
   -o dist\berth-0.22.0-windows-x86_64.msi dist\berth.wixobj
 ```
 
-The MSI is **not signed**. Windows SmartScreen warns on first run, and there is
-no auto-update: both need an Authenticode certificate, which is the one Windows
-item still open. The declaration of who installs Berth is in
+The MSI is **not signed**. Windows SmartScreen warns on first run.
+Notifications use the WinRT toast API when the Start Menu shortcut is installed
+with the `dev.berth.gui` AppUserModelID (the MSI sets it), and fall back to the
+tray balloon for a portable copy. The MSI also adds `berth-gui.exe` to the
+current user's `Run` key for autostart. `packaging/winget/GabrielRivero.Berth.yaml`
+is the winget singleton manifest; run `scripts/update-winget.sh VERSION` after
+the release MSI exists. The declaration of who installs Berth is in
 [docs/09-known-gaps.md](09-known-gaps.md).
 
 ## Signing and notarizing the macOS app
@@ -396,8 +411,19 @@ Developer account:
 The script signs the nested `berth-gui`, `berth` and `berthd` binaries and the bundle with
 the hardened runtime and a timestamp, submits a zip with `notarytool --wait`,
 staples the ticket, and checks the result with `spctl`. Without the certificate
-it stops before changing anything. CI still publishes the ad-hoc bundle until
-the signing identity is available as a secret.
+it stops before changing anything. Tagged CI runs the same script when
+`DEVELOPER_ID` and the `NOTARY_*` repository secrets are set, and otherwise
+publishes the ad-hoc bundle with a warning. After the release assets exist, run
+`scripts/update-homebrew.sh VERSION` to refresh `packaging/homebrew/berth.rb`
+with the published zip's digest.
+
+Auto-update uses Sparkle 2.11.2. `scripts/fetch-sparkle.sh` downloads and
+checks that pinned release into the untracked `vendor/sparkle/`; with
+`SPARKLE_PUBLIC_KEY` set, `scripts/bundle-gui.sh` embeds `Sparkle.framework`,
+adds `SUFeedURL`/`SUPublicEDKey` to Info.plist, and `scripts/appcast.sh`
+signs the zip with `SPARKLE_PRIVATE_KEY` into `build/appcast.xml`. Tagged CI
+runs all three when those two repository secrets are present, and warns while
+continuing without auto-update when either is missing.
 
 ## M4 crash and restore checkpoint (run on the Mac)
 

@@ -1,13 +1,19 @@
 # Installing on Linux
 
-Three families, three formats, one script. Nothing here compiles except the Arch
-source package, and that one is optional.
+Linux has one distro-independent AppImage and three package families. Nothing here
+compiles except the Arch source package, and that one is optional.
 
 | Family | Package | Install |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint, Pop!_OS | `berth_<version>_amd64.deb` | `sudo apt install ./berth_*.deb` |
-| Fedora, RHEL, Rocky, Alma, CentOS Stream | `berth-<version>-1.x86_64.rpm` | `sudo dnf install ./berth-*.rpm` |
+| Linux, any distro | `berth-gui-<version>-linux-x86_64.AppImage` or `_aarch64.AppImage` | `chmod +x` it and run it |
+| Debian, Ubuntu, Mint, Pop!_OS | `berth_<version>_amd64.deb` or `_arm64.deb` | `sudo apt install ./berth_*.deb` |
+| Fedora, RHEL, Rocky, Alma, CentOS Stream | `berth-<version>-1.x86_64.rpm` or `.aarch64.rpm` | `sudo dnf install ./berth-*.rpm` |
 | Arch, CachyOS, EndeavourOS, Manjaro | `PKGBUILD-bin` (prebuilt) or `PKGBUILD` (source) | `makepkg -si` |
+
+The AppImage is self-contained and needs no package manager: download it from the release
+page, `chmod +x`, and run it. It carries the window, CLI and `berthd` plus the license files.
+The `packaging/arch` PKGBUILDs are AUR-ready; publish them to the `berth`/`berth-bin` AUR
+repositories with `makepkg --printsrcinfo > .SRCINFO` after each release.
 
 One command that picks the right one:
 
@@ -15,10 +21,10 @@ One command that picks the right one:
 curl -fsSL https://raw.githubusercontent.com/gabriel-rivero/berth2/main/scripts/install.sh | sh
 ```
 
-`berth_<version>_amd64.deb` is a real Debian package: `apt` resolves it, records it, and
-`apt remove berth` takes it out. Same for the RPM and `dnf`. The Arch path installs the
-prebuilt binaries under `/usr/local` — it needs no Rust toolchain, which is why a fresh
-CachyOS machine can take it in one step.
+`berth_<version>_amd64.deb` (and `arm64.deb` on aarch64) is a real Debian package: `apt`
+resolves it, records it, and `apt remove berth` takes it out. Same for the RPM and `dnf`.
+The Arch path installs the prebuilt binaries under `/usr/local` — it needs no Rust
+toolchain, which is why a fresh CachyOS machine can take it in one step.
 
 ## What gets installed
 
@@ -28,19 +34,23 @@ CachyOS machine can take it in one step.
 /usr/bin/berthd                 the surface host the window starts
 /usr/share/applications/berth.desktop
 /usr/share/icons/hicolor/scalable/apps/berth.svg
-/usr/share/doc/berth/ or /usr/share/licenses/berth/
+/usr/lib/systemd/user/berthd.service
+/etc/xdg/autostart/berth.desktop
+/usr/share/doc/berth/ or /usr/share/licenses/berth/   LICENSE, THIRD-PARTY-NOTICES.md, LICENSES/
 ```
 
 `berth`, `berth-gui` and `berthd` are the whole product. The window starts `berthd`
 detached on first launch and attaches to it, so terminals survive closing the window.
-Service entries let a reboot bring the daemon up before the window:
-`packaging/systemd/berthd.service` (copy to `~/.config/systemd/user/`, then
-`systemctl --user enable --now berthd`), `packaging/launchd/dev.berth.berthd.plist`
+The packages install `/usr/lib/systemd/user/berthd.service` and the XDG autostart entry
+`/etc/xdg/autostart/berth.desktop`; enable the daemon with
+`systemctl --user enable --now berthd` or let the desktop launch `berth-gui` at login.
+The same service entry is in `packaging/systemd/berthd.service` for custom installs
+(copy to `~/.config/systemd/user/`); `packaging/launchd/dev.berth.berthd.plist`
 (copy to `~/Library/LaunchAgents/` and `launchctl bootstrap gui/$(id -u) …`, editing
 the binary path if needed), and `packaging/windows/berthd-task.xml`
 (`schtasks /Create /TN BerthDaemon /XML packaging\windows\berthd-task.xml`, editing
-the install path if needed). The window serves the automation socket and the CLI
-finds it through `BERTH_SOCKET_PATH`.
+the install path if needed) do the same on those platforms. The window serves the
+automation socket and the CLI finds it through `BERTH_SOCKET_PATH`.
 
 ## Runtime dependencies
 

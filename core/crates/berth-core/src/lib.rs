@@ -127,10 +127,11 @@ pub struct PidInfo {
     pub argv: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CoreError {
     pub code: ErrorCode,
     pub message: String,
+    pub data: serde_json::Value,
 }
 
 impl CoreError {
@@ -138,7 +139,12 @@ impl CoreError {
         Self {
             code,
             message: message.into(),
+            data: serde_json::Value::Null,
         }
+    }
+    pub fn with_data(mut self, data: serde_json::Value) -> Self {
+        self.data = data;
+        self
     }
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Internal, message)

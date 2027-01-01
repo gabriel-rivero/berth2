@@ -1,19 +1,23 @@
-# Berth — Protocol (v1 draft)
+# Berth — Protocol (v1)
 
-The protocol is the durable contract. Everything else (Swift shell, CLI, future Linux shell, editor plugins) is a client of it.
+The protocol is the durable contract. Everything else (Swift shell, CLI, future Linux shell, editor plugins) is a client of it. Protocol 1 is frozen for Berth 1.0: additive methods and fields stay on 1, and breaking changes bump the integer. Changes that arrived since the 0.x draft are in the [v1 changelog](#10-v1-changelog).
 
 ## 1. Transport
 
 - Local IPC: a Unix domain socket on Linux/macOS (`$XDG_RUNTIME_DIR/berth/berth.sock` or `~/Library/Application Support/Berth/berth.sock`) and a named pipe on Windows (`\\.\pipe\berth-<user>`). Override: `BERTH_SOCKET_PATH`.
+- **One owner per endpoint.** A server takes an exclusive OS lock on the endpoint's lock file before probing and binding: `<socket>.lock` on Unix, or `<pipe-name>.lock` under the per-user temp directory on Windows. A second starter gets `AddrInUse`; a stale socket or lock file from a crashed owner is reclaimed. Only the handle that bound the endpoint unlinks it.
 - **NDJSON**: one JSON object per line, `\n`-terminated, UTF-8. Bidirectional: clients send requests, server sends responses **and** events on the same connection.
 - No length prefixes, no binary framing. Payloads above 8 MiB are rejected (`payload_too_large`).
 
 ## 2. Handshake and auth
 
-On connect the server sends a hello event; the client may then send `system.hello`.
+On connect the server sends a hello event; the client then sends `system.hello` with its name, version and protocol. This registers the client's identity for `system.clients` and the audit trail, and lets the server reject an unsupported protocol with `unsupported` (`data.supported` lists the accepted versions). The server never downgrades.
 
 ```json
-{"event":"hello","data":{"protocol":1,"app":"Berth","version":"0.1.0","instance":"inst_8c1d","auth":"local"}}
+{"event":"hello","data":{"protocol":1,"app":"Berth","version":"0.33.0","instance":"inst_8c1d","auth":"local"}}
+```
+```json
+{"id":0,"method":"system.hello","params":{"client_name":"berth-cli","client_version":"0.33.0","protocol":1}}
 ```
 
 Modes (config `socket` in `~/.config/berth/config.json`):
@@ -21,12 +25,16 @@ Modes (config `socket` in `~/.config/berth/config.json`):
 | Mode | Behaviour |
 | --- | --- |
 | `off` | no socket |
-| `local` (default) | socket `0600`, same-uid only; mutating methods require the token |
-| `trusted` | socket `0600`, same-uid only; no token (hooks convenience) |
+| `local` (default) | socket `0600`, same-user only; mutating methods require the token |
+| `trusted` | socket `0600`, same-user only; no token (hooks convenience) |
+
+Same-user is the first gate: Unix compares the peer's effective uid, and Windows compares the named-pipe client's process-token SID with the server's user SID; a peer the platform cannot identify is refused.
 
 Token: `<data>/token` (`0600`; `~/Library/Application Support/Berth/token` on macOS, `%APPDATA%\Berth\token` on Windows, `$XDG_DATA_HOME/berth/token` on Linux), also exported to children as `BERTH_TOKEN`. Clients pass it as a top-level `token` field (or inside `params`). Auth is uid + token, not process ancestry — ancestry checks break under tmux, `nohup`, editors, and remote shells, which is exactly where we need to work. Read-only methods (`*.list`, `*.get`, `system.*`, `events.subscribe`, `session.dump`) are allowed without a token in `local` mode; anything that reads terminal text or mutates state needs one. A failed check returns `permission_denied` with the request `id` and does not close the connection.
 
-Limits: request lines above 8 MiB are rejected (`payload_too_large`) and the connection is closed, because the framing can no longer be trusted. If a client stops reading and its outbound queue exceeds 4 MiB, the server disconnects it rather than growing without bound.
+Limits: request lines above 8 MiB are rejected (`payload_too_large`) and the connection is closed, because the framing can no longer be trusted. If a client stops reading and its outbound queue exceeds 4 MiB, the server disconnects it rather than growing without bound. The server caps concurrent connections (default 32); a connection over the cap receives `rate_limited` and is closed. Each connection also has a request token bucket (default 100 requests/s, burst 200): a request over the budget receives `rate_limited` with its `id` and is not dispatched, while the connection stays open. Both defaults are `ServerConfig` fields.
+
+Audit: when the shell configures an audit path (the portable window and `berth-headless` use `<logs>/audit.ndjson`, mode `0600` on Unix), the server appends one NDJSON record per request with `ts`, `client_id`, `client_name?`, `client_version?`, `uid?`, `method`, `ok` and `error_code?`. It never records request params, tokens or screen text, and an audit write failure is reported on stderr without failing the request. Names and methods are trimmed, control characters removed, and capped at 64 and 128 characters. A client's identity is the `client_name`/`client_version` it sent with `system.hello`, plus its connected `id`, `uid` (Unix) and `connected_ms`; `system.clients` returns those records for live connections.
 
 ## 3. Envelope
 
@@ -61,7 +69,8 @@ Event:
 | `invalid_state` | legal method, illegal in current state |
 | `permission_denied` | token missing/invalid |
 | `payload_too_large` | > 8 MiB |
-| `unsupported` | capability not compiled in (e.g. browser in v1) |
+| `rate_limited` | request rate budget or connection cap exceeded |
+| `unsupported` | capability not compiled in, or an unsupported protocol version |
 | `internal` | bug; `data.detail` carries context |
 
 ## 5. Methods (v1)
@@ -69,9 +78,12 @@ Event:
 ### system
 | method | params | result |
 | --- | --- | --- |
-| `system.hello` | `{client_name?, client_version?}` | `{protocol, app, version, instance, auth}` |
+| `system.hello` | `{client_name?, client_version?, protocol?}` | `{protocol, app, version, instance, auth, client:ClientInfo}` |
 | `system.ping` | `{}` | `{pong:true, uptime_ms}` |
 | `system.capabilities` | `{}` | `{methods:[…], events:[…], features:[…]}` |
+| `system.clients` | `{}` | `{clients:[ClientInfo]}` — live connections, sorted by numeric `id` |
+
+`ClientInfo` is `{id, name?, version?, uid?, connected_ms}`. `id` is the server's connection number, `name`/`version` come from the client's `system.hello`, `uid` is the Unix peer effective uid (absent where Windows gates by SID), and `connected_ms` is epoch milliseconds. `system.hello` accepts a stated `protocol` of 1 (or omits it for older clients); any other value returns `unsupported` with `data: {supported: [1]}`.
 
 ### window
 | method | params | result |
@@ -170,8 +182,11 @@ Layouts are persisted by the shell in `layouts.json` (see below); the core holds
 | `agent.ack` | `{agent_id}` | `{agent}` — clears derived attention and acks its notifications |
 | `agent.report` | `{agent_id, message}` | `{agent}` — types `[child] message` + Enter into the parent's pane |
 | `agent.usage` | `{agent_id, tokens_in?, tokens_out?, cost_usd?}` | `{agent}` |
+| `agent.usage_summary` | `{workspace_id?}` | `{usage:WorkspaceUsage}` — sums the agents in one workspace, or all agents when omitted |
 | `agent.mute` | `{providers: [...]}` | `{}` — silences OS notifications; in-app attention stays |
 | `agent.resume` | `{agent_id}` | `{surface_id}` |
+
+`WorkspaceUsage` is `{workspace_id?, tokens_in, tokens_out, cost_usd, agents, reporting}`: `agents` counts every agent in scope and `reporting` counts those that reported at least one number.
 
 `agent.register` is idempotent per surface: re-registering rebinds rather than
 duplicating. `agent_id` lets `berth run` mint the id before spawning so the
@@ -390,9 +405,10 @@ The wrapper is the recommended default: it makes Tier 2 (and therefore correct r
 
 The window attaches to `berthd` on `<runtime>/berthd.sock` (`\.\pipe\berthd-<user>` on
 Windows), separate from the automation socket. Same NDJSON envelope, uid check and token
-file as the app socket. Clients send `hello` first and require
-`{protocol: 1, app: "berthd", version}`; a mismatch is not accepted — the window asks the
-stale daemon to `shutdown` and starts a replacement. Besides `hello`, `ping`, `spawn`,
+file as the app socket. Clients send `hello` first with their name, version and optional
+`protocol`, and require `{protocol: 1, app: "berthd", version}`; the daemon rejects a stated
+protocol other than 1 with `unsupported`, and the client treats any mismatch the same way: the
+window asks the stale daemon to `shutdown` and starts a replacement. Besides `hello`, `ping`, `spawn`,
 `attach`, `detach`, `write`, `resize`, `read_text`, `scrollback`, `pid_info`, `digest`,
 `close` and `list` (documented in `docs/16-durability.md`), the daemon exposes
 `peek_last_screen {surface_id}` (non-consuming), `take_last_screen {surface_id}` (returns and consumes a screen saved on clean shutdown) and
@@ -406,47 +422,22 @@ for breaking changes.
 
 ## 8. CLI surface (thin, protocol-only)
 
-```
-berth ls [--json]                     # workspaces, groups, panes, surfaces, agents
-berth new-tab [--pane PANE_ID] [--cwd DIR]
-berth split SURFACE_ID right|left|up|down
-berth rename-workspace WORKSPACE_ID NAME
-berth select-workspace WORKSPACE_ID
-berth group-create NAME [--color C]
-berth group-rename GROUP_ID NAME
-berth group-color GROUP_ID COLOR|clear
-berth group-delete GROUP_ID
-berth focus-pane PANE_ID
-berth close-pane PANE_ID
-berth close-surface SURFACE_ID
-berth rename SURFACE_ID TITLE
-berth move-tab SURFACE_ID INDEX
-berth save
-berth send SURFACE_ID "text"
-berth send-key SURFACE_ID enter
-berth read SURFACE_ID [--scrollback] [--max-bytes N]
-berth notify "text" [--level needs_input] [--body B]
-berth agent-register SURFACE_ID [--provider P] [--name N] [--id AGENT_ID]
-berth agent-set AGENT_ID [--state S] [--detail D] [--progress 0.4] [--clear-progress] [--session-ref ID]
-berth agent-set --surface SURFACE_ID [--state S] [--detail D]
-berth inbox [--workspace ID] [--agent ID] [--limit N]
-berth working [--workspace W] [--json] # agents working, and agents needing you
-berth hooks install [claude|opencode|copilot|cmd|gemini|cursor|amp|all]  # idempotent; embeds this binary's path
-berth hooks print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]    # recipes without writing
-berth skills install [claude|opencode|copilot|cmd|gemini|cursor|amp|all] # node the harness reads; idempotent
-berth skills print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]   # the document without writing
-berth hook claude                     # stdin hook payload; used by generated config
-berth hook copilot <event>            # Copilot CLI hook payload
-berth hook cmd <event>                # Command Code hook payload
-berth hook gemini <event>             # Gemini CLI hook payload
-berth hook cursor <event>             # Cursor CLI hook payload
-berth run [--name N] [--provider P] [--cwd DIR] [--workspace W | --pane P] [--no-focus] -- <argv…>
-berth events [--types a,b] [--since N] # streams NDJSON
-berth snapshot                        # session.dump to stdout
-```
+The `berth` binary is a thin client over the methods in §5. `berth --help` lists the current commands and flags, and `berth schema` prints this protocol's generated schema. Each command maps to the methods and envelopes above. The published Rust client crate `berth-client` adds typed hello, capabilities, client, workspace, agent, notification and snapshot calls plus an event stream.
 
 ## 9. Compatibility rules
 
-- `protocol` integer bumps only for breaking changes; additive methods/fields do not bump it.
+- Protocol 1 is frozen for Berth 1.0. The crate major version and the protocol integer bump together for a breaking change; additive methods and fields do not bump either.
+- A client states its protocol in `system.hello`; when present and unsupported, the server returns `unsupported` with `data.supported` and does not downgrade. The daemon `hello` applies the same rule to `DAEMON_PROTOCOL`.
 - Deprecations: announce in `system.capabilities.features` for one minor release, then remove.
 - JSON Schema for requests/events is generated from the Rust types and shipped in `docs/schema/` so non-Rust clients (Swift, TS, Python) can validate.
+
+## 10. v1 changelog
+
+Protocol 1 was frozen for 1.0.0. From the 0.x draft to this freeze, these additive changes landed without bumping the protocol integer:
+
+- **Identity and negotiation.** `system.hello` takes `client_name`, `client_version` and optional `protocol`; a stated unsupported protocol returns `unsupported` with `data.supported` and never downgrades. `system.clients` returns live connections as `ClientInfo`.
+- **Error data.** Error bodies may carry a non-null `data` object; protocol negotiation uses it.
+- **Audit.** The server can append one NDJSON record per request to `<logs>/audit.ndjson` (mode `0600` on Unix). It records the client identity, method and outcome, never params, tokens or screen text.
+- **Limits.** A per-connection request token bucket (default 100/s, burst 200) and a connection cap (default 32) return `rate_limited`.
+- **Transport.** An exclusive endpoint lock owns `<socket>.lock` on Unix or a pipe-derived lock file on Windows; the same-user gate covers Windows named pipes by process-token SID.
+- **Events.** `surface.renamed` and `surface.moved` are included in the advertised event list and schema.

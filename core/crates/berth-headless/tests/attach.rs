@@ -630,3 +630,41 @@ fn crash_recovery_respawns_a_fresh_shell_with_the_last_screen_once() {
         }
     }
 }
+
+#[test]
+fn the_daemon_rejects_a_foreign_protocol_version() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let path = endpoint("protocol");
+    let _daemon = start(&path, "protocol");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let stream = loop {
+        match berth_transport::connect(&path) {
+            Ok(stream) => break stream,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => panic!("connect: {error}"),
+        }
+    };
+    let mut reader = BufReader::new(berth_transport::try_clone(&stream).expect("clone"));
+    let mut writer = stream;
+    let mut round = |id: u64, protocol: u64| {
+        let request = serde_json::json!({
+            "id": id,
+            "method": "hello",
+            "params": {"protocol": protocol, "client_name": "test", "client_version": "1"},
+        });
+        writer
+            .write_all(format!("{request}\n").as_bytes())
+            .expect("write");
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read");
+        serde_json::from_str::<serde_json::Value>(line.trim()).expect("json")
+    };
+
+    let rejected = round(1, 2);
+    assert_eq!(rejected["ok"], false, "{rejected}");
+    assert_eq!(rejected["error"]["code"], "unsupported");
+    let accepted = round(2, 1);
+    assert_eq!(accepted["ok"], true, "{accepted}");
+    assert_eq!(accepted["result"]["protocol"], 1);
+}

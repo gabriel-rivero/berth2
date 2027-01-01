@@ -68,10 +68,10 @@ Durability is not one behaviour. Each row needs its own rule:
 | Daemon crash or kill | Die | Die | Fresh shell, last screen optional above it, **never rerun the task** |
 | Child program exits | Surface stays, dead | `errored` (`process_exit`) | A normal exit always ends it; no silent restart |
 | Machine reboot | Die | Die | Today's restore from `session.json` (resume argv when a hook recorded a session id) |
-| Protocol version skew | Either | Either | Client fails the `hello` handshake, asks the stale daemon to `shutdown`, and starts a replacement; the old daemon saves last screens if `--save-screens` was on. This is the only case where an update ends programs |
+| Protocol version skew | Either | Either | The daemon rejects a stated `hello` protocol mismatch with `unsupported`; the client also fails the handshake, asks the stale daemon to `shutdown`, and starts a replacement; the old daemon saves last screens if `--save-screens` was on. This is the only case where an update ends programs |
 
 The last row is why the daemon protocol is additive and versioned
-(`system.hello`), and why the daemon should outlive app updates rather than be
+(`hello`), and why the daemon should outlive app updates rather than be
 restarted on every launch.
 
 ## Ownership
@@ -112,7 +112,7 @@ shell's private dependency:
 | `digest {surface_id}` | the daemon's canonical view, for parity checks |
 | `take_last_screen {surface_id}` | `{text, cols?, rows?}` from a clean shutdown, consumed once |
 | `shutdown {}` | save last screens (when enabled), unlink the socket and exit |
-| `hello {}` | `{protocol, app:"berthd", version}`; checked on every connect |
+| `hello {protocol?}` | `{protocol, app:"berthd", version}`; checked on every connect; a stated protocol other than 1 returns `unsupported` |
 
 **The snapshot is taken under the read lock the streamer feeds through, and the
 subscription is registered in the same critical section.** In the extracted

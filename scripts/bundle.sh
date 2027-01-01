@@ -22,9 +22,11 @@ BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
 echo "==> assembling $APP ($VERSION build $BUILD)"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/LICENSES"
 cp "$BIN" "$APP/Contents/MacOS/Berth"
 cp packaging/Berth.icns "$APP/Contents/Resources/Berth.icns"
+cp LICENSE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
+cp LICENSES/* "$APP/Contents/Resources/LICENSES/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

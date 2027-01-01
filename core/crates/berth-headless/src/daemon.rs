@@ -282,14 +282,15 @@ pub fn run(options: Options) -> std::io::Result<()> {
     let next_sub = Arc::new(AtomicU64::new(1));
     for stream in berth_transport::incoming(&listener) {
         let Ok(stream) = stream else { continue };
-        // The uid is the first gate; the token is the second. A daemon that
-        // hands terminals to any local process is worse than no daemon, so a
-        // uid the platform will not report is a refusal, not a pass.
-        #[cfg(unix)]
-        {
-            match berth_transport::peer_uid(&stream) {
-                Ok(Some(uid)) if uid == berth_transport::current_uid() => {}
-                _ => continue,
+        // The user identity is the first gate; the token is the second. A
+        // daemon that hands terminals to another user's process is worse than
+        // no daemon, so a peer the platform will not identify is a refusal.
+        match berth_transport::peer_is_same_user(&stream) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => {
+                eprintln!("berthd: peer credentials: {error}");
+                continue;
             }
         }
         let host = Arc::clone(&host);
@@ -518,11 +519,24 @@ fn handle(
     }
 
     let result = match method.as_str() {
-        "hello" => Ok(Some(json!({
-            "protocol": DAEMON_PROTOCOL,
-            "app": "berthd",
-            "version": env!("CARGO_PKG_VERSION"),
-        }))),
+        "hello" => {
+            if let Some(protocol) = params.get("protocol").and_then(Value::as_u64)
+                && protocol != DAEMON_PROTOCOL
+            {
+                Err(CoreError::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "protocol {protocol} is not supported; this daemon speaks {DAEMON_PROTOCOL}"
+                    ),
+                ))
+            } else {
+                Ok(Some(json!({
+                    "protocol": DAEMON_PROTOCOL,
+                    "app": "berthd",
+                    "version": env!("CARGO_PKG_VERSION"),
+                })))
+            }
+        }
         "ping" => Ok(Some(json!({"pong": true}))),
         "spawn" => spawn(host, &params).map(Some),
         "attach" => attach(host, out, &id, &params, next_sub, owned).map(|()| None),

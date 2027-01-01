@@ -60,6 +60,8 @@ skip() {
 run_step "fmt" bash -c 'cd core && cargo fmt --all --check'
 run_step "clippy" bash -c 'cd core && cargo clippy --workspace --all-targets -- -D warnings'
 run_step "test" clean_env bash -c 'cd core && cargo test --workspace'
+run_step "notices" python3 scripts/notices.py --check
+run_step "cli docs" python3 scripts/cli_docs.py --check
 
 # --- compile the Windows side --------------------------------------------
 # Returns 3 when the check cannot run (no target, no cargo-xwin); any other

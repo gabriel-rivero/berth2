@@ -79,6 +79,16 @@ If you add a dependency, check `deny.toml`: MIT, Apache-2.0, BSD, ISC, Zlib, MPL
 Unicode-3.0 are allowed; a GPL/AGPL-only crate is not. Run `make notices` so
 `THIRD-PARTY-NOTICES.md` stays current.
 
+### SPDX headers
+
+Source files in this repository do not carry per-file SPDX license identifiers. The root
+`LICENSE` (MIT) covers all project source unless a file says otherwise. Vendored or
+third-party code keeps its upstream license files and any existing SPDX headers; new
+third-party files go under `LICENSES/` (or their own subdirectory) and are recorded in
+`THIRD-PARTY-NOTICES.md` by `make notices`/`scripts/notices.py`. Do not strip an
+upstream SPDX header to make a file look first-party. The trademark note is in
+[TRADEMARK.md](TRADEMARK.md).
+
 ## Asking questions
 
 Open an issue with the `question` label. Security problems go to

@@ -1,6 +1,6 @@
 # Portable window (Linux, Windows, macOS)
 
-Status: through 0.22.0. One window per core window (several can be open), with real text,
+Status: through 0.33.0. One window per core window (several can be open), with real text,
 tabs, dividers, a sidebar with groups and agent rows, selection, clipboard, scrollback,
 shell integration, copy mode, paste history, a quick terminal, wallpaper and native menus
 on macOS and Windows. On Windows it is also an installed application: a per-user MSI, a
@@ -306,11 +306,11 @@ full audited inventory.
   vi-style modal selection (`h`/`j`/`k`/`l`, `w`/`b`/`e`, `0`/`$`, `g`/`G`, `Ctrl+D`/`U`,
   counts, `v`, `y`), and `Cmd+Shift+V` picks from the last twelve copies, held in memory
   for the session only. There are no command blocks.
-- **No installers on macOS.** Windows ships a per-user MSI
-  (`packaging/windows/berth.wxs`) that installs to `%LOCALAPPDATA%\Programs\Berth`
-  with a Start Menu entry and `berth` on the user PATH; Linux has a `.deb` and a
-  `PKGBUILD`. There is no AppImage, Flatpak, rpm or macOS installer, and no
-  auto-update: the MSI is unsigned, so SmartScreen warns on first run.
+- **No installer on macOS; Linux releases are `.deb`, RPM and Arch packages.**
+  Windows ships a per-user MSI (`packaging/windows/berth.wxs`) that installs to
+  `%LOCALAPPDATA%\Programs\Berth` with a Start Menu entry and `berth` on the user
+  PATH. There is no AppImage, Flatpak or macOS installer, and no auto-update yet: the
+  MSI is unsigned, so SmartScreen warns on first run.
 - **Detection is process-name only.**
 - **Linux/X11 is the only scripted path.** Windows and Wayland are compile coverage
   (Wayland now has a smoke); macOS runs the same code path and is the development host.
@@ -326,5 +326,5 @@ full audited inventory.
 Owned by [docs/04-roadmap.md](04-roadmap.md): 0.15 was the protocol floor, 0.16 the
 window model, 0.17 shell integration and recall, 0.18 durability and agent depth, and
 0.22 the Windows shell surfaces. The Windows 11 default-terminal handoff has a design
-in [docs/12-windows-default-terminal.md](12-windows-default-terminal.md); signing,
-auto-update and the handoff are 1.0 or later.
+in [docs/12-windows-default-terminal.md](12-windows-default-terminal.md); signing
+and macOS auto-update are 1.0 work, and the handoff stays after 1.0.

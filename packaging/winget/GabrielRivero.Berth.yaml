@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+PackageIdentifier: GabrielRivero.Berth
+PackageVersion: 0.33.0
+PackageLocale: en-US
+Publisher: Gabriel Rivero
+PublisherUrl: https://github.com/gabriel-rivero/berth2
+PackageName: Berth
+PackageUrl: https://github.com/gabriel-rivero/berth2
+License: MIT
+LicenseUrl: https://github.com/gabriel-rivero/berth2/blob/main/LICENSE
+ShortDescription: Terminal workspace for running coding agents side by side
+Description: A terminal workspace for running coding agents side by side, with panes, workspaces, agent lifecycle and session restore.
+Moniker: berth
+Tags:
+  - terminal
+  - workspace
+  - agents
+  - claude
+  - codex
+InstallerType: wix
+Scope: user
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/gabriel-rivero/berth2/releases/download/v0.33.0/berth-0.33.0-windows-x86_64.msi
+    InstallerSha256: 8099c0bcdd15cf42d93b3df9c0ed455bdc48ad3510d4c9f82d1178fc85c9ff2a
+    InstallerSwitches:
+      Silent: /qn
+      SilentWithProgress: /qb
+    UpgradeBehavior: install
+ManifestType: singleton
+ManifestVersion: 1.6.0

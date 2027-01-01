@@ -92,6 +92,10 @@ jobs:
           make schema
           git diff --exit-code -- docs/schema
 
+      - name: notices are current
+        if: runner.os == 'Linux'
+        run: python3 scripts/notices.py --check
+
   # Every crate that links into a release has to be redistributable under the
   # terms in deny.toml. This is a legal gate, not a style gate: it fails on a
   # GPL/AGPL-only dependency and on a crate with no declared license.
@@ -133,6 +137,8 @@ jobs:
         include:
           - os: ubuntu-latest
             target: linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: linux-aarch64
           - os: macos-15
             target: macos-aarch64
           - os: windows-latest
@@ -147,8 +153,20 @@ jobs:
       - name: build
         run: cargo build --release -p berth-gui -p berth-cli -p berth-headless
         working-directory: core
+      - name: sparkle
+        if: runner.os == 'macOS'
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_KEY }}
+        run: |
+          if [ -n "$SPARKLE_PUBLIC_KEY" ]; then
+            ./scripts/fetch-sparkle.sh
+          else
+            echo "::warning::SPARKLE_PUBLIC_KEY is not configured; building without auto-update"
+          fi
       - name: package
         shell: bash
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_KEY }}
         run: |
           # On a branch there is no release version: 0.0.0 keeps the packages
           # valid (dpkg refuses a version that does not start with a digit) so
@@ -162,31 +180,86 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp core/target/release/berth-gui.exe core/target/release/berth.exe \
               core/target/release/berthd.exe dist/
+            cp LICENSE THIRD-PARTY-NOTICES.md dist/
+            cp -R LICENSES dist/
+            mkdir -p core/target/release/LICENSES
+            cp LICENSE THIRD-PARTY-NOTICES.md core/target/release/
+            cp LICENSES/* core/target/release/LICENSES/
             (cd dist && 7z a "../berth-gui-${version}-${{ matrix.target }}.zip" \
-              berth-gui.exe berth.exe berthd.exe >/dev/null)
+              berth-gui.exe berth.exe berthd.exe LICENSE THIRD-PARTY-NOTICES.md LICENSES >/dev/null)
           else
             cp core/target/release/berth-gui core/target/release/berth \
               core/target/release/berthd dist/
+            cp LICENSE THIRD-PARTY-NOTICES.md dist/
+            cp -R LICENSES dist/
             tar -czf "berth-gui-${version}-${{ matrix.target }}.tar.gz" \
-              -C dist berth-gui berth berthd
+              -C dist berth-gui berth berthd LICENSE THIRD-PARTY-NOTICES.md LICENSES
           fi
           if [ "$RUNNER_OS" = "Linux" ]; then
             # Both Linux package formats are built on every branch, not only on a
             # tag: a broken spec or control file has to fail here, not during a
             # release. Neither one compiles anything — they package the binaries.
-            ./packaging/debian/build-deb.sh "$version" core/target/release dist
+            deb_arch=amd64
+            case "$(uname -m)" in
+              aarch64|arm64) deb_arch=arm64 ;;
+            esac
+            ARCH="$deb_arch" ./packaging/debian/build-deb.sh "$version" core/target/release dist
             ./packaging/rpm/build-rpm.sh "$version" core/target/release dist
+            if ! command -v mksquashfs >/dev/null 2>&1; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq squashfs-tools
+            fi
+            ./packaging/appimage/build-appimage.sh "$version" core/target/release dist
             # The release job merges artifacts into dist/, so the packages have to
             # leave this job without the dist/ prefix or they land at dist/dist.
-            cp dist/berth_*.deb dist/berth-*.rpm .
+            cp dist/berth_*.deb dist/berth-*.rpm dist/berth-gui-*-linux-*.AppImage .
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
             if [[ "$GITHUB_REF" == refs/tags/* ]]; then export VERSION="$version"; fi
             ./scripts/bundle-gui.sh release
-            ditto -c -k --keepParent build/BerthGui.app \
-              "berth-gui-${version}-${{ matrix.target }}.app.zip"
           fi
           ls -la berth-gui-* dist/berth_*.deb 2>/dev/null || true
+      - name: notarize
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          DEVELOPER_ID: ${{ secrets.DEVELOPER_ID }}
+          NOTARY_PROFILE: ${{ secrets.NOTARY_PROFILE }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          if [ -n "$DEVELOPER_ID" ]; then
+            ./scripts/notarize-gui.sh
+          else
+            echo "::warning::DEVELOPER_ID is not configured; publishing an ad-hoc signed macOS app"
+          fi
+      - name: archive macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0"
+          fi
+          ditto -c -k --keepParent build/BerthGui.app \
+            "berth-gui-${version}-${{ matrix.target }}.app.zip"
+      - name: appcast
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ -n "$SPARKLE_PRIVATE_KEY" ]; then
+            key="$RUNNER_TEMP/sparkle-key"
+            trap 'rm -f "$key"' EXIT
+            printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key"
+            version="${GITHUB_REF_NAME#v}"
+            ./scripts/appcast.sh "$version" \
+              "berth-gui-${version}-${{ matrix.target }}.app.zip" \
+              "$(git rev-list --count HEAD)" "$key"
+          else
+            echo "::warning::SPARKLE_PRIVATE_KEY is not configured; appcast.xml was not generated"
+          fi
       # The MSI is the install path a Windows user expects. It is built on every
       # Windows run so a broken WiX source fails the branch, not a release; only
       # a tag keeps it as an artifact.
@@ -216,6 +289,7 @@ jobs:
           name: portable-${{ matrix.target }}
           path: |
             berth-gui-*
+            appcast.xml
             berth_*.deb
             berth-*.rpm
             berth-*.msi
@@ -301,12 +375,12 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Berth-${{ github.sha }}
+          name: portable-linux-x86_64
           path: dist
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: portable-linux-x86_64
+          name: portable-linux-aarch64
           path: dist
       - uses: actions/download-artifact@v4
         continue-on-error: true
@@ -340,9 +414,11 @@ jobs:
             exit 1
           fi
           missing=()
-          for pattern in 'berth-gui-*-linux-*' 'berth_*.deb' 'berth-*.rpm' \
+          for pattern in 'berth-gui-*-linux-x86_64*' 'berth-gui-*-linux-aarch64*' \
+            'berth_*_amd64.deb' 'berth_*_arm64.deb' \
+            'berth-*-1.x86_64.rpm' 'berth-*-1.aarch64.rpm' \
             'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
-            'berth-gui-*-macos-*' 'Berth-*.zip'; do
+            'berth-gui-*-macos-*' 'appcast.xml'; do
             if ! compgen -G "dist/$pattern" >/dev/null; then
               missing+=("$pattern")
             fi
@@ -350,13 +426,21 @@ jobs:
           if [ ${#missing[@]} -gt 0 ]; then
             echo "::warning::release artifacts missing this run: ${missing[*]}"
           fi
+      - name: checksums
+        shell: bash
+        run: |
+          (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' \
+            | sort | xargs sha256sum > SHA256SUMS)
       - name: release notes
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
           missing=()
-          for pattern in 'berth-gui-*-linux-*' 'berth-gui-*-windows-*' \
-            'berth-gui-*-android-*' 'berth-gui-*-macos-*' 'Berth-*.zip'; do
+          for pattern in 'berth-gui-*-linux-x86_64*' 'berth-gui-*-linux-aarch64*' \
+            'berth_*_amd64.deb' 'berth_*_arm64.deb' \
+            'berth-*-1.x86_64.rpm' 'berth-*-1.aarch64.rpm' \
+            'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
+            'berth-gui-*-macos-*' 'appcast.xml'; do
             if ! compgen -G "dist/$pattern" >/dev/null; then
               missing+=("$pattern")
             fi
@@ -364,17 +448,19 @@ jobs:
           {
             echo "Berth ${GITHUB_REF_NAME}."
             echo
-            if compgen -G "dist/Berth-*.zip" >/dev/null; then
-              echo "macOS app: download \`Berth-*.zip\`, unzip, then right-click and Open"
-              echo "the first time (the app is ad-hoc signed, not notarized)."
+            if compgen -G "dist/berth-gui-*-macos-*.app.zip" >/dev/null; then
+              echo "macOS: download \`berth-gui-*-macos-aarch64.app.zip\`, unzip, then drag"
+              echo "\`BerthGui.app\` into Applications (or \`brew install --cask berth\`)."
+              echo "Release builds are notarized when the signing secrets are set; branch builds are ad-hoc."
+              echo "Auto-update uses the Sparkle feed \`appcast.xml\` when the Sparkle secrets are configured."
               echo
             fi
             echo "The portable window is in \`berth-gui-*\` (Linux/Windows/macOS,"
             echo "unsigned: the window, the \`berth\` CLI and the \`berthd\` host, run"
             echo "the window from a terminal)."
             echo
-            echo "Linux packages: \`berth_*_amd64.deb\` (Debian/Ubuntu) and"
-            echo "\`berth-*.x86_64.rpm\` (Fedora/RHEL). Arch installs the prebuilt"
+            echo "Linux packages: \`berth_*_amd64.deb\` / \`berth_*_arm64.deb\` (Debian/Ubuntu) and"
+            echo "\`berth-*.x86_64.rpm\` / \`berth-*.aarch64.rpm\` (Fedora/RHEL). Arch installs the prebuilt"
             echo "binaries with \`scripts/install.sh\`, or builds from source with"
             echo "the PKGBUILD in \`packaging/arch\`."
             echo
@@ -388,6 +474,10 @@ jobs:
             echo "debug key for sideloading. Touch taps and two-finger scroll are wired;"
             echo "soft-keyboard typing is not reliable yet, and no device is exercised in CI."
             echo
+            if compgen -G "dist/SHA256SUMS" >/dev/null; then
+              echo "Checksums: \`SHA256SUMS\` (verify with \`sha256sum -c SHA256SUMS\` after downloading)."
+              echo
+            fi
             if [ ${#missing[@]} -gt 0 ]; then
               echo "Not attached from this run: ${missing[*]}."
               echo

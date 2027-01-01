@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Berth
+Comment=Terminal workspace for running coding agents side by side
+Exec=berth-gui
+Icon=berth
+Terminal=false
+X-GNOME-Autostart-enabled=true

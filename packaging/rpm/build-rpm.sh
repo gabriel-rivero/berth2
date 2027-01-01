@@ -16,8 +16,12 @@ mkdir -p "$root"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 # at a release asset or at a local build without changing anything else.
 tarball="$root/SOURCES/berth-gui-${version}-linux-${arch}.tar.gz"
 tar -czf "$tarball" -C "$bin_dir" berth berth-gui berthd
-install -m 0644 packaging/berth.desktop packaging/berth.svg README.md LICENSE \
-  "$root/SOURCES/"
+install -m 0644 packaging/berth.desktop packaging/berth.svg \
+  packaging/systemd/berthd.service packaging/berth-autostart.desktop \
+  packaging/berth.1 packaging/completions/berth.bash \
+  packaging/completions/_berth packaging/completions/berth.fish \
+  README.md LICENSE THIRD-PARTY-NOTICES.md "$root/SOURCES/"
+cp -R LICENSES "$root/SOURCES/"
 
 sed -e "s/@VERSION@/${version}/g" packaging/rpm/berth.spec > "$root/SPECS/berth.spec"
 
