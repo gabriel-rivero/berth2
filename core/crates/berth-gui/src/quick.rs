@@ -59,6 +59,25 @@ impl Placement {
     }
 }
 
+/// Shrink a logical display rectangle by the platform's work-area insets
+/// `(left, top, right, bottom)`, falling back to the full rectangle when the
+/// insets leave no usable area.
+#[cfg(any(target_os = "macos", test))]
+pub fn inset_area(
+    area: (f64, f64, f64, f64),
+    insets: (f64, f64, f64, f64),
+) -> (f64, f64, f64, f64) {
+    let (x, y, width, height) = area;
+    let (left, top, right, bottom) = insets;
+    let width = width - left - right;
+    let height = height - top - bottom;
+    if width > 0.0 && height > 0.0 {
+        (x + left, y + top, width, height)
+    } else {
+        area
+    }
+}
+
 /// The smallest dropdown, in logical points.
 pub const MIN_HEIGHT: f64 = 200.0;
 
@@ -352,6 +371,14 @@ mod tests {
         assert_eq!(height, 800.0);
         let (_, _, _, tiny) = Placement::Top.rect(area, 0.01);
         assert!(tiny >= 120.0);
+    }
+
+    #[test]
+    fn given_work_area_insets_then_the_display_rectangle_is_inset() {
+        let area = (0.0, 0.0, 1920.0, 1080.0);
+        let inset = inset_area(area, (0.0, 25.0, 0.0, 80.0));
+        assert_eq!(inset, (0.0, 25.0, 1920.0, 975.0));
+        assert_eq!(inset_area(area, (5000.0, 0.0, 0.0, 0.0)), area);
     }
 
     #[test]

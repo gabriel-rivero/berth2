@@ -56,6 +56,10 @@ winresource = "0.1"
 # does not take the agent processes with it.
 libc.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# X11 pointer query during a file drag; Wayland falls back to the event point.
+x11-dl = "2"
+
 [target.'cfg(windows)'.dependencies]
 # Raw Win32 for the surfaces winit does not expose: the tray icon and its
 # notifications, the native menu bar, taskbar progress and the drop point.
@@ -94,7 +98,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "objc2-core-foundation",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "NSArray",
     "NSBundle",
+    "NSGeometry",
     "NSString",
     "NSURL",
 ] }

@@ -50,7 +50,11 @@ mod icons;
 mod keys;
 mod layout;
 mod links;
+#[cfg(target_os = "linux")]
+mod linux;
 mod log;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod menu;
@@ -2029,7 +2033,7 @@ impl ApplicationHandler<UserEvent> for Gui {
             WindowEvent::HoveredFile(_) => {
                 // winit sends no pointer movement during a shell drag, so the
                 // system cursor is consulted once here to light the right pane.
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                 self.pointer_at_cursor();
                 self.drag = Drag::FileDrop;
                 self.request_redraw();
@@ -2041,7 +2045,7 @@ impl ApplicationHandler<UserEvent> for Gui {
                 self.request_redraw();
             }
             WindowEvent::DroppedFile(path) => {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                 self.pointer_at_cursor();
                 self.drag = Drag::None;
                 self.queue_drop(path);
@@ -5691,11 +5695,18 @@ impl Gui {
 
     /// Ask the system where the cursor is, so a file drop lands on the pane
     /// under the release point instead of the last reported pointer position.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     fn pointer_at_cursor(&mut self) {
-        if let Some(window) = &self.window
-            && let Some(point) = win32::cursor_in_window(window)
-        {
+        let Some(window) = &self.window else {
+            return;
+        };
+        #[cfg(windows)]
+        let point = win32::cursor_in_window(window);
+        #[cfg(target_os = "macos")]
+        let point = macos::cursor_in_window(window);
+        #[cfg(target_os = "linux")]
+        let point = linux::cursor_in_window(window);
+        if let Some(point) = point {
             self.pointer = point;
         }
     }
@@ -8148,6 +8159,9 @@ impl Gui {
         // macOS reports an already-scaled size; the other platforms report
         // physical pixels. `logical_monitor` is the one place that knows.
         let area = quick::logical_monitor(position, extent, scale, cfg!(target_os = "macos"));
+        #[cfg(target_os = "macos")]
+        let area =
+            macos::work_insets(window).map_or(area, |insets| quick::inset_area(area, insets));
         let (x, y, width, height) = self
             .config
             .quick

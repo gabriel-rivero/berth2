@@ -87,15 +87,16 @@ app itself has the gaps listed in
   A `quickHotkey` that collides with an in-app shortcut is detected at startup, logged
   and left unregistered; a pure-Wayland session logs that no OS-wide backend exists and
   falls back to the menu or `quickTerminal` chord. There is still one placement, not one
-  dropdown per display; it follows the current monitor and on Windows respects the monitor
-  work area (taskbar/app bars), while macOS and Linux still use the full monitor bounds.
+  dropdown per display; it follows the current monitor and respects the work area on
+  Windows (taskbar/app bars) and macOS (`NSScreen.visibleFrame`), while Linux still uses
+  the full monitor bounds.
 - **File drops are portable-only.** Dropping a file on a pane types its quoted path, with
   the quoting chosen per shell; the AppKit shell does not accept a dropped file yet.
   A `cmd` path containing `"` or `%` is refused rather than typed wrong, because cmd
   cannot escape them reliably inside quotes. The target pane is the one under the release
-  point: Windows reads the system cursor when the drop event arrives; macOS and Linux
-  still use the last reported position (tracked for 1.0 platform coverage). Tab,
-  workspace and divider drags are internal.
+  point: Windows, macOS and Linux/X11 read the system cursor when the drop event
+  arrives; a pure-Wayland session keeps the last reported position. Tab, workspace and
+  divider drags are internal.
 - **Right-to-left text is shaped in terminal panes only.** Sidebar rows, tab
   labels and panel text still draw one character at a time, so an RTL workspace
   name or OSC title is not reordered there.
