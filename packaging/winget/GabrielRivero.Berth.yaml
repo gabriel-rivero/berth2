@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: GabrielRivero.Berth
-PackageVersion: 0.33.0
+PackageVersion: 1.0.0
 PackageLocale: en-US
 Publisher: Gabriel Rivero
 PublisherUrl: https://github.com/gabriel-rivero/berth2
@@ -21,8 +21,8 @@ InstallerType: wix
 Scope: user
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/gabriel-rivero/berth2/releases/download/v0.33.0/berth-0.33.0-windows-x86_64.msi
-    InstallerSha256: 8099c0bcdd15cf42d93b3df9c0ed455bdc48ad3510d4c9f82d1178fc85c9ff2a
+    InstallerUrl: https://github.com/gabriel-rivero/berth2/releases/download/v1.0.0/berth-1.0.0-windows-x86_64.msi
+    InstallerSha256: 9eb99c88804e53fd205d098953b265cfb452977240209a70a072647c8dd222be
     InstallerSwitches:
       Silent: /qn
       SilentWithProgress: /qb

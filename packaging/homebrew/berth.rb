@@ -1,6 +1,6 @@
 cask "berth" do
-  version "0.33.0"
-  sha256 "bc74c1657dc5510b9277c5124b21c7e03cf43ff7ac622d72fafee1e9e53e5662"
+  version "1.0.0"
+  sha256 "7a67a54d73767311dd014714a510b91cb1484e3ba936ad8ba42ad1d2124f4242"
 
   url "https://github.com/gabriel-rivero/berth2/releases/download/v#{version}/berth-gui-#{version}-macos-aarch64.app.zip"
   name "Berth"
