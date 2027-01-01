@@ -6,7 +6,7 @@ A terminal workspace for running coding agents side by side — a Rust core and 
 window on Linux, macOS, Windows and Android (arm64), with a typed agent lifecycle and a
 push-based protocol.
 
-Status: 0.33.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
+Status: 1.0.0. Per-release detail lives in [CHANGELOG.md](CHANGELOG.md); the document map is
 [docs/README.md](docs/README.md).
 
 **What it does today.** Put terminals side by side in workspaces, run an agent CLI in each, and

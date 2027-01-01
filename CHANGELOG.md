@@ -1,5 +1,53 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **Frozen v1 protocol and typed client.** The socket contract is v1 with a protocol
+  changelog and semver rule, regenerated `docs/schema/berth.schema.json`, `system.hello`
+  client identity and strict protocol negotiation, per-client identity in `system.clients`,
+  an append-only NDJSON audit trail with `0600` permissions, per-connection token-bucket
+  rate limits, a 32-connection cap, endpoint ownership locks and a peer-user check. The
+  new `berth-client` crate gives typed access to hello, capabilities, clients, workspace,
+  agent, notification and snapshot calls plus the event stream.
+- **macOS distribution.** `berth-gui` ships as `BerthGui.app` with hardened-runtime
+  Developer ID signing, notarytool submission and stapling when the release secrets are
+  set, Sparkle 2.11.2 auto-updates with a signed appcast, and a Homebrew cask. The parked
+  AppKit shell is still built in CI but is no longer the distributed app.
+- **Linux distribution.** Releases publish an AppImage beside the .deb, RPM and Arch
+  PKGBUILDs for x86_64 and aarch64; the packages install the systemd user unit and XDG
+  autostart entry; the arch checksum sync covers both PKGBUILDs.
+- **Windows distribution.** The per-user MSI carries the license files, registers the
+  Start Menu shortcut's AppUserModelID, adds autostart and removes the licenses directory
+  on uninstall; notifications use WinRT Action Center toasts with a tray-balloon
+  fallback; the winget singleton manifest and updater script are in the tree.
+- **Platform coverage.** The quick terminal honors work-area insets on Windows and macOS;
+  file drops read the system cursor on Windows, macOS and Linux/X11; Alacritty and WezTerm
+  report row-wrap flags; Windows and macOS CI render a window frame artifact; mixed-scale
+  quick-terminal placement has unit tests.
+- **Documentation and licensing.** Generated CLI reference, man page and bash/zsh/fish
+  completions; `config.json` docs coverage test and 0.x migration note; in-app Licenses
+  panel; release runbook; decision index; SPDX header policy; trademark note; README
+  product image; refreshed known-gaps and competitive-gap audits. Every artifact carries
+  `LICENSE`, `THIRD-PARTY-NOTICES.md` and `LICENSES/`, and the release publishes
+  `SHA256SUMS`.
+
+### Changed
+
+- Release version bumps now update the explicit version pins on internal path
+  dependencies and both Arch PKGBUILDs, and the preflight/CI gates check the third-party
+  notices and CLI docs for drift.
+- The quick terminal placement, macOS/Linux drop positioning and window smoke steps use
+  the same logical-display conversion and work-area helper across platforms.
+
+### Fixed
+
+- Updated `zbus` and `zvariant` to patched releases for the 2026 RustSec advisories.
+- Hardened the audit file permissions and bounded untrusted identity and method fields.
+- Kept rejected protocol hellos out of `system.clients` and surfaced a pre-greeting
+  refusal in the CLI.
+
 ## 0.33.0 — 2026-12-23
 
 ### Features
