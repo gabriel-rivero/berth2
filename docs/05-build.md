@@ -300,8 +300,18 @@ owns the terminals; the CLI is what `berth run`, `hooks install` and the socket 
   copies carry the previous release's digests; run
   `packaging/arch/update-checksums.sh <version>` once CI publishes the tag tarball
   and before submitting to the AUR.
+- **AppImage:** the tagged CI Linux job also runs
+  `packaging/appimage/build-appimage.sh VERSION` on x86_64 and aarch64, producing
+  `berth-gui-<version>-linux-<arch>.AppImage` with `berth`, `berth-gui`, `berthd`,
+  the desktop entry, icon and license files inside. It downloads the pinned
+  AppImageKit 13 `appimagetool` when `APPIMAGETOOL` is not set; `mksquashfs`
+  (the `squashfs-tools` package) is required.
+- **Systemd and autostart:** the .deb, RPM and Arch source package install
+  `packaging/systemd/berthd.service` as a user unit and
+  `packaging/berth-autostart.desktop` under `/etc/xdg/autostart`.
 - **Local check:** `packaging/debian/build-deb.sh VERSION` after building the
-  Linux binaries, or `makepkg -si` from `packaging/arch` on Arch.
+  Linux binaries, `packaging/appimage/build-appimage.sh VERSION`, or
+  `makepkg -si` from `packaging/arch` on Arch.
 
 ## Packaging Android
 

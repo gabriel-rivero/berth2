@@ -46,6 +46,10 @@ install -Dm644 %{_sourcedir}/berth.desktop \
   %{buildroot}%{_datadir}/applications/berth.desktop
 install -Dm644 %{_sourcedir}/berth.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/berth.svg
+install -Dm644 %{_sourcedir}/berthd.service \
+  %{buildroot}%{_userunitdir}/berthd.service
+install -Dm644 %{_sourcedir}/berth-autostart.desktop \
+  %{buildroot}%{_sysconfdir}/xdg/autostart/berth.desktop
 install -Dm644 %{_sourcedir}/LICENSE \
   %{buildroot}%{_licensedir}/%{name}/LICENSE
 install -Dm644 %{_sourcedir}/THIRD-PARTY-NOTICES.md \
@@ -62,6 +66,8 @@ install -Dm644 %{_sourcedir}/README.md \
 %{_bindir}/berthd
 %{_datadir}/applications/berth.desktop
 %{_datadir}/icons/hicolor/scalable/apps/berth.svg
+%{_userunitdir}/berthd.service
+%{_sysconfdir}/xdg/autostart/berth.desktop
 %{_licensedir}/%{name}/LICENSE
 %{_docdir}/%{name}/README.md
 %{_docdir}/%{name}/THIRD-PARTY-NOTICES.md

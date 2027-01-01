@@ -205,9 +205,14 @@ jobs:
             esac
             ARCH="$deb_arch" ./packaging/debian/build-deb.sh "$version" core/target/release dist
             ./packaging/rpm/build-rpm.sh "$version" core/target/release dist
+            if ! command -v mksquashfs >/dev/null 2>&1; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq squashfs-tools
+            fi
+            ./packaging/appimage/build-appimage.sh "$version" core/target/release dist
             # The release job merges artifacts into dist/, so the packages have to
             # leave this job without the dist/ prefix or they land at dist/dist.
-            cp dist/berth_*.deb dist/berth-*.rpm .
+            cp dist/berth_*.deb dist/berth-*.rpm dist/berth-gui-*-linux-*.AppImage .
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
             if [[ "$GITHUB_REF" == refs/tags/* ]]; then export VERSION="$version"; fi
