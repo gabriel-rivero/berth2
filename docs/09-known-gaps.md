@@ -1,6 +1,7 @@
 # Known gaps and missing behavior
 
-Last audited: 2026-12-27, code at the 0.33.0 release (1.0 re-baseline). The audit covers real text,
+Last audited: 2026-12-31, code at the 0.33.0 release plus the 1.0 distribution and
+platform-coverage work. The audit covers real text,
 scrollback, selection with auto-scroll, clipboard, mouse reporting, IME, links, OSC events,
 prompt marks and command timing, copy mode, paste history, search across panes, output
 rules, session logging, scrollback restore, file drops, quality-of-life window work
@@ -401,8 +402,9 @@ From [docs/01-vision.md](01-vision.md#4-non-goals-for-v1):
 - Plugin marketplace, TUI mode, custom command DSLs.
 - Feature parity with cmux.
 
-Deferred until after v1: webview panes, cloud, plugins and telemetry. Auto-update is
-1.0 work for the macOS portable window. The renderer decision is settled: winit + `vt100` +
+Deferred until after v1: webview panes, cloud, plugins and telemetry. The macOS
+portable window carries Sparkle auto-update in release builds (branch builds omit
+it when the key is not configured). The renderer decision is settled: winit + `vt100` +
 cosmic-text, with a side-channel scanner for graphics, so there is no planned
 move to GTK4 + `libghostty-vt`.
 

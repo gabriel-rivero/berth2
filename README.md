@@ -1,5 +1,7 @@
 # Berth
 
+![Berth portable window](docs/berth-window.png)
+
 A terminal workspace for running coding agents side by side — a Rust core and one portable
 window on Linux, macOS, Windows and Android (arm64), with a typed agent lifecycle and a
 push-based protocol.
