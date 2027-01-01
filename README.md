@@ -103,6 +103,7 @@ cmux proved the shape (sidebar of workspaces next to a split grid of terminals) 
 | [docs/17-release.md](docs/17-release.md) | Release runbook: bump, tag, signing secrets, published assets, post-release package updates |
 | [docs/18-decisions.md](docs/18-decisions.md) | Index of settled decisions and where each is recorded |
 | [docs/config.md](docs/config.md) | `config.json`, font/display scale, sidebar density, socket and env vars, logs |
+| [docs/cli.md](docs/cli.md) | `berth` CLI reference: every command, generated usage and environment |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes for every version |
 
 ## Repo layout

@@ -18,6 +18,7 @@ describes, so read the date at the top before trusting a version number.
 | [02-architecture.md](02-architecture.md) | Process model, layers, Ghostty integration, Rust core, repo layout, budgets |
 | [05-build.md](05-build.md) | Toolchains, bootstrap, smoke checklist, known gaps, Ghostty upgrades |
 | [config.md](config.md) | Every `config.json` key, font and display scale, socket and env vars, logs |
+| [cli.md](cli.md) | `berth` CLI reference: every command, generated usage, examples and environment |
 | [10-graphics.md](10-graphics.md) | Terminal graphics: side-channel parser, image store, paint pass |
 | [12-windows-default-terminal.md](12-windows-default-terminal.md) | Windows 11 default-terminal handoff: contract and design |
 | [07-headless-shell.md](07-headless-shell.md) | The portable PTY host and VT readback |

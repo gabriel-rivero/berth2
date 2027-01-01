@@ -50,6 +50,13 @@ install -Dm644 %{_sourcedir}/berthd.service \
   %{buildroot}%{_userunitdir}/berthd.service
 install -Dm644 %{_sourcedir}/berth-autostart.desktop \
   %{buildroot}%{_sysconfdir}/xdg/autostart/berth.desktop
+install -Dm644 %{_sourcedir}/berth.1 %{buildroot}%{_mandir}/man1/berth.1
+install -Dm644 %{_sourcedir}/berth.bash \
+  %{buildroot}%{_datadir}/bash-completion/completions/berth
+install -Dm644 %{_sourcedir}/_berth \
+  %{buildroot}%{_datadir}/zsh/site-functions/_berth
+install -Dm644 %{_sourcedir}/berth.fish \
+  %{buildroot}%{_datadir}/fish/vendor_completions.d/berth.fish
 install -Dm644 %{_sourcedir}/LICENSE \
   %{buildroot}%{_licensedir}/%{name}/LICENSE
 install -Dm644 %{_sourcedir}/THIRD-PARTY-NOTICES.md \
@@ -68,6 +75,10 @@ install -Dm644 %{_sourcedir}/README.md \
 %{_datadir}/icons/hicolor/scalable/apps/berth.svg
 %{_userunitdir}/berthd.service
 %{_sysconfdir}/xdg/autostart/berth.desktop
+%{_mandir}/man1/berth.1
+%{_datadir}/bash-completion/completions/berth
+%{_datadir}/zsh/site-functions/_berth
+%{_datadir}/fish/vendor_completions.d/berth.fish
 %{_licensedir}/%{name}/LICENSE
 %{_docdir}/%{name}/README.md
 %{_docdir}/%{name}/THIRD-PARTY-NOTICES.md

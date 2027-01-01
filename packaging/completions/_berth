@@ -1,0 +1,12 @@
+#compdef berth
+# zsh completion for berth
+_berth() {
+  local -a commands
+  commands=(ping ls window zoom broadcast restart duplicate swap-pane move-pane agents working usage new profiles layout close-workspace new-tab split rename-workspace select-workspace group-create group-rename group-color group-delete focus-pane close-pane close-surface rename move-tab save send send-key read notify agent-register agent-set agent-ack agent-usage inbox report wait mute hooks skills hook run events snapshot active schema)
+  if (( CURRENT == 2 )); then
+    _describe 'command' commands
+  else
+    _arguments '--json[print JSON]' '--workspace=[workspace id]' '--pane=[pane id]' '--cwd=[directory]' '--name=[name]' '--provider=[provider id]' '--level=[info|needs_input|error]' '--body=[notification body]' '--limit=[count]' '--timeout=[milliseconds]' '--until=[states]' '--direction=[right|left|up|down]' '--off[disable]' '--scrollback[include history]' '--max-bytes=[bytes]'
+  fi
+}
+_berth "$@"

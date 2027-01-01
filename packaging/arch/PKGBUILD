@@ -53,6 +53,13 @@ package() {
     "$pkgdir/usr/lib/systemd/user/berthd.service"
   install -Dm644 packaging/berth-autostart.desktop \
     "$pkgdir/etc/xdg/autostart/berth.desktop"
+  install -Dm644 packaging/berth.1 "$pkgdir/usr/share/man/man1/berth.1"
+  install -Dm644 packaging/completions/berth.bash \
+    "$pkgdir/usr/share/bash-completion/completions/berth"
+  install -Dm644 packaging/completions/_berth \
+    "$pkgdir/usr/share/zsh/site-functions/_berth"
+  install -Dm644 packaging/completions/berth.fish \
+    "$pkgdir/usr/share/fish/vendor_completions.d/berth.fish"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 THIRD-PARTY-NOTICES.md \
     "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.md"

@@ -1,0 +1,157 @@
+.TH BERTH 1 "Berth CLI" "Berth" "User Commands"
+.SH NAME
+berth \- control a running Berth instance
+.SH SYNOPSIS
+.B berth
+COMMAND [ARGUMENTS]
+.SH DESCRIPTION
+berth is the thin protocol client and hook helper for a running Berth window
+or berthd daemon. It speaks the frozen v1 socket protocol; berth schema prints
+the generated method and event contract.
+.SH COMMANDS
+.TP
+.B berth help                    this text
+.TP
+.B berth ping
+.TP
+.B berth ls [\-\-json]             workspaces, surfaces and agents
+.TP
+.B berth window list [\-\-json]
+.TP
+.B berth window new [\-\-name N] [\-\-workspace WORKSPACE_ID] [\-\-kind main|quick]
+.TP
+.B berth window quick            open the dropdown quick terminal
+.TP
+.B berth window select WINDOW_ID
+.TP
+.B berth window close WINDOW_ID
+.TP
+.B berth window update WINDOW_ID [\-\-name N] [\-\-broadcast on|off] [\-\-sidebar\-width N]
+.TP
+.B berth zoom PANE_OR_SURFACE [\-\-off]
+.TP
+.B berth broadcast on|off|toggle
+.TP
+.B berth restart SURFACE_ID
+.TP
+.B berth duplicate SURFACE_ID
+.TP
+.B berth swap\-pane PANE_ID TARGET_PANE_ID
+.TP
+.B berth move\-pane PANE_ID \-\-to TARGET_PANE_ID [\-\-before]
+.TP
+.B berth agents [\-\-state S]
+.TP
+.B berth working [\-\-workspace W] [\-\-json]   # agents busily working, and those needing you
+.TP
+.B berth usage [\-\-workspace W] [\-\-json]     # tokens and cost the agents reported
+.TP
+.B berth new [\-\-name N] [\-\-cwd DIR] [\-\-profile P]
+.TP
+.B berth profiles                configured launch profiles and commands
+.TP
+.B berth layout [list]           saved layouts
+.TP
+.B berth layout save NAME        save the selected workspace's tree
+.TP
+.B berth layout open NAME        open a saved layout as a workspace
+.TP
+.B berth close\-workspace [WORKSPACE_ID]
+.TP
+.B berth new\-tab [\-\-pane PANE_ID] [\-\-cwd DIR] [\-\-profile P]   # beside the caller by default
+.TP
+.B berth split SURFACE_ID [\-\-direction right|left|up|down]
+.TP
+.B berth rename\-workspace WORKSPACE_ID NAME
+.TP
+.B berth select\-workspace WORKSPACE_ID
+.TP
+.B berth group\-create NAME [\-\-color C]
+.TP
+.B berth group\-rename GROUP_ID NAME
+.TP
+.B berth group\-color GROUP_ID COLOR|clear
+.TP
+.B berth group\-delete GROUP_ID
+.TP
+.B berth focus\-pane PANE_ID
+.TP
+.B berth close\-pane PANE_ID
+.TP
+.B berth close\-surface SURFACE_ID
+.TP
+.B berth rename SURFACE_ID TITLE
+.TP
+.B berth move\-tab SURFACE_ID [INDEX] [\-\-pane PANE_ID] [\-\-window WINDOW_ID]
+.TP
+.B berth save                    write the session snapshot now
+.TP
+.B berth send SURFACE_ID TEXT    type into a surface
+.TP
+.B berth send\-key SURFACE_ID KEY send a named key (enter, esc, ctrl\-c, …)
+.TP
+.B berth read SURFACE_ID [\-\-scrollback] [\-\-max\-bytes N]
+.TP
+.B berth notify TITLE [\-\-level info|needs_input|error] [\-\-body B]
+.TP
+.B berth agent\-register SURFACE_ID [\-\-provider P] [\-\-name N] [\-\-parent AGENT_ID]
+.TP
+.B berth agent\-set AGENT_ID [\-\-state S] [\-\-detail D] [\-\-progress 0.4] [\-\-session\-ref ID]
+.TP
+.B berth agent\-set \-\-surface SURFACE_ID [\-\-state S] [\-\-detail D]
+.TP
+.B berth agent\-ack AGENT_ID       # clear attention + acknowledge notifications
+.TP
+.B berth agent\-usage AGENT_ID [\-\-tokens\-in N] [\-\-tokens\-out N] [\-\-cost USD]
+.TP
+.B berth inbox [\-\-workspace ID] [\-\-agent ID] [\-\-limit N]   # newest first
+.TP
+.B berth report MESSAGE [\-\-agent ID]   # deliver a child's report into its parent's pane
+.TP
+.B berth wait AGENT_OR_SURFACE [\-\-until a,b] [\-\-children all] [\-\-timeout MS]
+# block until the agent reaches a state (or the timeout)
+.TP
+.B berth mute [PROVIDER...]       # silence OS notifications; empty clears
+.TP
+.B berth hooks install [claude|opencode|copilot|cmd|gemini|cursor|amp|all]
+.TP
+.B berth hooks print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]
+.TP
+.B berth skills install [claude|opencode|copilot|cmd|gemini|cursor|amp|all]  # teach the harness to drive berth
+.TP
+.B berth skills print [claude|opencode|copilot|cmd|gemini|cursor|amp|all]    # without writing
+.TP
+.B berth hook claude             read a Claude Code hook payload on stdin
+.TP
+.B berth hook copilot <event>    read a Copilot CLI hook payload on stdin
+.TP
+.B berth hook cmd <event>        read a Command Code hook payload on stdin
+.TP
+.B berth hook gemini <event>     read a Gemini CLI hook payload on stdin
+.TP
+.B berth hook cursor <event>     read a Cursor CLI hook payload on stdin
+.TP
+.B berth run [\-\-name N] [\-\-provider P] [\-\-cwd DIR] [\-\-workspace W | \-\-pane P] [\-\-no\-focus]
+[\-\-bypass] [\-\-parent AGENT_ID] \-\- <argv…>   start an agent in a new tab and register it
+.TP
+.B berth events [\-\-types a,b] [\-\-since SEQ]
+.TP
+.B berth snapshot                session JSON on stdout
+.TP
+.B berth active                  active surface id of the selected workspace
+.TP
+.B berth schema                  protocol methods and events as JSON
+.SH ENVIRONMENT
+.TP
+.B BERTH_SOCKET_PATH
+socket location
+.TP
+.B BERTH_TOKEN
+socket token (defaults to the token file)
+.TP
+.B BERTH_VERBOSE
+print unclaimed events to stderr
+.SH EXIT STATUS
+0 on success; non-zero on a transport, protocol or argument error.
+.SH SEE ALSO
+berth schema, docs/cli.md, docs/03-protocol.md
