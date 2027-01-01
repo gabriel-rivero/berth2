@@ -86,8 +86,8 @@ app itself has the gaps listed in
   A `quickHotkey` that collides with an in-app shortcut is detected at startup, logged
   and left unregistered; a pure-Wayland session logs that no OS-wide backend exists and
   falls back to the menu or `quickTerminal` chord. There is still one placement, not one
-  dropdown per display, and it follows the current monitor rather than the work-area
-  insets (tracked for 1.0 platform coverage).
+  dropdown per display; it follows the current monitor and on Windows respects the monitor
+  work area (taskbar/app bars), while macOS and Linux still use the full monitor bounds.
 - **File drops are portable-only.** Dropping a file on a pane types its quoted path, with
   the quoting chosen per shell; the AppKit shell does not accept a dropped file yet.
   A `cmd` path containing `"` or `%` is refused rather than typed wrong, because cmd

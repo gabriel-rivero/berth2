@@ -8090,14 +8090,25 @@ impl Gui {
         let scale = monitor.scale_factor();
         let area = monitor.position();
         let size = monitor.size();
+        // The dropdown stays inside a platform work area when one is known:
+        // Windows reports the usable desktop minus the taskbar and app bars.
+        let work = {
+            #[cfg(windows)]
+            {
+                win32::work_area(window)
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        };
+        let (position, extent) = match work {
+            Some((x, y, width, height)) => ((x, y), (width, height)),
+            None => ((area.x, area.y), (size.width, size.height)),
+        };
         // macOS reports an already-scaled size; the other platforms report
         // physical pixels. `logical_monitor` is the one place that knows.
-        let area = quick::logical_monitor(
-            (area.x, area.y),
-            (size.width, size.height),
-            scale,
-            cfg!(target_os = "macos"),
-        );
+        let area = quick::logical_monitor(position, extent, scale, cfg!(target_os = "macos"));
         let (x, y, width, height) = self
             .config
             .quick

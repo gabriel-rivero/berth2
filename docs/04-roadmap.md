@@ -566,7 +566,7 @@ longer listed here.
 | `layout.open` leaves a saved layout's weights unnormalised, so a hand-made layout can jump on the first resize | **Closed 0.30.0**: `open_layout` normalises the tree it rebuilds |
 | Saved layouts live in memory for the session; nothing writes them to disk or to `config.json` | **Closed 0.30.0**: `layouts.json` in the data directory, reloaded before a palette or `layout.open` read |
 | Quick terminal registers no OS-wide hotkey in the AppKit shell; it is menu- and shortcut-only | Parked shell (not 1.0) |
-| The quick terminal has one display placement, not a per-display dropdown, and is not positioned inside the work area's menu-bar/dock insets | 1.0 platform coverage (follows the current monitor) |
+| The quick terminal has one display placement, not a per-display dropdown, and is not positioned inside the work area's menu-bar/dock insets | 1.0 platform coverage (follows the current monitor; Windows honors work-area insets, macOS/Linux do not yet) |
 | A global `quickHotkey` colliding with an in-app binding is not detected; the OS takes the key silently | **Closed 0.32.0**: validated against the shortcut table at startup and logged/refused |
 | The OS-wide quick chord is X11/macOS/Windows only; a pure-Wayland session falls back to the menu | **Closed 0.32.0**: pure-Wayland sessions log the fallback and keep the menu/chord |
 | Paste history is one ring shared by every native window, not per window | **Closed 0.32.0**: stashed per window |
