@@ -11,8 +11,8 @@ keywords = ["terminal", "protocol", "server", "berth", "ndjson"]
 categories = ["command-line-utilities", "network-programming"]
 
 [dependencies]
-berth-core = { version = "0.33.0", path = "../berth-core" }
-berth-transport = { version = "0.33.0", path = "../berth-transport" }
+berth-core = { version = "1.0.0", path = "../berth-core" }
+berth-transport = { version = "1.0.0", path = "../berth-transport" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 interprocess = { workspace = true }
