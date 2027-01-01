@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use berth_headless::engine::Backend;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub const MIN_FONT_SIZE: f32 = 8.0;
@@ -581,7 +581,7 @@ impl BellMode {
 }
 
 /// `fontFamily` takes one name or a list, the same shape Ghostty accepts.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 enum FamilyNames {
     One(String),
@@ -603,7 +603,7 @@ impl FamilyNames {
 }
 
 /// `fontWeight` takes a numeric weight or a common name.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 enum WeightValue {
     Number(f32),
@@ -638,7 +638,7 @@ impl WeightValue {
 }
 
 /// `fontMetrics` overrides the measured cell for one family.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FaceMetrics {
     pub width: Option<usize>,
@@ -663,7 +663,7 @@ fn feature_tag(text: &str) -> Option<String> {
 
 /// `shell` takes a program path, or a program plus arguments. A single string
 /// is the program alone, so a Windows path with spaces needs no quoting.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 enum ShellSpec {
     Program(String),
@@ -682,7 +682,7 @@ impl ShellSpec {
 }
 
 /// The raw file. Unknown keys are ignored by serde's default behavior.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct FileConfig {
     font_size: Option<f32>,
@@ -728,7 +728,7 @@ struct FileConfig {
 }
 
 /// One `outputRules` entry, as written in `config.json`.
-#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Deserialize, Serialize)]
 pub struct OutputRule {
     #[serde(default)]
     pub name: String,
@@ -1215,6 +1215,22 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ))
+    }
+
+    #[test]
+    fn given_the_config_docs_when_the_file_schema_changes_then_every_key_is_documented() {
+        let config = serde_json::to_value(FileConfig::default()).unwrap();
+        let docs = include_str!("../../../../docs/config.md");
+        let mut missing = Vec::new();
+        for key in config.as_object().unwrap().keys() {
+            if !docs.contains(&format!("`{key}`")) && !docs.contains(&format!("\"{key}\"")) {
+                missing.push(key.clone());
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "docs/config.md is missing config.json keys: {missing:?}"
+        );
     }
 
     #[test]

@@ -294,9 +294,8 @@ widen a row. A `replace` rule is paint-only: selection, copy, search and OSC 8
 links still read the original cell text, and wide glyphs can leave trailing
 cells showing the original text. A rule that sets none of `fg`, `bg`, `bold` or
 `replace`, or whose pattern does not compile, is reported at startup and skipped
-rather than silently doing nothing. Wrapped-line matching relies on the engine
-reporting row-wrap flags; the builtin engine does, while the optional Alacritty
-and WezTerm engines currently expose plain per-row text.
+rather than silently doing nothing. Wrapped-line matching works on the builtin,
+Alacritty and WezTerm engines, all of which report row-wrap flags.
 
 ## Session log
 
@@ -619,6 +618,18 @@ sibling that will stall.
 
 Command Code's CLI is `cmd` on Unix, `cmdc` on Windows and `command-code`
 everywhere; the short `cmd` alias never matches the Windows `cmd.exe` shell.
+
+## Migrating from 0.x
+
+A 0.x `config.json` keeps working unchanged: the file path and keys are the same,
+new keys are optional, and missing keys take the defaults above. Unknown keys
+(including keys only a shell does not read) survive a Settings save, so an older
+file is not truncated when the window writes a change. Session snapshots and
+`layouts.json` from 0.x are migrated by `berth-core` when loaded; layouts with
+invalid trees are reported and ignored rather than replacing the live session.
+`terminalBackend` values added after 0.x fall back to the builtin engine when an
+optional backend is not compiled in. No manual edit is needed to move a 0.x file
+to 1.0.
 
 ## Logs
 
