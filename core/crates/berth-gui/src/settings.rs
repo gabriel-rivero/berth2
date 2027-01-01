@@ -40,6 +40,7 @@ pub enum Field {
     NotificationSound,
     ReinstallHooks,
     ReinstallSkills,
+    Licenses,
     SocketMode,
     Shortcut(Action),
 }
@@ -222,8 +223,13 @@ pub fn rows(
         },
         Row {
             field: Field::ReinstallSkills,
-            label: "Reinstall agent skills".into(),
-            value: skills_notice.unwrap_or("enter to install").to_string(),
+            label: "Agent skills".into(),
+            value: skills_notice.unwrap_or("install").to_string(),
+        },
+        Row {
+            field: Field::Licenses,
+            label: "Licenses".into(),
+            value: "MIT + third-party notices".into(),
         },
         Row {
             field: Field::SocketMode,
@@ -597,6 +603,7 @@ pub fn adjust(config: &mut Config, field: Field, delta: i32) -> Change {
         | Field::MuteNotifications
         | Field::ReinstallHooks
         | Field::ReinstallSkills
+        | Field::Licenses
         | Field::WallpaperChoose
         | Field::Shortcut(_) => Change::None,
     }
@@ -831,7 +838,7 @@ mod tests {
     fn given_the_settings_rows_when_built_then_every_action_has_a_row() {
         let config = Config::default();
         let rows = rows(&config, None, None, None);
-        assert_eq!(rows.len(), 23 + Action::ALL.len());
+        assert_eq!(rows.len(), 24 + Action::ALL.len());
         assert_eq!(rows[0].label, "Font");
         assert_eq!(rows[1].label, "Window font");
         assert_eq!(rows[2].label, "Font size");

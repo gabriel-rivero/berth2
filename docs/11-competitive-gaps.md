@@ -86,12 +86,12 @@ is portable-only, and every macOS gap is UI-only.
 | | single-instance handoff | ◐ (Windows raises it) | ○ | ● | ● |
 | | window geometry persisted | ● | ● | ● | ● |
 | **Platform** | macOS / Linux / Windows | ● | ● (macOS) | ○ | — |
-| | installers | ◐ (.deb, PKGBUILD, Windows MSI) | ◐ (ad-hoc) | ● | ● |
-| | auto-update | ○ | ○ | ● (Sparkle) | iTerm2, Warp |
+| | installers | ● (AppImage, .deb, RPM, PKGBUILD, MSI, winget manifest) | ◐ (ad-hoc, parked) | ● | ● |
+| | auto-update | ● (macOS Sparkle) | ○ | ● (Sparkle) | iTerm2, Warp |
 | | terminal accessibility | ◐ (focused pane) | ○ | ◐ | Terminal.app |
 | **Protocol** | event stream with replay | ● | ● | ○ | Berth only |
 | | CLI for every method | ● | ● | ● | WezTerm, kitty |
-| | typed client library | ○ | ○ | ○ | WezTerm, kitty |
+| | typed client library | ● (`berth-client`) | ○ | ○ | WezTerm, kitty |
 | | SSH workspaces, remote tmux | ○ | ○ | ● | iTerm2, WezTerm, kitty |
 
 ## 3. The gaps that matter, in order
@@ -101,23 +101,19 @@ text, OSC 8, cursor shapes, focus reporting, OSC 52 read and OSC 133 shell integ
 with prompt marks, jump-to-prompt and command timing all ship in the portable window, and
 the AppKit shell inherits them from Ghostty. What remains, in order:
 
-1. **Live process durability.** cmux's answer is bolting on tmux; WezTerm owns a mux
-   server. Berth's architecture already separates the domain core from the shell, so a
-   detachable PTY host is the honest version of this and the one item that changes the
-   process model.
-2. **Agent depth is the differentiator, and the halves that remain are narrower.** The
-   typed state machine, the persisted inbox and a per-workspace cost meter are in; five
-   providers install hooks and three more (Gemini CLI, Cursor CLI, Amp) are detected but
-   still need their hook formats pinned, against cmux's thirteen.
-3. **AppKit parity.** The Swift shell is behind the portable window on search toggles, the
-   prompt gutter, paste history, profiles, layouts, output rules, session logging,
-   scrollback restore, file drops and the OS-wide quick hotkey, and it has no tab tear-off
-   or overflow.
-4. **Distribution.** .deb and PKGBUILD exist, the notarization script is written but
-   unused, and there is no auto-update. This is the difference between a repo and a
-   product, and it is mostly CI work.
-5. **Single-instance handoff and accessibility depth.** A second launch exits rather than
-   raising the first window, and the AccessKit tree covers the focused pane only.
+1. **Live process durability and agent depth are in.** `berthd` owns PTYs across window
+   restarts and updates, the typed state machine, persisted inbox and per-workspace cost
+   meter ship, and the seven hook targets install idempotently through `berth hooks`.
+2. **Distribution is close.** The 1.0 line ships a notarized macOS app with Sparkle and a
+   Homebrew cask, Linux AppImage/.deb/RPM/PKGBUILD packages with systemd/autostart,
+   Windows MSI/winget metadata and WinRT toasts, and a macOS/Linux/Windows smoke in CI.
+   AUR submission and winget/Homebrew publication remain external manual steps.
+3. **AppKit parity stays parked.** The Swift shell is behind the portable window on
+   search toggles, prompt gutter, paste history, profiles, layouts, output rules, session
+   logging, scrollback restore, file drops and the OS-wide quick hotkey.
+4. **Remaining platform work.** Windows single-instance handoff raises the window, while
+   other platforms rely on the endpoint lock; accessibility covers the focused pane;
+   Windows 11 default-terminal handoff and elevated panes stay after 1.0.
 
 Every row of the matrix above is mapped to a milestone, or to a documented decision, in
 the coverage ledger at the end of [docs/04-roadmap.md](04-roadmap.md).

@@ -87,15 +87,16 @@ app itself has the gaps listed in
   A `quickHotkey` that collides with an in-app shortcut is detected at startup, logged
   and left unregistered; a pure-Wayland session logs that no OS-wide backend exists and
   falls back to the menu or `quickTerminal` chord. There is still one placement, not one
-  dropdown per display; it follows the current monitor and on Windows respects the monitor
-  work area (taskbar/app bars), while macOS and Linux still use the full monitor bounds.
+  dropdown per display; it follows the current monitor and respects the work area on
+  Windows (taskbar/app bars) and macOS (`NSScreen.visibleFrame`), while Linux still uses
+  the full monitor bounds.
 - **File drops are portable-only.** Dropping a file on a pane types its quoted path, with
   the quoting chosen per shell; the AppKit shell does not accept a dropped file yet.
   A `cmd` path containing `"` or `%` is refused rather than typed wrong, because cmd
   cannot escape them reliably inside quotes. The target pane is the one under the release
-  point: Windows reads the system cursor when the drop event arrives; macOS and Linux
-  still use the last reported position (tracked for 1.0 platform coverage). Tab,
-  workspace and divider drags are internal.
+  point: Windows, macOS and Linux/X11 read the system cursor when the drop event
+  arrives; a pure-Wayland session keeps the last reported position. Tab, workspace and
+  divider drags are internal.
 - **Right-to-left text is shaped in terminal panes only.** Sidebar rows, tab
   labels and panel text still draw one character at a time, so an RTL workspace
   name or OSC title is not reordered there.
@@ -211,7 +212,9 @@ app itself has the gaps listed in
   prints to stderr, and the AppKit shell has no dock badge/menu-bar item of its own.
 - **Mute has a Settings row.** `muteProviders` silences desktop notifications, and the
   **Agent banners** row toggles it for every provider through `agent.mute` without a
-  relaunch; a per-provider list is still hand-written in `config.json`. Usage needs a
+  relaunch; a per-provider list is still hand-written in `config.json`. The **Licenses**
+  row opens a read-only panel with the project MIT license and the bundled
+  `THIRD-PARTY-NOTICES.md` text. Usage needs a
   client to report it: `agent.usage` exists, the sidebar shows one agent's numbers, and
   `agent.usage_summary` / `berth usage` sum a workspace, but the bundled hooks do not
   report tokens or cost yet.
@@ -257,9 +260,9 @@ app itself has the gaps listed in
 ### Platform and distribution
 
 - **Wayland and X11 are both smoke-tested** (`gui-smoke.sh` under Xvfb and a
-  headless Weston session); Windows and macOS remain compile and test coverage
-  with manual punch-through. Mixed-DPI hotplug is still manual; the automatic
-  scale rule and the font rebuild on `ScaleFactorChanged` are covered.
+  headless Weston session); the Windows and macOS CI jobs also render one frame and
+  keep it as an artifact. Mixed-DPI placement, work-area insets and scale changes are
+  covered by unit tests; a physical hotplug still needs a display to exercise.
 - **Linux and Windows packages.** Releases attach an AppImage, a Debian `.deb`, an RPM,
   an Arch `PKGBUILD`, and a per-user Windows MSI built from
   `packaging/windows/berth.wxs`; the MSI registers autostart and the winget manifest
@@ -270,8 +273,9 @@ app itself has the gaps listed in
 - **Android arm64 (0.33.0) is an early sideload port.** The APK is debug-signed and no
   device or emulator has exercised the runtime in CI; clipboard and the wallpaper picker
   are compiled out, and soft-keyboard typing is unreliable on NativeActivity.
-- **HiDPI and multi-monitor** are exercised through winit's scale factor and the
-  font rebuild on scale change; mixed-DPI hotplug is untested.
+- **HiDPI and multi-monitor** are exercised through winit's scale factor, the font
+  rebuild on scale change and unit tests for mixed-scale quick-terminal placement; a
+  hardware hotplug remains manual.
 - **The Windows taskbar mirrors the session.** The window's button shows the highest
   OSC 9;4 progress among its panes, a badge with the unacknowledged-notification count
   (red for an error, amber for a wait), and a flash until the window is focused. The
@@ -415,7 +419,7 @@ move to GTK4 + `libghostty-vt`.
 | `berth-core`, `berth-transport`, `berth-server` | Unit + integration tests | Linux local; Ubuntu/macOS/Windows CI |
 | `berth-cli` | Integration round-trip | Linux local; CI |
 | `berth-headless` | PTY integration test + OSC/meta unit tests | Linux local; CI |
-| `berth-gui` | Geometry, view-model, font, config, keymap, mouse, link, panel, a11y and journal tests | PNG frames on macOS; Xvfb smoke + artifact on Linux CI; release archives per platform |
+| `berth-gui` | Geometry, view-model, font, config, keymap, mouse, link, panel, a11y and journal tests | PNG frames on Windows/macOS CI; Xvfb + headless Weston smoke and artifacts on Linux CI; release archives per platform |
 | macOS app | Swift tests + build in CI | manual daily use |
 
 ## 7. Recommended order
@@ -432,7 +436,8 @@ arrived at:
 4. **Durability and agent depth** (0.18): detached PTY host (decided, `berthd` in
    [16-durability.md](16-durability.md)), agent inbox, cost meter, more providers,
    headless test loop.
-5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage, AUR,
-   Windows package for the portable window.
+5. **Distribution** (1.0): notarization, Sparkle, Homebrew cask, AppImage, AUR metadata,
+   Windows package and autostart landed in the 1.0 line; external AUR, winget and
+   Homebrew publication are manual.
 6. **Kitty protocol depth:** shared memory, z-index and direct placements, only
    if a tool in use needs them.

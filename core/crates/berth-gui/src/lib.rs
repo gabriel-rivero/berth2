@@ -50,7 +50,11 @@ mod icons;
 mod keys;
 mod layout;
 mod links;
+#[cfg(target_os = "linux")]
+mod linux;
 mod log;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod menu;
@@ -996,6 +1000,22 @@ fn native_menus() -> bool {
 /// The panel lists the newest rows; `agent.inbox` serves the rest.
 const INBOX_PANEL_ROWS: usize = 200;
 
+/// The project license and bundled third-party notices for the Licenses panel.
+fn license_lines() -> Vec<String> {
+    let mut lines: Vec<String> = include_str!("../../../../LICENSE")
+        .lines()
+        .map(str::to_string)
+        .collect();
+    lines.push(String::new());
+    lines.push("Third-party notices (THIRD-PARTY-NOTICES.md)".to_string());
+    lines.extend(
+        include_str!("../../../../THIRD-PARTY-NOTICES.md")
+            .lines()
+            .map(str::to_string),
+    );
+    lines
+}
+
 /// One attention row: notification id, workspace, surface and display row.
 type AttentionEntry = (String, Option<String>, Option<String>, panel::PanelRow);
 /// The same row with its workspace name for grouping.
@@ -1185,6 +1205,10 @@ enum Overlay {
     Peek {
         surface_id: String,
     },
+    /// The project license and bundled third-party notices.
+    Licenses {
+        selected: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1200,7 +1224,8 @@ impl Overlay {
             Overlay::Palette { selected, .. }
             | Overlay::Attention { selected }
             | Overlay::Inbox { selected }
-            | Overlay::Settings { selected, .. } => *selected,
+            | Overlay::Settings { selected, .. }
+            | Overlay::Licenses { selected } => *selected,
             Overlay::ClipboardRead { selected, .. } | Overlay::PasteHistory { selected } => {
                 *selected
             }
@@ -1220,7 +1245,8 @@ impl Overlay {
             | Overlay::ClipboardRead { selected, .. }
             | Overlay::PasteHistory { selected }
             | Overlay::TabMenu { selected, .. }
-            | Overlay::Context { selected, .. } => *selected = index,
+            | Overlay::Context { selected, .. }
+            | Overlay::Licenses { selected } => *selected = index,
             Overlay::Rename { .. } | Overlay::Confirm { .. } | Overlay::Peek { .. } => {}
         }
     }
@@ -2007,7 +2033,7 @@ impl ApplicationHandler<UserEvent> for Gui {
             WindowEvent::HoveredFile(_) => {
                 // winit sends no pointer movement during a shell drag, so the
                 // system cursor is consulted once here to light the right pane.
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                 self.pointer_at_cursor();
                 self.drag = Drag::FileDrop;
                 self.request_redraw();
@@ -2019,7 +2045,7 @@ impl ApplicationHandler<UserEvent> for Gui {
                 self.request_redraw();
             }
             WindowEvent::DroppedFile(path) => {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                 self.pointer_at_cursor();
                 self.drag = Drag::None;
                 self.queue_drop(path);
@@ -5669,11 +5695,18 @@ impl Gui {
 
     /// Ask the system where the cursor is, so a file drop lands on the pane
     /// under the release point instead of the last reported pointer position.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     fn pointer_at_cursor(&mut self) {
-        if let Some(window) = &self.window
-            && let Some(point) = win32::cursor_in_window(window)
-        {
+        let Some(window) = &self.window else {
+            return;
+        };
+        #[cfg(windows)]
+        let point = win32::cursor_in_window(window);
+        #[cfg(target_os = "macos")]
+        let point = macos::cursor_in_window(window);
+        #[cfg(target_os = "linux")]
+        let point = linux::cursor_in_window(window);
+        if let Some(point) = point {
             self.pointer = point;
         }
     }
@@ -7257,6 +7290,7 @@ impl Gui {
                 .map(|pane| pane.surfaces.len())
                 .unwrap_or(0),
             Overlay::Context { .. } => Self::context_labels().len(),
+            Overlay::Licenses { .. } => license_lines().len(),
             Overlay::Peek { surface_id } => self
                 .host
                 .read_text(surface_id, ReadScope::Screen, 1 << 20)
@@ -7377,6 +7411,19 @@ impl Gui {
                 Key::Named(NamedKey::Enter) => activate = true,
                 _ => {}
             },
+            Overlay::Licenses { .. } => {
+                let len = license_lines().len();
+                match &event.logical_key {
+                    Key::Named(NamedKey::Escape) => close = true,
+                    Key::Named(NamedKey::ArrowDown) => {
+                        next_selected = Some(panel::move_selection(current, 1, len));
+                    }
+                    Key::Named(NamedKey::ArrowUp) => {
+                        next_selected = Some(panel::move_selection(current, -1, len));
+                    }
+                    _ => {}
+                }
+            }
             Overlay::Settings {
                 selected,
                 recording,
@@ -7628,6 +7675,9 @@ impl Gui {
                     match row.field {
                         settings::Field::Shortcut(action) => *recording = Some(action),
                         settings::Field::WallpaperChoose => self.pick_wallpaper(),
+                        settings::Field::ReinstallHooks => self.reinstall_hooks(),
+                        settings::Field::ReinstallSkills => self.reinstall_skills(),
+                        settings::Field::Licenses => *activate = true,
                         field => {
                             let change = settings::toggle(&mut self.config, field);
                             self.apply_setting(change);
@@ -8109,6 +8159,9 @@ impl Gui {
         // macOS reports an already-scaled size; the other platforms report
         // physical pixels. `logical_monitor` is the one place that knows.
         let area = quick::logical_monitor(position, extent, scale, cfg!(target_os = "macos"));
+        #[cfg(target_os = "macos")]
+        let area =
+            macos::work_insets(window).map_or(area, |insets| quick::inset_area(area, insets));
         let (x, y, width, height) = self
             .config
             .quick
@@ -8908,6 +8961,20 @@ impl Gui {
                 selected: *selected,
                 hint: "↑↓ move · ←→ adjust · enter toggle or record · esc close".to_string(),
             }),
+            Overlay::Licenses { selected } => Some(PanelContent {
+                title: "Licenses".to_string(),
+                query: None,
+                rows: license_lines()
+                    .into_iter()
+                    .map(|line| panel::PanelRow {
+                        label: line,
+                        detail: String::new(),
+                        color: None,
+                    })
+                    .collect(),
+                selected: *selected,
+                hint: "↑↓ scroll · esc close".to_string(),
+            }),
         }
     }
 
@@ -9007,6 +9074,9 @@ impl Gui {
             }
             Some(Overlay::PasteHistory { selected }) => self.paste_history_entry(selected),
             Some(Overlay::Rename { .. }) | Some(Overlay::Search { .. }) => {}
+            Some(Overlay::Licenses { selected }) => {
+                self.overlay = Some(Overlay::Licenses { selected });
+            }
             Some(Overlay::Confirm { text }) => {
                 self.paste_history.record(&text);
                 self.send_paste(&text);
@@ -9063,6 +9133,9 @@ impl Gui {
                         settings::Field::ReinstallHooks => self.reinstall_hooks(),
                         settings::Field::ReinstallSkills => self.reinstall_skills(),
                         settings::Field::WallpaperChoose => self.pick_wallpaper(),
+                        settings::Field::Licenses => {
+                            next = Overlay::Licenses { selected: 0 };
+                        }
                         field => {
                             let change = settings::toggle(&mut self.config, field);
                             self.apply_setting(change);
@@ -10178,5 +10251,17 @@ mod bounds_tests {
         assert_eq!(age_label(1_000, 121_000), "2m ago");
         assert_eq!(age_label(1_000, 7_201_000), "2h ago");
         assert_eq!(age_label(1_000, 172_801_000), "2d ago");
+    }
+
+    #[test]
+    fn given_the_licenses_panel_then_it_contains_the_project_and_notices() {
+        let lines = license_lines();
+        assert!(lines.iter().any(|line| line == "MIT License"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "Third-party notices (THIRD-PARTY-NOTICES.md)")
+        );
+        assert!(lines.len() > 50);
     }
 }

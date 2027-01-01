@@ -284,6 +284,27 @@ jobs:
             -o "berth-$version-windows-x86_64.msi" dist\berth.wixobj
           if ($LASTEXITCODE -ne 0) { throw "light failed" }
           Get-Item "berth-$version-windows-x86_64.msi" | Format-List Name,Length
+      - name: window smoke
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            tmp="$(cygpath -w "$tmp")"
+            bin="core/target/release/berth-gui.exe"
+          else
+            bin="core/target/release/berth-gui"
+          fi
+          env BERTH_DATA_DIR="$tmp" BERTH_CONFIG="$tmp/config.json" \
+            "$bin" --mode trusted --no-restore --smoke-ms 1500 --smoke-png "$tmp/frame.png"
+          test -s "$tmp/frame.png"
+          cp "$tmp/frame.png" "gui-frame-${{ matrix.target }}.png"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        with:
+          name: gui-frame-${{ matrix.target }}
+          path: gui-frame-*.png
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: portable-${{ matrix.target }}
