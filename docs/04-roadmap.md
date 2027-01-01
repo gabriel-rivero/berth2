@@ -430,7 +430,6 @@ permissive option used; none is copyleft-only.
 | Item | Need | Note |
 | --- | --- | --- |
 | Re-audit `09-known-gaps.md` and `11-competitive-gaps.md` | [B] | The 1.0 distribution pass has moved most items; a full matrix refresh against the current release remains |
-| Licenses panel in the app | [C] | The About box or settings, fed from the notices file |
 
 ## Explicitly deferred
 

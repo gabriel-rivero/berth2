@@ -40,6 +40,7 @@ pub enum Field {
     NotificationSound,
     ReinstallHooks,
     ReinstallSkills,
+    Licenses,
     SocketMode,
     Shortcut(Action),
 }
@@ -222,8 +223,13 @@ pub fn rows(
         },
         Row {
             field: Field::ReinstallSkills,
-            label: "Reinstall agent skills".into(),
-            value: skills_notice.unwrap_or("enter to install").to_string(),
+            label: "Agent skills".into(),
+            value: skills_notice.unwrap_or("install").to_string(),
+        },
+        Row {
+            field: Field::Licenses,
+            label: "Licenses".into(),
+            value: "MIT + third-party notices".into(),
         },
         Row {
             field: Field::SocketMode,
@@ -597,6 +603,7 @@ pub fn adjust(config: &mut Config, field: Field, delta: i32) -> Change {
         | Field::MuteNotifications
         | Field::ReinstallHooks
         | Field::ReinstallSkills
+        | Field::Licenses
         | Field::WallpaperChoose
         | Field::Shortcut(_) => Change::None,
     }

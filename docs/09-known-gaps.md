@@ -211,7 +211,9 @@ app itself has the gaps listed in
   prints to stderr, and the AppKit shell has no dock badge/menu-bar item of its own.
 - **Mute has a Settings row.** `muteProviders` silences desktop notifications, and the
   **Agent banners** row toggles it for every provider through `agent.mute` without a
-  relaunch; a per-provider list is still hand-written in `config.json`. Usage needs a
+  relaunch; a per-provider list is still hand-written in `config.json`. The **Licenses**
+  row opens a read-only panel with the project MIT license and the bundled
+  `THIRD-PARTY-NOTICES.md` text. Usage needs a
   client to report it: `agent.usage` exists, the sidebar shows one agent's numbers, and
   `agent.usage_summary` / `berth usage` sum a workspace, but the bundled hooks do not
   report tokens or cost yet.
