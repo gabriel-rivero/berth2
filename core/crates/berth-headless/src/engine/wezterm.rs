@@ -149,6 +149,11 @@ impl TerminalEngine for WeztermEngine {
         self.term.is_alt_screen_active()
     }
 
+    fn row_wrapped(&self, row: u16) -> bool {
+        self.with_line(row, |line| line.last_cell_was_wrapped())
+            .unwrap_or(false)
+    }
+
     fn scrollback_len(&self) -> usize {
         let (rows, _) = self.geometry();
         self.term.screen().scrollback_rows().saturating_sub(rows)

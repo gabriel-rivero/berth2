@@ -598,7 +598,7 @@ longer listed here.
 | `layouts.json` is portable-only; the AppKit shell reads no layouts | Parked shell (not 1.0) |
 | A saved layout still captures only each pane's active tab | **Closed 0.32.0**: all tabs and active index saved |
 | `scripts/bench.sh` measures the headless core; the GUI's own numbers still come from the Instruments trace | 1.0 platform coverage |
-| Wrapped-line output-rule matching needs engine row-wrap flags; builtin reports them, Alacritty and WezTerm do not yet | 1.0 engine parity |
+| Wrapped-line output-rule matching needs engine row-wrap flags; builtin reports them, Alacritty and WezTerm do not yet | **Closed 1.0**: Alacritty and WezTerm report row-wrap flags |
 
 ## Not implemented in the Swift (AppKit) shell
 

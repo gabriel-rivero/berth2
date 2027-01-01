@@ -121,9 +121,9 @@ app itself has the gaps listed in
 - **Output rules style and rewrite logical lines.** `outputRules` matches the first rule
   whose regex hits a whole visible logical line joined across wrapped rows (first rule
   wins, invalid rules reported and skipped), and can tint, bold or `replace` the line
-  with regex capture groups, clipped to the cell grid. Wrapped matching depends on the
-  engine reporting row-wrap flags; the builtin engine does, the optional Alacritty and
-  WezTerm engines currently return per-row text only.
+  with regex capture groups, clipped to the cell grid. The builtin, Alacritty and WezTerm
+  engines all report row-wrap flags; the optional engines are covered by the engine
+  parity tests.
 - **Session logging is one rotated file per pane.** `sessionLog` appends each pane's output
   to `sessions/<surface id>.log` with a single rotation at 8 MiB; scrollback itself stays in
   memory, and the AppKit shell reads neither key.

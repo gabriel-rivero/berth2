@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::{Dimensions, GridCell, Scroll};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{ClipboardType, Config, Term, TermMode};
@@ -161,6 +161,17 @@ impl TerminalEngine for AlacrittyEngine {
 
     fn alternate_screen(&self) -> bool {
         self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    fn row_wrapped(&self, row: u16) -> bool {
+        let (rows, cols) = self.size();
+        if row >= rows || cols == 0 {
+            return false;
+        }
+        let line = Line(i32::from(row) - self.display_offset() as i32);
+        self.term.grid()[Point::new(line, Column(usize::from(cols) - 1))]
+            .flags()
+            .contains(Flags::WRAPLINE)
     }
 
     fn scrollback_len(&self) -> usize {
