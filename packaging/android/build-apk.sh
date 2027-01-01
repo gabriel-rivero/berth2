@@ -74,11 +74,14 @@ code=$(( ${major:-0} * 10000 + ${minor:-0} * 100 + ${patch:-0} ))
 
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
-mkdir -p "$out_dir"
+mkdir -p "$out_dir" "$root/assets/LICENSES"
+cp LICENSE THIRD-PARTY-NOTICES.md "$root/assets/"
+cp LICENSES/* "$root/assets/LICENSES/"
 
 "$aapt" package -f \
   -M packaging/android/AndroidManifest.xml \
   -S packaging/android/res \
+  -A "$root/assets" \
   -I "$android_jar" \
   --min-sdk-version 26 --target-sdk-version 34 \
   --version-code "$code" --version-name "$version" \

@@ -92,6 +92,10 @@ jobs:
           make schema
           git diff --exit-code -- docs/schema
 
+      - name: notices are current
+        if: runner.os == 'Linux'
+        run: python3 scripts/notices.py --check
+
   # Every crate that links into a release has to be redistributable under the
   # terms in deny.toml. This is a legal gate, not a style gate: it fails on a
   # GPL/AGPL-only dependency and on a crate with no declared license.
@@ -162,13 +166,20 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp core/target/release/berth-gui.exe core/target/release/berth.exe \
               core/target/release/berthd.exe dist/
+            cp LICENSE THIRD-PARTY-NOTICES.md dist/
+            cp -R LICENSES dist/
+            mkdir -p core/target/release/LICENSES
+            cp LICENSE THIRD-PARTY-NOTICES.md core/target/release/
+            cp LICENSES/* core/target/release/LICENSES/
             (cd dist && 7z a "../berth-gui-${version}-${{ matrix.target }}.zip" \
-              berth-gui.exe berth.exe berthd.exe >/dev/null)
+              berth-gui.exe berth.exe berthd.exe LICENSE THIRD-PARTY-NOTICES.md LICENSES >/dev/null)
           else
             cp core/target/release/berth-gui core/target/release/berth \
               core/target/release/berthd dist/
+            cp LICENSE THIRD-PARTY-NOTICES.md dist/
+            cp -R LICENSES dist/
             tar -czf "berth-gui-${version}-${{ matrix.target }}.tar.gz" \
-              -C dist berth-gui berth berthd
+              -C dist berth-gui berth berthd LICENSE THIRD-PARTY-NOTICES.md LICENSES
           fi
           if [ "$RUNNER_OS" = "Linux" ]; then
             # Both Linux package formats are built on every branch, not only on a
@@ -350,6 +361,11 @@ jobs:
           if [ ${#missing[@]} -gt 0 ]; then
             echo "::warning::release artifacts missing this run: ${missing[*]}"
           fi
+      - name: checksums
+        shell: bash
+        run: |
+          (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' \
+            | sort | xargs sha256sum > SHA256SUMS)
       - name: release notes
         shell: bash
         run: |
@@ -388,6 +404,10 @@ jobs:
             echo "debug key for sideloading. Touch taps and two-finger scroll are wired;"
             echo "soft-keyboard typing is not reliable yet, and no device is exercised in CI."
             echo
+            if compgen -G "dist/SHA256SUMS" >/dev/null; then
+              echo "Checksums: \`SHA256SUMS\` (verify with \`sha256sum -c SHA256SUMS\` after downloading)."
+              echo
+            fi
             if [ ${#missing[@]} -gt 0 ]; then
               echo "Not attached from this run: ${missing[*]}."
               echo

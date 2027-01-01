@@ -329,23 +329,91 @@ def build(offline: bool) -> tuple[str, dict]:
                               "git": len(git), "unresolved": len(unresolved)}
 
 
+def section(text: str, title: str) -> str:
+    marker = f"## {title}\n"
+    if marker not in text:
+        return ""
+    body = text.split(marker, 1)[1]
+    return body.split("\n## ", 1)[0]
+
+
+def notice_packages(text: str) -> set[tuple[str, str]]:
+    listed: set[tuple[str, str]] = set()
+    by_license = section(text, "Dependencies by license")
+    for match in re.finditer(r"`([^`\s]+) ([^`\s]+)`", by_license):
+        listed.add((match.group(1), match.group(2)))
+    for line in section(text, "Git dependencies").splitlines():
+        match = re.match(r"\| `([^`]+)` \| ([^| ]+) \|", line)
+        if match:
+            listed.add((match.group(1), match.group(2)))
+    for line in section(text, "Unresolved").splitlines():
+        match = re.match(r"- `([^`\s]+) ([^`\s]+)`$", line.strip())
+        if match:
+            listed.add((match.group(1), match.group(2)))
+    return listed
+
+
+def check_notices() -> int:
+    if not os.path.exists(OUT_MD):
+        print("THIRD-PARTY-NOTICES.md is missing; run `make notices`", file=sys.stderr)
+        return 1
+    text = open(OUT_MD, errors="replace").read()
+    lock = open(LOCK).read()
+    expected = {
+        (name, version)
+        for name, version, _ in PACKAGE_RE.findall(lock)
+        if not name.startswith("berth-")
+    }
+    listed = notice_packages(text)
+    problems = []
+    missing = expected - listed
+    extra = listed - expected
+    if missing:
+        problems.append(
+            f"missing packages: {len(missing)} (e.g. {sorted(missing)[:3]})"
+        )
+    if extra:
+        problems.append(f"packages not in Cargo.lock: {sorted(extra)[:3]}")
+    referenced = sorted(set(re.findall(r"LICENSES/([A-Za-z0-9._-]+)", text)))
+    missing_files = [
+        name for name in referenced if not os.path.isfile(os.path.join(LICENSES, name))
+    ]
+    if missing_files:
+        problems.append(f"missing license files: {', '.join(missing_files)}")
+    if "UNRESOLVED" in text:
+        problems.append("UNRESOLVED license entries remain")
+    if problems:
+        for problem in problems:
+            print(f"notices: {problem}", file=sys.stderr)
+        print("THIRD-PARTY-NOTICES.md is stale; run `make notices`", file=sys.stderr)
+        return 1
+    print(
+        f"notices are current ({len(expected)} packages, "
+        f"{len(referenced)} license files)"
+    )
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
 
+    if args.check:
+        return check_notices()
+
     text, stats = build(args.offline)
     dirs = registry_dirs()
     copied, missing = copy_texts(dirs, stats["used"])
     fetched, missing = fetch_missing(missing, args.offline)
     copied.update(fetched)
-    section = ["\n## License texts\n"]
+    section_lines = ["\n## License texts\n"]
     if copied:
-        section += [f"- {fam}: [`LICENSES/{FILENAME[fam]}`](LICENSES/{FILENAME[fam]}) — "
+        section_lines += [f"- {fam}: [`LICENSES/{FILENAME[fam]}`](LICENSES/{FILENAME[fam]}) — "
                     f"copied from `{src}`" for fam, src in sorted(copied.items())]
     if missing:
-        section += ["", "Not bundled because no verbatim copy was available offline; the canonical "
+        section_lines += ["", "Not bundled because no verbatim copy was available offline; the canonical "
                     "text is the authority:", ""]
         urls = {
             "MPL-2.0": "https://www.mozilla.org/media/MPL/2.0/index.txt",
@@ -356,18 +424,10 @@ def main() -> int:
             "BSL-1.0": "https://www.boost.org/LICENSE_1_0.txt",
                 }
         for fam in missing:
-            section.append(f"- {fam}: {urls.get(fam, 'SPDX license list')}")
-    section += ["", "WTFPL, Unlicense, CC0-1.0 and 0BSD impose no attribution requirement; they are "
+            section_lines.append(f"- {fam}: {urls.get(fam, 'SPDX license list')}")
+    section_lines += ["", "WTFPL, Unlicense, CC0-1.0 and 0BSD impose no attribution requirement; they are "
                 "listed by name only.", ""]
-    text += "\n".join(section)
-
-    if args.check:
-        current = open(OUT_MD).read() if os.path.exists(OUT_MD) else ""
-        if current != text:
-            print("THIRD-PARTY-NOTICES.md is stale; run `make notices`", file=sys.stderr)
-            return 1
-        print("notices are current")
-        return 0
+    text += "\n".join(section_lines)
 
     open(OUT_MD, "w").write(text)
     print(f"wrote {OUT_MD}: {stats['rows']} packages, {len(stats['used'])} families, "

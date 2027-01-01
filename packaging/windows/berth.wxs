@@ -54,7 +54,9 @@
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="ProgramsFolder" Name="Programs">
-          <Directory Id="INSTALLFOLDER" Name="Berth" />
+          <Directory Id="INSTALLFOLDER" Name="Berth">
+            <Directory Id="LicensesFolder" Name="LICENSES" />
+          </Directory>
         </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder">
@@ -96,10 +98,33 @@
         <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\Berth" Name="installed" Type="integer" Value="1" KeyPath="yes" />
       </Component>
+      <Component Id="LicenseFiles" Guid="ED22787F-9B5E-4F9E-8C0D-3A1C68C9E701">
+        <File Id="LicenseFile" Name="LICENSE" Source="$(var.SourceDir)\LICENSE" />
+        <File Id="NoticesFile" Name="THIRD-PARTY-NOTICES.md" Source="$(var.SourceDir)\THIRD-PARTY-NOTICES.md" />
+        <RegistryValue Root="HKCU" Key="Software\Berth" Name="licensefiles" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="LicensesFolder">
+      <Component Id="LicenseTexts" Guid="ED22787F-9B5E-4F9E-8C0D-3A1C68C9E702">
+        <File Id="LicenseApache" Name="Apache-2.0.txt" Source="$(var.SourceDir)\LICENSES\Apache-2.0.txt" />
+        <File Id="LicenseBsd2" Name="BSD-2-Clause.txt" Source="$(var.SourceDir)\LICENSES\BSD-2-Clause.txt" />
+        <File Id="LicenseBsd3" Name="BSD-3-Clause.txt" Source="$(var.SourceDir)\LICENSES\BSD-3-Clause.txt" />
+        <File Id="LicenseBsl" Name="BSL-1.0.txt" Source="$(var.SourceDir)\LICENSES\BSL-1.0.txt" />
+        <File Id="LicenseIsc" Name="ISC.txt" Source="$(var.SourceDir)\LICENSES\ISC.txt" />
+        <File Id="LicenseMit" Name="MIT.txt" Source="$(var.SourceDir)\LICENSES\MIT.txt" />
+        <File Id="LicenseMpl" Name="MPL-2.0.txt" Source="$(var.SourceDir)\LICENSES\MPL-2.0.txt" />
+        <File Id="LicenseUnicode" Name="Unicode-3.0.txt" Source="$(var.SourceDir)\LICENSES\Unicode-3.0.txt" />
+        <File Id="LicenseZlib" Name="Zlib.txt" Source="$(var.SourceDir)\LICENSES\Zlib.txt" />
+        <File Id="LicenseLucide" Name="lucide.txt" Source="$(var.SourceDir)\LICENSES\lucide.txt" />
+        <RegistryValue Root="HKCU" Key="Software\Berth" Name="licensetexts" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
     </DirectoryRef>
 
     <Feature Id="MainFeature" Title="Berth" Level="1" Display="expand">
       <ComponentRef Id="MainExecutables" />
+      <ComponentRef Id="LicenseFiles" />
+      <ComponentRef Id="LicenseTexts" />
     </Feature>
   </Product>
 </Wix>

@@ -21,9 +21,11 @@ BUILD="${BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 
 echo "==> assembling $APP ($VERSION build $BUILD)"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/LICENSES"
 cp "$BIN" "$APP/Contents/MacOS/berth-gui"
 cp packaging/Berth.icns "$APP/Contents/Resources/Berth.icns"
+cp LICENSE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
+cp LICENSES/* "$APP/Contents/Resources/LICENSES/"
 # The hook and wrapper commands need the CLI beside the window. Build it with
 # `make cli` (or `make gui-app`); a bare window build simply omits it.
 CLI="core/target/$CONFIG/berth"

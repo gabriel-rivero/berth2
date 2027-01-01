@@ -50,5 +50,9 @@ package() {
   install -Dm644 packaging/berth.svg \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/berth.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD-PARTY-NOTICES.md \
+    "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.md"
+  install -d "$pkgdir/usr/share/licenses/$pkgname/LICENSES"
+  install -m644 LICENSES/* "$pkgdir/usr/share/licenses/$pkgname/LICENSES/"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

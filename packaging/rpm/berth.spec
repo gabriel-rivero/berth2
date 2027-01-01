@@ -48,6 +48,11 @@ install -Dm644 %{_sourcedir}/berth.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/berth.svg
 install -Dm644 %{_sourcedir}/LICENSE \
   %{buildroot}%{_licensedir}/%{name}/LICENSE
+install -Dm644 %{_sourcedir}/THIRD-PARTY-NOTICES.md \
+  %{buildroot}%{_docdir}/%{name}/THIRD-PARTY-NOTICES.md
+install -d %{buildroot}%{_docdir}/%{name}/LICENSES
+install -m644 %{_sourcedir}/LICENSES/* \
+  %{buildroot}%{_docdir}/%{name}/LICENSES/
 install -Dm644 %{_sourcedir}/README.md \
   %{buildroot}%{_docdir}/%{name}/README.md
 
@@ -59,6 +64,8 @@ install -Dm644 %{_sourcedir}/README.md \
 %{_datadir}/icons/hicolor/scalable/apps/berth.svg
 %{_licensedir}/%{name}/LICENSE
 %{_docdir}/%{name}/README.md
+%{_docdir}/%{name}/THIRD-PARTY-NOTICES.md
+%{_docdir}/%{name}/LICENSES/*
 
 %changelog
 * Sun Dec 13 2026 Gabriel Rivero <gabriel.rivero.sa@gmail.com> - @VERSION@-1

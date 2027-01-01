@@ -181,6 +181,8 @@ build_linux() {
   arch="$(uname -m)"
   stage="$(mktemp -d)"
   cp core/target/release/berth-gui core/target/release/berth core/target/release/berthd "$stage/"
+  cp LICENSE THIRD-PARTY-NOTICES.md "$stage/"
+  cp -R LICENSES "$stage/"
   tar -czf "$DOWNLOADS/berth-gui-$VERSION-linux-$arch.tar.gz" -C "$stage" .
   rm -rf "$stage"
   echo "ok: $DOWNLOADS/berth-gui-$VERSION-linux-$arch.tar.gz"
@@ -199,6 +201,8 @@ build_windows() {
   stage="$(mktemp -d)"
   cp core/target/release/berth-gui.exe core/target/release/berth.exe \
     core/target/release/berthd.exe "$stage/"
+  cp LICENSE THIRD-PARTY-NOTICES.md "$stage/"
+  cp -R LICENSES "$stage/"
   zip="$DOWNLOADS/berth-gui-$VERSION-windows-x86_64.zip"
   if command -v 7z >/dev/null 2>&1; then
     (cd "$stage" && 7z a "$(cygpath -w "$zip")" .)
@@ -212,6 +216,9 @@ build_windows() {
   # release made without it still attaches the MSI to the tag.
   local wix="${WIX_BIN:-/c/Program Files (x86)/WiX Toolset v3.14/bin}"
   if [ -f "$wix/candle.exe" ]; then
+    cp LICENSE THIRD-PARTY-NOTICES.md core/target/release/
+    mkdir -p core/target/release/LICENSES
+    cp LICENSES/* core/target/release/LICENSES/
     "$wix/candle.exe" -nologo -arch x64 -ext WixUIExtension \
       "-dVersion=$VERSION" '-dSourceDir=core\target\release' \
       -o "$DOWNLOADS/berth.wixobj" packaging/windows/berth.wxs >/dev/null

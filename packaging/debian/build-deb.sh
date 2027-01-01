@@ -19,7 +19,9 @@ install -m 0755 "$bin_dir/berth" "$bin_dir/berth-gui" "$bin_dir/berthd" "$pkg/us
 install -m 0644 packaging/berth.desktop "$pkg/usr/share/applications/berth.desktop"
 install -m 0644 packaging/berth.svg \
   "$pkg/usr/share/icons/hicolor/scalable/apps/berth.svg"
-install -m 0644 README.md LICENSE "$pkg/usr/share/doc/berth/"
+install -m 0644 README.md LICENSE THIRD-PARTY-NOTICES.md "$pkg/usr/share/doc/berth/"
+install -d "$pkg/usr/share/doc/berth/LICENSES"
+install -m 0644 LICENSES/* "$pkg/usr/share/doc/berth/LICENSES/"
 
 installed_size="$(du -sk "$pkg" | cut -f1)"
 

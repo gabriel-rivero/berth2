@@ -28,7 +28,7 @@ CachyOS machine can take it in one step.
 /usr/bin/berthd                 the surface host the window starts
 /usr/share/applications/berth.desktop
 /usr/share/icons/hicolor/scalable/apps/berth.svg
-/usr/share/doc/berth/ or /usr/share/licenses/berth/
+/usr/share/doc/berth/ or /usr/share/licenses/berth/   LICENSE, THIRD-PARTY-NOTICES.md, LICENSES/
 ```
 
 `berth`, `berth-gui` and `berthd` are the whole product. The window starts `berthd`

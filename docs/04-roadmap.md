@@ -418,7 +418,6 @@ script anywhere, **[B]** a `cargo` build, **[C]** macOS and the app running.
 | Item | Tag | Why it is next |
 | --- | --- | --- |
 | Build a Linux aarch64 asset, so the `PKGBUILD-bin` sums stop being `SKIP` for that arch and `install.sh` does not fall back to the tarball | **[B]** | Releases ship Linux only for x86_64 today; the packaging already has the slots |
-| Regenerate the notices when the lockfile changes, and gate it in CI | **[A]** | `make notices` is manual today; a bumped lockfile with stale notices is a legal drift |
 
 
 At that point `LICENSES/` held only the Lucide icons while a release linked 561 crates and
@@ -430,7 +429,6 @@ permissive option used; none is copyleft-only.
 
 | Item | Need | Note |
 | --- | --- | --- |
-| Release artifacts carry `LICENSE` and `THIRD-PARTY-NOTICES.md` | [A] | The `.deb` and PKGBUILD already install `LICENSE`; `scripts/release.sh` (dmg/MSI) does not, so two of the four artifacts are incomplete |
 | CLI reference for the 20+ subcommands | [B] | `docs/cli.md` generated from `--help` with one real example per command; the protocol is the product and its CLI is undocumented |
 | `config.md` coverage test | [B] | Serialize the config struct, compare against the table, fail on drift; 78 keys are documented by hand today |
 | Release process document | [A] | `scripts/release.sh`, notarization, the manual `CHANGELOG.md` section, the version bump order |
