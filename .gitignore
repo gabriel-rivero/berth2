@@ -18,6 +18,7 @@ vendor/ghostty/macos/GhosttyKit.xcframework/
 vendor/ghostty/zig-out/
 vendor/ghostty/.zig-cache/
 vendor/ghostty/zig-cache/
+vendor/sparkle/
 
 # Rust
 core/target/

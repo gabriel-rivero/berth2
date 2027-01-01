@@ -403,6 +403,14 @@ publishes the ad-hoc bundle with a warning. After the release assets exist, run
 `scripts/update-homebrew.sh VERSION` to refresh `packaging/homebrew/berth.rb`
 with the published zip's digest.
 
+Auto-update uses Sparkle 2.11.2. `scripts/fetch-sparkle.sh` downloads and
+checks that pinned release into the untracked `vendor/sparkle/`; with
+`SPARKLE_PUBLIC_KEY` set, `scripts/bundle-gui.sh` embeds `Sparkle.framework`,
+adds `SUFeedURL`/`SUPublicEDKey` to Info.plist, and `scripts/appcast.sh`
+signs the zip with `SPARKLE_PRIVATE_KEY` into `build/appcast.xml`. Tagged CI
+runs all three when those two repository secrets are present, and warns while
+continuing without auto-update when either is missing.
+
 ## M4 crash and restore checkpoint (run on the Mac)
 
 ```sh

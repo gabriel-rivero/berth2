@@ -69,6 +69,8 @@ mod session_log;
 mod sessions;
 mod settings;
 mod shells;
+#[cfg(target_os = "macos")]
+mod sparkle;
 mod sync_output;
 mod theme;
 mod ui;
@@ -1804,6 +1806,7 @@ impl ApplicationHandler<UserEvent> for Gui {
             self.refresh_sessions();
             macos_menu::install(&self.proxy, &self.config.shortcuts, &self.sessions);
             notify_macos::install(&self.proxy);
+            sparkle::start();
         }
         // Windows has no application-wide menu: each native window gets one
         // when it is created. The tray icon is process-wide and survives the

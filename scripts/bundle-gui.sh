@@ -39,6 +39,20 @@ if [[ -x "$DAEMON" ]]; then
   cp "$DAEMON" "$APP/Contents/MacOS/berthd"
 fi
 
+SPARKLE_KEYS=""
+if [[ -d vendor/sparkle/Sparkle.framework && -n "${SPARKLE_PUBLIC_KEY:-}" ]]; then
+  echo "==> embedding Sparkle"
+  mkdir -p "$APP/Contents/Frameworks"
+  cp -R vendor/sparkle/Sparkle.framework "$APP/Contents/Frameworks/"
+  cp vendor/sparkle/LICENSE "$APP/Contents/Resources/LICENSES/Sparkle-LICENSE"
+  SPARKLE_KEYS=$(cat <<KEYS
+  <key>SUFeedURL</key><string>https://github.com/gabriel-rivero/berth2/releases/latest/download/appcast.xml</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUPublicEDKey</key><string>${SPARKLE_PUBLIC_KEY}</string>
+KEYS
+)
+fi
+
 # The window itself is the bundle executable. A launcher script here would make
 # the running code a nested binary with no bundle identity, and macOS refuses
 # notifications to such a process; the window sets its own data directory.
@@ -58,6 +72,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+${SPARKLE_KEYS}
 </dict>
 </plist>
 PLIST
@@ -68,6 +83,10 @@ PLIST
 IDENTITY="${CODESIGN_IDENTITY:-}"
 if [ -n "$IDENTITY" ]; then
   echo "==> signing as $IDENTITY"
+  if [[ -d "$APP/Contents/Frameworks/Sparkle.framework" ]]; then
+    codesign --force --deep --timestamp --options runtime --sign "$IDENTITY" \
+      "$APP/Contents/Frameworks/Sparkle.framework"
+  fi
   for nested in "$APP/Contents/MacOS/berth-gui" "$APP/Contents/MacOS/berth" \
     "$APP/Contents/MacOS/berthd"; do
     [[ -f "$nested" ]] || continue
@@ -76,6 +95,6 @@ if [ -n "$IDENTITY" ]; then
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
 else
   echo "==> ad-hoc signing (no notification identity)"
-  codesign --force --sign - "$APP"
+  codesign --force --deep --sign - "$APP"
 fi
 echo "ok: $APP ($VERSION)"

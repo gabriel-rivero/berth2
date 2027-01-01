@@ -153,8 +153,20 @@ jobs:
       - name: build
         run: cargo build --release -p berth-gui -p berth-cli -p berth-headless
         working-directory: core
+      - name: sparkle
+        if: runner.os == 'macOS'
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_KEY }}
+        run: |
+          if [ -n "$SPARKLE_PUBLIC_KEY" ]; then
+            ./scripts/fetch-sparkle.sh
+          else
+            echo "::warning::SPARKLE_PUBLIC_KEY is not configured; building without auto-update"
+          fi
       - name: package
         shell: bash
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_KEY }}
         run: |
           # On a branch there is no release version: 0.0.0 keeps the packages
           # valid (dpkg refuses a version that does not start with a digit) so
@@ -227,6 +239,22 @@ jobs:
           fi
           ditto -c -k --keepParent build/BerthGui.app \
             "berth-gui-${version}-${{ matrix.target }}.app.zip"
+      - name: appcast
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ -n "$SPARKLE_PRIVATE_KEY" ]; then
+            key="$RUNNER_TEMP/sparkle-key"
+            trap 'rm -f "$key"' EXIT
+            printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key"
+            version="${GITHUB_REF_NAME#v}"
+            ./scripts/appcast.sh "$version" \
+              "berth-gui-${version}-${{ matrix.target }}.app.zip" \
+              "$(git rev-list --count HEAD)" "$key"
+          else
+            echo "::warning::SPARKLE_PRIVATE_KEY is not configured; appcast.xml was not generated"
+          fi
       # The MSI is the install path a Windows user expects. It is built on every
       # Windows run so a broken WiX source fails the branch, not a release; only
       # a tag keeps it as an artifact.
@@ -256,6 +284,7 @@ jobs:
           name: portable-${{ matrix.target }}
           path: |
             berth-gui-*
+            appcast.xml
             berth_*.deb
             berth-*.rpm
             berth-*.msi
@@ -384,7 +413,7 @@ jobs:
             'berth_*_amd64.deb' 'berth_*_arm64.deb' \
             'berth-*-1.x86_64.rpm' 'berth-*-1.aarch64.rpm' \
             'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
-            'berth-gui-*-macos-*'; do
+            'berth-gui-*-macos-*' 'appcast.xml'; do
             if ! compgen -G "dist/$pattern" >/dev/null; then
               missing+=("$pattern")
             fi
@@ -406,7 +435,7 @@ jobs:
             'berth_*_amd64.deb' 'berth_*_arm64.deb' \
             'berth-*-1.x86_64.rpm' 'berth-*-1.aarch64.rpm' \
             'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
-            'berth-gui-*-macos-*'; do
+            'berth-gui-*-macos-*' 'appcast.xml'; do
             if ! compgen -G "dist/$pattern" >/dev/null; then
               missing+=("$pattern")
             fi
@@ -418,6 +447,7 @@ jobs:
               echo "macOS: download \`berth-gui-*-macos-aarch64.app.zip\`, unzip, then drag"
               echo "\`BerthGui.app\` into Applications (or \`brew install --cask berth\`)."
               echo "Release builds are notarized when the signing secrets are set; branch builds are ad-hoc."
+              echo "Auto-update uses the Sparkle feed \`appcast.xml\` when the Sparkle secrets are configured."
               echo
             fi
             echo "The portable window is in \`berth-gui-*\` (Linux/Windows/macOS,"

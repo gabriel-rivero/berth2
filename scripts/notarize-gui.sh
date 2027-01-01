@@ -41,6 +41,10 @@ if [[ -z "${NOTARY_PROFILE:-}" && -z "${NOTARY_APPLE_ID:-}" ]]; then
 fi
 
 echo "==> signing nested binaries"
+if [[ -d "$APP/Contents/Frameworks/Sparkle.framework" ]]; then
+  codesign --force --deep --timestamp --options runtime --sign "$DEVELOPER_ID" \
+    "$APP/Contents/Frameworks/Sparkle.framework"
+fi
 for nested in "$APP/Contents/MacOS/berth-gui" "$APP/Contents/MacOS/berth" \
   "$APP/Contents/MacOS/berthd"; do
   [[ -f "$nested" ]] || continue
