@@ -291,14 +291,15 @@ Check:
 Every portable archive contains `berth-gui`, the `berth` CLI and `berthd`, the host that
 owns the terminals; the CLI is what `berth run`, `hooks install` and the socket scripts call.
 
-- **Debian/Ubuntu:** the tagged CI Linux job builds `berth_<version>_amd64.deb`
-  with `packaging/debian/build-deb.sh`, installing the three binaries, the desktop
-  entry and icon under `/usr`. The binary needs only `libc6` and `libgcc-s1`;
-  X11 and Wayland libraries are opened at runtime.
+- **Debian/Ubuntu:** the tagged CI Linux job builds `berth_<version>_amd64.deb` (and
+  `_arm64.deb` on the aarch64 runner) with `packaging/debian/build-deb.sh`, installing
+  the three binaries, the desktop entry and icon under `/usr`. The binary needs only
+  `libc6` and `libgcc-s1`; X11 and Wayland libraries are opened at runtime.
 - **Arch:** `packaging/arch/PKGBUILD` builds the three binaries from the tag and
-  installs the same files. The tree copy carries the previous release's digest;
-  run `packaging/arch/update-checksums.sh <version>` once CI publishes the tag
-  tarball and before submitting it to the AUR.
+  installs the same files; `PKGBUILD-bin` installs the prebuilt archives. The tree
+  copies carry the previous release's digests; run
+  `packaging/arch/update-checksums.sh <version>` once CI publishes the tag tarball
+  and before submitting to the AUR.
 - **Local check:** `packaging/debian/build-deb.sh VERSION` after building the
   Linux binaries, or `makepkg -si` from `packaging/arch` on Arch.
 

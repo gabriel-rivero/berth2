@@ -137,6 +137,8 @@ jobs:
         include:
           - os: ubuntu-latest
             target: linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: linux-aarch64
           - os: macos-15
             target: macos-aarch64
           - os: windows-latest
@@ -185,7 +187,11 @@ jobs:
             # Both Linux package formats are built on every branch, not only on a
             # tag: a broken spec or control file has to fail here, not during a
             # release. Neither one compiles anything — they package the binaries.
-            ./packaging/debian/build-deb.sh "$version" core/target/release dist
+            deb_arch=amd64
+            case "$(uname -m)" in
+              aarch64|arm64) deb_arch=arm64 ;;
+            esac
+            ARCH="$deb_arch" ./packaging/debian/build-deb.sh "$version" core/target/release dist
             ./packaging/rpm/build-rpm.sh "$version" core/target/release dist
             # The release job merges artifacts into dist/, so the packages have to
             # leave this job without the dist/ prefix or they land at dist/dist.
@@ -322,6 +328,11 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
+          name: portable-linux-aarch64
+          path: dist
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
           name: portable-macos-aarch64
           path: dist
       - uses: actions/download-artifact@v4
@@ -351,7 +362,9 @@ jobs:
             exit 1
           fi
           missing=()
-          for pattern in 'berth-gui-*-linux-*' 'berth_*.deb' 'berth-*.rpm' \
+          for pattern in 'berth-gui-*-linux-x86_64*' 'berth-gui-*-linux-aarch64*' \
+            'berth_*_amd64.deb' 'berth_*_arm64.deb' \
+            'berth-*-1.x86_64.rpm' 'berth-*-1.aarch64.rpm' \
             'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
             'berth-gui-*-macos-*' 'Berth-*.zip'; do
             if ! compgen -G "dist/$pattern" >/dev/null; then
@@ -371,8 +384,11 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           missing=()
-          for pattern in 'berth-gui-*-linux-*' 'berth-gui-*-windows-*' \
-            'berth-gui-*-android-*' 'berth-gui-*-macos-*' 'Berth-*.zip'; do
+          for pattern in 'berth-gui-*-linux-x86_64*' 'berth-gui-*-linux-aarch64*' \
+            'berth_*_amd64.deb' 'berth_*_arm64.deb' \
+            'berth-*-1.x86_64.rpm' 'berth-*-1.aarch64.rpm' \
+            'berth-gui-*-windows-*' 'berth-*.msi' 'berth-gui-*-android-*' \
+            'berth-gui-*-macos-*' 'Berth-*.zip'; do
             if ! compgen -G "dist/$pattern" >/dev/null; then
               missing+=("$pattern")
             fi
@@ -389,8 +405,8 @@ jobs:
             echo "unsigned: the window, the \`berth\` CLI and the \`berthd\` host, run"
             echo "the window from a terminal)."
             echo
-            echo "Linux packages: \`berth_*_amd64.deb\` (Debian/Ubuntu) and"
-            echo "\`berth-*.x86_64.rpm\` (Fedora/RHEL). Arch installs the prebuilt"
+            echo "Linux packages: \`berth_*_amd64.deb\` / \`berth_*_arm64.deb\` (Debian/Ubuntu) and"
+            echo "\`berth-*.x86_64.rpm\` / \`berth-*.aarch64.rpm\` (Fedora/RHEL). Arch installs the prebuilt"
             echo "binaries with \`scripts/install.sh\`, or builds from source with"
             echo "the PKGBUILD in \`packaging/arch\`."
             echo

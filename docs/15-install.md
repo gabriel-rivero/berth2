@@ -5,8 +5,8 @@ source package, and that one is optional.
 
 | Family | Package | Install |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint, Pop!_OS | `berth_<version>_amd64.deb` | `sudo apt install ./berth_*.deb` |
-| Fedora, RHEL, Rocky, Alma, CentOS Stream | `berth-<version>-1.x86_64.rpm` | `sudo dnf install ./berth-*.rpm` |
+| Debian, Ubuntu, Mint, Pop!_OS | `berth_<version>_amd64.deb` or `_arm64.deb` | `sudo apt install ./berth_*.deb` |
+| Fedora, RHEL, Rocky, Alma, CentOS Stream | `berth-<version>-1.x86_64.rpm` or `.aarch64.rpm` | `sudo dnf install ./berth-*.rpm` |
 | Arch, CachyOS, EndeavourOS, Manjaro | `PKGBUILD-bin` (prebuilt) or `PKGBUILD` (source) | `makepkg -si` |
 
 One command that picks the right one:
@@ -15,10 +15,10 @@ One command that picks the right one:
 curl -fsSL https://raw.githubusercontent.com/gabriel-rivero/berth2/main/scripts/install.sh | sh
 ```
 
-`berth_<version>_amd64.deb` is a real Debian package: `apt` resolves it, records it, and
-`apt remove berth` takes it out. Same for the RPM and `dnf`. The Arch path installs the
-prebuilt binaries under `/usr/local` — it needs no Rust toolchain, which is why a fresh
-CachyOS machine can take it in one step.
+`berth_<version>_amd64.deb` (and `arm64.deb` on aarch64) is a real Debian package: `apt`
+resolves it, records it, and `apt remove berth` takes it out. Same for the RPM and `dnf`.
+The Arch path installs the prebuilt binaries under `/usr/local` — it needs no Rust
+toolchain, which is why a fresh CachyOS machine can take it in one step.
 
 ## What gets installed
 

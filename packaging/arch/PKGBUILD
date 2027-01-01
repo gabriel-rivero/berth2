@@ -27,7 +27,7 @@ provides=("berth-gui=$pkgver" "berth-cli=$pkgver")
 conflicts=('berth-bin')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('3f465283e30d03e8f8b5eb2f5e01b59c9db39fccc6b9cd490762843d3101fda4')
+sha256sums=('f04850da07c691a53e42c4a01741aa899d46edff2825efe20d0355b59a5976e3')
 
 build() {
   cd "$pkgname-$pkgver/core"
