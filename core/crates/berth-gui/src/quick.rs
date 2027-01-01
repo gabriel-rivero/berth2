@@ -382,6 +382,26 @@ mod tests {
     }
 
     #[test]
+    fn given_two_displays_at_different_scales_then_each_dropdown_fits_its_logical_area() {
+        let left_area = inset_area(
+            logical_monitor((0, 0), (1920, 1080), 1.0, false),
+            (0.0, 25.0, 0.0, 0.0),
+        );
+        let right_area = inset_area(
+            logical_monitor((1920, 0), (5760, 3600), 2.0, true),
+            (0.0, 25.0, 0.0, 80.0),
+        );
+        assert_eq!(left_area, (0.0, 25.0, 1920.0, 1055.0));
+        assert_eq!(right_area, (960.0, 25.0, 1440.0, 795.0));
+        let (_, y, width, height) = Placement::Top.rect(right_area, 0.45);
+        assert_eq!(y, 25.0);
+        assert_eq!(width, 1440.0);
+        assert!(height <= 795.0);
+        let (_, bottom_y, _, bottom_height) = Placement::Bottom.rect(right_area, 0.45);
+        assert_eq!(bottom_y + bottom_height, 25.0 + 795.0);
+    }
+
+    #[test]
     fn given_a_work_area_inset_then_the_dropdown_stays_inside_it() {
         // A 1920x1080 display with a 25pt menu bar and an 80pt dock: the top
         // dropdown must start below the menu bar and not cover the dock when

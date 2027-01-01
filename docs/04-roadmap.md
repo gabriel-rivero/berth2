@@ -481,7 +481,7 @@ not an oversight.
 | AppKit parity (search, rename/reorder/overflow, groups, geometric focus, a11y, socket, config keys) | Parked shell, not 1.0 ([14-swift-shell-parked.md](14-swift-shell-parked.md)) |
 | Protocol freeze, typed clients, socket lock, client identity and audit, rate limit, negotiation | 1.0 Phase 1: v1 frozen, `berth-client` published |
 | Windows 11 default-terminal handoff, elevated instance | After 1.0, design in [12-windows-default-terminal.md](12-windows-default-terminal.md) |
-| Mixed-DPI hotplug and Windows/macOS window CI | 1.0 |
+| Mixed-DPI hotplug and Windows/macOS window CI | **Closed 1.0**: mixed-scale placement tests and Windows/macOS window smoke artifacts; a physical hotplug stays manual |
 | Session search, editor shim, remote clients, kitty graphics depth, automatic profiles | After 1.0 |
 | GPU backend (`wgpu` + `glyphon`) behind a flag, `softbuffer` fallback | After 1.0 |
 | Published numbers: startup, ms/frame at 10k lines, RSS per pane, `berth wait` latency | After 1.0 (`scripts/bench.sh` from 0.18) |

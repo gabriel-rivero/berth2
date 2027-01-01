@@ -260,9 +260,9 @@ app itself has the gaps listed in
 ### Platform and distribution
 
 - **Wayland and X11 are both smoke-tested** (`gui-smoke.sh` under Xvfb and a
-  headless Weston session); Windows and macOS remain compile and test coverage
-  with manual punch-through. Mixed-DPI hotplug is still manual; the automatic
-  scale rule and the font rebuild on `ScaleFactorChanged` are covered.
+  headless Weston session); the Windows and macOS CI jobs also render one frame and
+  keep it as an artifact. Mixed-DPI placement, work-area insets and scale changes are
+  covered by unit tests; a physical hotplug still needs a display to exercise.
 - **Linux and Windows packages.** Releases attach an AppImage, a Debian `.deb`, an RPM,
   an Arch `PKGBUILD`, and a per-user Windows MSI built from
   `packaging/windows/berth.wxs`; the MSI registers autostart and the winget manifest
@@ -273,8 +273,9 @@ app itself has the gaps listed in
 - **Android arm64 (0.33.0) is an early sideload port.** The APK is debug-signed and no
   device or emulator has exercised the runtime in CI; clipboard and the wallpaper picker
   are compiled out, and soft-keyboard typing is unreliable on NativeActivity.
-- **HiDPI and multi-monitor** are exercised through winit's scale factor and the
-  font rebuild on scale change; mixed-DPI hotplug is untested.
+- **HiDPI and multi-monitor** are exercised through winit's scale factor, the font
+  rebuild on scale change and unit tests for mixed-scale quick-terminal placement; a
+  hardware hotplug remains manual.
 - **The Windows taskbar mirrors the session.** The window's button shows the highest
   OSC 9;4 progress among its panes, a badge with the unacknowledged-notification count
   (red for an error, amber for a wait), and a flash until the window is focused. The
