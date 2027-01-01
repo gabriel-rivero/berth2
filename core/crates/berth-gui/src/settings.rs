@@ -838,7 +838,7 @@ mod tests {
     fn given_the_settings_rows_when_built_then_every_action_has_a_row() {
         let config = Config::default();
         let rows = rows(&config, None, None, None);
-        assert_eq!(rows.len(), 23 + Action::ALL.len());
+        assert_eq!(rows.len(), 24 + Action::ALL.len());
         assert_eq!(rows[0].label, "Font");
         assert_eq!(rows[1].label, "Window font");
         assert_eq!(rows[2].label, "Font size");
