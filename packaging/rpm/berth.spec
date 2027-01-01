@@ -47,7 +47,7 @@ install -Dm644 %{_sourcedir}/berth.desktop \
 install -Dm644 %{_sourcedir}/berth.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/berth.svg
 install -Dm644 %{_sourcedir}/berthd.service \
-  %{buildroot}%{_userunitdir}/berthd.service
+  %{buildroot}%{_prefix}/lib/systemd/user/berthd.service
 install -Dm644 %{_sourcedir}/berth-autostart.desktop \
   %{buildroot}%{_sysconfdir}/xdg/autostart/berth.desktop
 install -Dm644 %{_sourcedir}/berth.1 %{buildroot}%{_mandir}/man1/berth.1
@@ -73,7 +73,7 @@ install -Dm644 %{_sourcedir}/README.md \
 %{_bindir}/berthd
 %{_datadir}/applications/berth.desktop
 %{_datadir}/icons/hicolor/scalable/apps/berth.svg
-%{_userunitdir}/berthd.service
+%{_prefix}/lib/systemd/user/berthd.service
 %{_sysconfdir}/xdg/autostart/berth.desktop
 %{_mandir}/man1/berth.1
 %{_datadir}/bash-completion/completions/berth

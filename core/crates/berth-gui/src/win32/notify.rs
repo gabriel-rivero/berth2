@@ -78,10 +78,10 @@ pub fn install(proxy: EventLoopProxy<UserEvent>) {
     if let Ok(mut slot) = PROXY.lock() {
         *slot = Some(proxy);
     }
-    if let Err(error) = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("dev.berth.gui")) } {
-        if std::env::var_os("BERTH_TRACE").is_some() {
-            eprintln!("berth-gui: AppUserModelID: {error}");
-        }
+    if let Err(error) = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("dev.berth.gui")) }
+        && std::env::var_os("BERTH_TRACE").is_some()
+    {
+        eprintln!("berth-gui: AppUserModelID: {error}");
     }
     if window() != 0 {
         add_icon();
